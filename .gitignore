@@ -1,0 +1,31 @@
+# Generated databases and analysis outputs
+data/reference.sqlite
+data/reference.sqlite-*
+data/downloads/
+data/results/
+data/demo/
+
+# Local configuration and secrets
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Python and test caches
+__pycache__/
+*/__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Editors and operating systems
+.DS_Store
+.Rhistory
+*.swp
+*~
+
+# Temporary downloads
+*.part

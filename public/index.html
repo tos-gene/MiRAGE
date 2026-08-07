@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MiRAGE:MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</title>
+    <meta
+      name="description"
+      content="MiRAGE evaluates global transcriptome responses with miRBase-normalized miRNA and TargetScanHuman 8.0-informed stable matching."
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#analysisForm">入力フォームへ移動</a>
+    <header class="app-header">
+      <div class="brand-block">
+        <div class="brand-mark" aria-hidden="true">
+          <span></span>
+          <span></span>
+          <span></span>
+        </div>
+        <div>
+          <p class="eyebrow">Global transcriptome matching prototype</p>
+          <h1>MiRAGE</h1>
+          <p class="tool-expansion">MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</p>
+          <p class="header-copy">RISC-aware stable matching with miRBase and TargetScanHuman 8.0</p>
+        </div>
+      </div>
+      <div class="status-pill" id="dbStatus">DB確認中</div>
+    </header>
+
+    <div class="reference-strip" id="referenceStrip" aria-label="Reference database summary"></div>
+
+    <main class="workspace">
+      <section class="input-panel" aria-labelledby="input-title">
+        <div class="section-heading">
+          <div>
+            <p class="section-kicker">Input</p>
+            <h2 id="input-title">解析条件</h2>
+          </div>
+          <button class="ghost-button icon-button" type="button" id="demoButton" aria-label="デモ入力を読み込む">
+            <span aria-hidden="true">↧</span>
+            <span>デモ入力</span>
+          </button>
+        </div>
+
+        <form id="analysisForm">
+          <fieldset class="form-group">
+            <legend>Sample</legend>
+            <div class="form-grid">
+              <label>
+                <span>組織</span>
+                <select id="tissue" name="tissue" required></select>
+              </label>
+
+              <label>
+                <span>状態</span>
+                <select id="condition" name="condition" required>
+                  <option value="normal">Normal</option>
+                  <option value="cancer">Cancer</option>
+                </select>
+              </label>
+
+              <label>
+                <span>入力データ</span>
+                <select id="inputType" name="inputType">
+                  <option value="ngs">NGS counts</option>
+                  <option value="microarray">Microarray signal</option>
+                </select>
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset class="form-group">
+            <legend>Model</legend>
+            <div class="form-grid">
+              <label>
+                <span>マッチング</span>
+                <select id="matchingMode" name="matchingMode">
+                  <option value="stable_da">Stable DA</option>
+                  <option value="greedy">Greedy rank</option>
+                </select>
+              </label>
+
+              <label>
+                <span>RISC active miRNA</span>
+                <select id="activeMirnaFraction" name="activeMirnaFraction">
+                  <option value="0.5">50%</option>
+                  <option value="0.25">25%</option>
+                  <option value="0.75">75%</option>
+                  <option value="1">100%</option>
+                </select>
+              </label>
+
+              <label>
+                <span>miRNA分子上限</span>
+                <input id="maxMirna" name="maxMirna" type="number" min="100" step="100" value="10000" />
+              </label>
+
+              <label>
+                <span>mRNA分子上限</span>
+                <input id="maxMrna" name="maxMrna" type="number" min="1000" step="1000" value="100000" />
+              </label>
+
+              <label>
+                <span>乱数seed</span>
+                <input id="randomSeed" name="randomSeed" type="number" min="1" step="1" placeholder="auto" />
+              </label>
+            </div>
+          </fieldset>
+
+          <label class="file-row">
+            <span>入力ファイル</span>
+            <input id="fileInput" type="file" accept=".csv,.tsv,.txt,.fa,.fasta,.fna,.fastq,.fq,.gz,.zip" />
+          </label>
+
+          <label class="server-path-row" id="serverPathRow" hidden>
+            <span>サーバ上ファイルパス</span>
+            <input id="serverFilePath" type="text" placeholder="/path/to/sample.fastq" />
+          </label>
+
+          <label class="text-input">
+            <span>貼り付け入力</span>
+            <textarea id="pastedText" spellcheck="false" placeholder="miRNA,expression&#10;hsa-miR-demo-a-5p,42"></textarea>
+          </label>
+
+          <label class="data-use-acknowledgement">
+            <input id="dataUseAcknowledged" type="checkbox" required />
+            <span>
+              I confirm that I am authorized to analyze this input and that it contains no
+              patient-identifiable, controlled-access, or confidential data prohibited from this service.
+            </span>
+          </label>
+
+          <div class="actions">
+            <button class="primary-button" type="submit">
+              <span aria-hidden="true">▶</span>
+              <span>解析開始</span>
+            </button>
+            <span id="availability" class="availability-badge"></span>
+          </div>
+        </form>
+      </section>
+
+      <section class="result-panel" aria-labelledby="result-title">
+        <div class="section-heading">
+          <div>
+            <p class="section-kicker">Output</p>
+            <h2 id="result-title">解析結果</h2>
+          </div>
+          <div class="muted" id="jobMeta">未実行</div>
+        </div>
+
+        <div class="result-visual" aria-hidden="true">
+          <span class="signal-line"></span>
+          <span class="signal-line"></span>
+          <span class="signal-line"></span>
+          <span class="signal-line"></span>
+        </div>
+
+        <div id="messages" class="messages" aria-live="polite"></div>
+
+        <div class="analysis-stamp" id="analysisStamp" aria-label="Analysis provenance"></div>
+
+        <div class="metric-grid" id="metrics"></div>
+
+        <div class="downloads" id="downloads"></div>
+
+        <div class="option-panel" id="optionPanel" hidden>
+          <div class="section-heading compact-heading">
+            <div>
+              <p class="section-kicker">Optional</p>
+              <h2>オプション解析</h2>
+            </div>
+            <div class="muted" id="optionMeta">deltaData#1 ready</div>
+          </div>
+
+          <div class="option-grid">
+            <form id="mirnaOptionForm" class="option-form">
+              <h3>miRNA発現変動</h3>
+              <div class="form-grid">
+                <label>
+                  <span>miRNA</span>
+                  <select id="optionMirna" required></select>
+                </label>
+                <label>
+                  <span>効果</span>
+                  <select id="optionEffect">
+                    <option value="weak">weak x100</option>
+                    <option value="strong">strong x1000</option>
+                  </select>
+                </label>
+              </div>
+              <button class="ghost-button option-button" type="submit">
+                <span aria-hidden="true">↻</span>
+                <span>実行</span>
+              </button>
+            </form>
+
+            <form id="isomirOptionForm" class="option-form">
+              <h3>5' isomiR</h3>
+              <div class="form-grid">
+                <label>
+                  <span>Original miRNA</span>
+                  <select id="originalMirna" required></select>
+                </label>
+                <label>
+                  <span>5' isomiR A</span>
+                  <select id="isomirA" required></select>
+                </label>
+                <label>
+                  <span>5' isomiR A %</span>
+                  <select id="isomirAPercent"></select>
+                </label>
+                <label>
+                  <span>5' isomiR B</span>
+                  <select id="isomirB" required></select>
+                </label>
+                <label>
+                  <span>5' isomiR B %</span>
+                  <select id="isomirBPercent"></select>
+                </label>
+              </div>
+              <button class="ghost-button option-button" type="submit">
+                <span aria-hidden="true">↻</span>
+                <span>実行</span>
+              </button>
+            </form>
+          </div>
+
+          <div id="optionMessages" class="messages" aria-live="polite"></div>
+          <div class="downloads" id="optionDownloads"></div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <caption>Top matched genes</caption>
+            <thead>
+              <tr>
+                <th>Gene Symbol</th>
+                <th>Matched-state TPM</th>
+                <th>Matched</th>
+                <th>Virtual molecules</th>
+                <th>Matched fraction</th>
+              </tr>
+            </thead>
+            <tbody id="geneTable">
+              <tr>
+                <td colspan="5" class="empty">解析結果がここに表示されます</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <p>
+        MiRAGE uses
+        <a href="https://www.targetscan.org/vert_80/" target="_blank" rel="noopener noreferrer">TargetScanHuman 8.0</a>
+        miRNA&ndash;target predictions. Please cite the appropriate
+        <a href="https://www.targetscan.org/faqs.Release_8.html" target="_blank" rel="noopener noreferrer">TargetScan publication(s)</a>
+        when using results from this tool.
+      </p>
+      <p>
+        Tissue-specific mRNA expression data are derived from the
+        <a href="https://www.proteinatlas.org/" target="_blank" rel="noopener noreferrer">Human Protein Atlas</a>;
+        please follow its licence and citation guidance.
+      </p>
+      <p>MiRAGE source code is MIT-licensed; third-party reference data and user inputs are not covered by that licence.</p>
+      <p>
+        Research prototype: do not submit sensitive or controlled data. Read the
+        <a href="/data-use-notice.html">prototype data-use notice</a>.
+      </p>
+    </footer>
+
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>
