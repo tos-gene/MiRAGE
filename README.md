@@ -1,6 +1,6 @@
 # MiRAGE:MicroRNA and RNA matching Algorithm for Global transcriptome evaluator
 
-[![DOI](https://zenodo.org/badge/1326221149.svg)](https://doi.org/10.5281/zenodo.21832889)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21832889.svg)](https://doi.org/10.5281/zenodo.21832889)
 
 MiRAGE is a prototype that normalizes human miRNA expression profiles to TargetScanHuman 8.0's miRBase IDs, ranks them as virtual molecules, matches them to TargetScan targets using tissue-specific mRNA TPM ranks, and exports corrected mRNA TPM CSV files.
 
