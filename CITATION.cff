@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+message: "If you use MiRAGE in your research, please cite the software as below."
+title: "MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator"
+authors:
+  - family-names: "Hara"
+    given-names: "Toshifumi"
+    orcid: "https://orcid.org/0000-0002-6751-858X"
+    affiliation: "Aichi Gakuin University"
+version: 0.1.1
+doi: 10.5281/zenodo.21832889
+date-released: 2026-08-07
+url: "https://github.com/tos-gene/MiRAGE"
+repository-code: "https://github.com/tos-gene/MiRAGE"
+license: MIT
+type: software
