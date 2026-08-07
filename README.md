@@ -1,8 +1,10 @@
 # MiRAGE:MicroRNA and RNA matching Algorithm for Global transcriptome evaluator
 
+[![DOI](https://zenodo.org/badge/1326221149.svg)](https://doi.org/10.5281/zenodo.21832889)
+
 MiRAGE is a prototype that normalizes human miRNA expression profiles to TargetScanHuman 8.0's miRBase IDs, ranks them as virtual molecules, matches them to TargetScan targets using tissue-specific mRNA TPM ranks, and exports corrected mRNA TPM CSV files.
 
-This folder is the GitHub publication candidate. It contains source code, documentation, synthetic examples, and tests only. It does not contain production reference downloads, SQLite databases, the HCT116 FASTQ, user uploads, analysis states, or generated results. Publication of the matching implementation remains conditional on the IP gate in `PUBLICATION_GUIDE_JA.md`; operation as a public service remains conditional on `DEPLOYMENT_LEGAL_CHECKLIST.md`.
+This repository contains the public research prototype of MiRAGE, including source code, documentation, synthetic examples, and tests. It does not contain production reference downloads, SQLite databases, the HCT116 FASTQ, user uploads, analysis states, or generated results. Operation as a public service remains subject to the data-use, privacy, security, and deployment requirements described in `DEPLOYMENT_LEGAL_CHECKLIST.md`.
 
 ## Files
 
@@ -130,6 +132,12 @@ MiRAGE uses TargetScanHuman 8.0 miRNA-target predictions. Cite the appropriate T
 Tissue-specific mRNA expression data are derived from the Human Protein Atlas. Follow its licence and citation guidance, including applicable terms for incorporated third-party sources such as TCGA.
 
 TargetScan and HPA files are acquired at database-build time from official URLs; they are not bundled with the MIT source and are not fetched from a live API during a user's analysis. TargetScan records are held in separate database tables from the MiRAGE matching implementation. Raw context++ scores and percentiles remain in the local database and are not written to standard result downloads. PCT is not imported by this implementation.
+
+## Citation
+
+For general references to MiRAGE and its latest release, cite: Hara, Toshifumi. *MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator*. Zenodo. https://doi.org/10.5281/zenodo.21832889
+
+For analyses performed with version 0.1.0, cite: Hara, Toshifumi. (2026). *MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator* (Version 0.1.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.21832890
 
 ## License
 
