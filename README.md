@@ -1,10 +1,16 @@
-# MiRAGE:MicroRNA and RNA matching Algorithm for Global transcriptome evaluator
+# MiRAGE:MicroRNA and RNA matching Algorithm for Global transcriptome evaluator (v1.12.0)
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21832889.svg)](https://doi.org/10.5281/zenodo.21832889)
 
-MiRAGE is a prototype that normalizes human miRNA expression profiles to TargetScanHuman 8.0's miRBase IDs, ranks them as virtual molecules, matches them to TargetScan targets using tissue-specific mRNA TPM ranks, and exports corrected mRNA TPM CSV files.
+**MiRAGE v1.12.0** is an intracellular AGO2-RISC stoichiometry, isoform-resolved 3'UTR steric competition (tandem APA, owner-keyed sequence-verified alternative last exon with canonical site-type reclassification, fixed-free-concentration Charnes–Cooper linear-fractional bounds, exact calibrated kinetic survival-ratio linear programming, and coupled target-depletion 1D Moore/Krawczyk interval branch-and-bound bounds with forward equilibrium witness verification under baseline-calibrated isoform-resolved transcript-subpopulation survival summation $M_g^{(B)} = \sum_c M_{g,c}^{(A)} S_{g,c}^{(B)}/S_{g,c}^{(A)}$), guide-resolved biochemical $K_D$ competitive equilibrium, capacity-feasible isolated counterfactual channel attribution with explicit per-channel intervention stage provenance, unified Step 1/Step 2 configuration & per-gene isoform resolver across all endpoints (`no_change -> 0.0` identically across all setting overrides, AGO2-IP measurements, and batch scans), 3-stage perturbation operator (`total_mature_mirna`, `ago2_loaded_guide`, `target_accessible_guide`), sequence-consolidated and DB-corroborated mass-conserving 5' isomiR with unified de novo 3'UTR sequence scanning, exploratory secondary transcriptional cascade, and SE-subspace-isolated 4-level identifiability-checked competitive seed-family inference transcriptome simulator. It normalizes human miRNA expression profiles to TargetScanHuman 8.0's canonical miRBase IDs, recovers exact nonlinear TargetScan affected isoform ratios ($\text{AIR} = \operatorname{expm1}(\text{WCS}\ln 2)/\operatorname{expm1}(\text{CS}\ln 2)$), preserves distinct biochemical $K_D$ affinities for mature guides within the same seed family (`target_guide_binding_site` competing on `target_physical_site`), calibrates human AGO2 MID-domain 5'-nucleotide loading affinity symmetrically for pre-loading inputs while bypassing loading calibration for already-loaded `ago2_ip` inputs, solves finite-AGO2 target occupancy via both 1-to-1 Stable Deferred Acceptance (`stable_da`) and explicit 3-switch (`loading_competition`, `target_depletion`, `site_overlap_mode`) mass-action modes (`continuous_langmuir`, `loading_competition_only`, `target_depletion_only`, `no_competition`) with selectable post-binding mRNA conversion formulas (`additive_log_efficacy`, `steady_state_kinetic_rate`, `coupled_steady_state_kinetic` calibrated to reproduce measured baseline $M_A$ and independently verifying both AGO2 mass conservation and mRNA steady-state residuals, and `multiplicative_destabilization`), post-binding efficacy controls (`context_scaled` vs `uniform_constant`), target-annotation masking (`maskedTargetMirnas`), and close-site regimes (`none`, `ago2_footprint_steric`, `proximate_cooperative`), enforces 3-token WAL snapshot hash isolation (`mirage_refdb_v4`), and evaluates bidirectional transcriptome shifts (**Data A** vs **Data B**) alongside experimental validation candidates.
 
-This repository contains the public research prototype of MiRAGE, including source code, documentation, synthetic examples, and tests. It does not contain production reference downloads, SQLite databases, the HCT116 FASTQ, user uploads, analysis states, or generated results. Operation as a public service remains subject to the data-use, privacy, security, and deployment requirements described in `DEPLOYMENT_LEGAL_CHECKLIST.md`.
+The **v1.12.0 Research Interface** provides a clean, zero-dependency, CSP-hardened interface featuring:
+- **Unified Step 1/Step 2 Config Resolver, Symmetric Baseline/Post AGO2-IP Denominator & Zero-Count Panel Continuity, & Per-Channel Intervention Provenance**: Resolves Step 1 state + Step 2 overrides and per-gene isoform profiles through a single authoritative `resolve_step2_execution_context` across Perturbation, Mimic Dose-Response, Stoichiometry Sensitivity, and 5' isomiR (recording `executedEffectiveModelConfigHash` in GUI, JSON, and CSV); parses baseline `inputType="ago2_ip"` and `postPerturbationAgo2Ip` through the identical denominator-preserving parser (bypassing pre-loading `5'-nt / w^0.72` calibration on already-loaded AGO2-IP and keeping `0`-count measured panel members out of outside-panel mass so `A == B -> 0.0` identically and `1e-4 -> 1e-8 -> 0` is continuous); and labels each counterfactual attribution channel by its physical intervention stage (`pre_loading_guide_supply`, `pre_loading_competitive_ago2_slot_displacement`, `post_loading_loaded_risc_under_cellular_capacity`)
+- **SE-Subspace-Isolated Population Inference, `permAlpha005Attainable`, & Signed Directional Gating (`Reverse MiRAGE`)**: Isolates covariate regression, Huber winsorization, background subtraction, target mean shift (`se_observed_mean_target_shift_log2fc`), concordant target count (`se_observed_concordant_targets`), and hypothesis testing strictly onto `se_observed_genes` (complete invariance when SE-missing genes vary), exposes `permAlpha005Attainable` on `permutationDesignSummary`, enforces signed directional minimum shifts ($\le -0.08$ for gain-of-function, $\ge +0.08$ for loss-of-function), and reports whole-profile `all_targets_descriptive_mean_shift_log2fc` separately
+- **Exact Calibrated Survival-Ratio LP, Forward Equilibrium Witness Verification, & Owner-Keyed Sequence Site Reclassification**: Solves the exact linear program over $\sum_c p_c (S_{B,c}/S_{A,c})$ (`exact_calibrated_survival_ratio_lp`) when free guides $\mathbf{f}$ are fixed under `baseline_calibrated` `coupled_steady_state_kinetic`, requires constructive positive and negative forward-equilibrium witness verification (`<= 1e-13` AGO2 and `<= 1e-12` mRNA steady-state residuals) before certifying `sign_flip_confirmed`, verifies sequence-backed DB sites per `(guide/family, utr_class, coord, canonical_site_type)` (`verifiedDbSitesByOwner`), and reclassifies weakened sequence motifs (`8mer -> 6mer`) instead of retaining stale DB affinities
+- **Honest Whole-Transcriptome & Candidate SVG Visualizations + Validation Maturity Tiers**: Separates `validated_core`, `mechanistic_post_hoc`, and `exploratory_unvalidated` (explicitly marking dose-response pool shares as model-internal rather than wet-lab molar `nM`) alongside dual-panel whole-transcriptome `log2FC` density + candidate scatter SVGs
+
+This repository contains the public research software of MiRAGE, including source code, documentation, synthetic examples, and tests. It does not contain production reference downloads, SQLite databases, the HCT116 FASTQ, user uploads, analysis states, or generated results. Operation as a public service remains subject to the data-use, privacy, security, and deployment requirements described in `DEPLOYMENT_LEGAL_CHECKLIST.md`.
 
 ## Files
 
@@ -16,6 +22,10 @@ This repository contains the public research prototype of MiRAGE, including sour
 - `scripts/fetch_reference_data.py`: miRBase-ID/TargetScanHuman 8.0 importer with MirGeneDB input compatibility
 - `scripts/import_hpa_expression.py`: HPA normal/cancer mRNA expression importer
 - `scripts/build_reference_db.py`: production DB build wrapper
+- `scripts/run_benchmark_evaluation.py`: portable CLI benchmark evaluator (`--bench-dir` / `--db`, zero bundled third-party datasets; supports per-replicate raw count matrices via `--hela-replicate-matrix` / `--hek-replicate-matrix`, frozen external blind validation manifests via `--external-mock-validation-manifest`, official `major-lab/mirbooking` 6-column TSVs via `--mirbooking-native-dir`, and official TargetScan ranking tables via `--targetscan-official-dir`)
+- `tests/fixtures/mirbooking_official_sample/`: synthetic sample TSV pair demonstrating the official `major-lab/mirbooking` steady-state output schema (`target_accession`, `target_quantity`, `mirna_accession`, `mirna_quantity`, `score`, `quantity`)
+- `requirements.txt`: Python >= 3.10 dependency specification for clean-venv benchmark reproduction
+- `CITATION.cff`: machine-readable citation metadata (`v1.12.0`)
 - `SERVER_CONFIG.md`: server/IP/domain configuration notes
 - `METHOD_DESIGN.md`: matching-theory method design and validation plan
 - `THIRD_PARTY_DATA.md`: provider terms, data-ingestion boundary, and unresolved release gates
@@ -75,10 +85,13 @@ For public deployment, run the Python server on `127.0.0.1` behind Nginx or anot
 The server exposes:
 
 - `GET /`: HTML UI
-- `GET /api/config`: tissue list and DB status
-- `POST /api/analyze`: miRNA table or read-sequence JSON submission
+- `GET /api/config`: tissue list, seed-family metadata, and DB status
+- `POST /api/stage-baseline-rna`: optional streaming upload for custom Control RNA-seq (`Gene Symbol, TPM` CSV/TSV/gz)
+- `POST /api/analyze`: miRNA table or read-sequence JSON submission (supports optional custom Control RNA-seq)
 - `POST /api/analyze-upload`: streaming table/FASTA/FASTQ/gzip/ZIP file submission
-- `POST /api/options/mirna-amplification`: optional miRNA weak/strong perturbation using a prior `jobId`
+- `POST /api/options/mirna-perturbation` (alias `/api/options/mirna-amplification`): optional miRNA upregulation, mimic occupancy, or experimental modality perturbation (single-isoform, seed-family, or polycistronic cluster scope) using a prior `jobId`
+- `POST /api/options/dose-response`: 5-point exogenous Mimic occupancy sweet-spot sweep (`5%`–`50%`) using a prior `jobId`
+- `POST /api/options/reverse-mirage`: Reverse MiRAGE Master Driver miRNA inference from an observed Treatment/Disease RNA-seq profile using a prior `jobId`
 - `POST /api/options/isomir`: optional 5' isomiR scenario analysis using a prior `jobId`
 - `GET /api/results/{job_id}/{file}.csv`: result downloads
 
@@ -145,53 +158,54 @@ MiRAGE source code is released under the MIT License. Third-party datasets and u
 
 ## Result Files
 
-- `corrected_expression.csv`: matched-state TPM and molecule accounting; no original-vs-matched fold analysis is performed
-- `delta_data_1.csv`: baseline profile reconstructed by releasing the initial miRNA matching effect
-- `match_pairs.csv`: miRNA-mRNA matching trace with TargetScan family and MiRAGE-derived candidate rank; no raw context++ values
-- `normalized_mirna.csv`: miRBase-normalized miRNA input and virtual molecule counts
-- `matching_diagnostics.csv`: matching-system diagnostics, including proposals, rejections, and blocking-pair check counts
+- `data_a.csv`: baseline Data A (in TPM, normalized to $10^6$), gene-specific correction parameter `correction_R`, matched-state TPM, and molecule accounting
+- `match_pairs.csv`: 1-to-1 molecule matching trace with `miRNA_rank`, `mRNA_molecule_rank`, `mRNA_expression_rank`, `TargetScan_family`, `TargetScan_site_count`, `TargetScan_candidate_rank`, `Representative_Transcript_ID`, `TargetScan_site_types`, `TargetScan_utr_span`, and `Isoform_usage_ratio`; no raw context++ values
+- `normalized_mirna.csv`: miRBase-normalized miRNA input (`raw_input_expression` and Ago2-calibrated `input_expression`), virtual molecule counts, Ago2-active molecule counts, matched RISC molecule counts, TargetScan family, `db_target_count`, `expressed_target_count`, and `target_coverage_status` (`predicted_with_expressed_targets`, `predicted_targets_unexpressed`, `db_unindexed_family`, or `no_seed_family`)
+- `matching_diagnostics.csv`: matching-system diagnostics, including proposals, rejections, saturated genes, and blocking-pair check counts
 - `data_attribution.csv`: per-job provider, source, role, terms/citation URL, and licence scope
 
-After each basic analysis, the modeled `0.2` loss is added back to every matched molecule and TPM is renormalized from the restored total molecule pool. Fractional TPM-to-virtual-molecule allocation units are retained during this calculation, so integer allocation does not discard low-expression genes. This released baseline is stored temporarily as `deltaData#1` in `analysis_state.json`; the CSV reports its absolute TPM reconstruction error. No `1.5x` or `2x` comparison is performed during the basic analysis.
+During preparation (basic analysis), MiRAGE computes raw post-matching TPM (`matched_state_tpm`) and derives the multiplicative gene-wise correction parameter `correction_R = baseline_tpm / matched_state_tpm`, storing `correctionR` and **Data A** (`dataA_tpm`) in `analysis_state.json`. Note that **Data A** reconstructs `baseline_tpm` by algebraic calibration identity; scientific prediction accuracy is evaluated strictly on out-of-sample perturbed **Data B** under held-fixed `correction_R`. Furthermore, because TargetScanHuman 8.0's `default_predictions` covers conserved seed families (`219` families / `370` human mature miRNAs out of `2,606` miRBase human mature IDs), MiRAGE explicitly distinguishes DB-unindexed miRNAs (`db_unindexed_family`) from predicted miRNAs whose targets are unexpressed in the sample (`predicted_targets_unexpressed`).
 
 ## Optional Analyses
 
-Jobs created before the miRBase naming migration have MirGeneDB keys in `analysis_state.json` and cannot be reused for optional analyses. Run the basic analysis again; the server rejects legacy jobs instead of mixing the two naming systems.
+Jobs created under older state schemas without `correctionR` or miRBase canonical keys are rejected cleanly; run the basic analysis again to generate a current state.
 
-### Option 1: miRNA Perturbation
+### Option 1: Target miRNA Perturbation (Fold Multiplier, Exogenous Pool Weight Share, & Locus/Family Scope)
 
-Choose a miRBase miRNA and `weak` or `strong`.
+Choose a miRBase miRNA and one of the preset perturbation modes:
 
-- `weak`: selected miRNA expression is set to `100x` its original input value.
-- `strong`: selected miRNA expression is set to `1000x` its original input value.
-- If the selected miRNA was absent or zero in the input profile, the lowest positive input miRNA expression is used as the baseline.
+- **Fold Upregulation**: `up_10x` (`×10`), `up_100x` (`×100`), `up_1000x` (`×1000`). If the selected miRNA was absent in the input profile, the lowest positive input miRNA expression is used as the baseline.
+- **Exogenous Mimic Specified Pool Weight Share**: `mimic_5pct` (`5%`), `mimic_10pct` (`10%`), `mimic_15pct` (`15%`), `mimic_25pct` (`25%`), `mimic_35pct` (`35%`), `mimic_50pct` (`50%`). Adds exogenous calibrated weight $\Delta W = \frac{p}{1 - p} W_{\text{endogenous}}$ identically in single-run mode and the 5-point dose-response curve, and reports three distinct share metrics: specified pool weight share, realized active Ago2 stream share, and realized target-matched RISC share (without assuming a fixed conversion to culture medium `nM` concentration).
+- **Downregulation**: `down_0_1x` (`×1/10`), `down_0_01x` (`×1/100`), `down_0_001x` (`×1/1000`), `down_ko` (`×0 [KO]`). If the selected miRNA was already zero in the input profile, its expression remains `0`.
+- **Experimental Modality Presets (3-Stage Perturbation Operator)**: Stage-1 mature-RNA operators `crispr_ko` (single-locus hairpin deletion: deletes only the targeted chromosomal locus's `-5p`/`-3p` arms, leaves other chromosomal loci's unique arms untouched, and attenuates multi-locus shared mature arms by `1 / K_loci` or user-supplied `locusShare`), `crispr_all_loci_ko`, and `cluster_ko` / `cluster_oe`; Stage-2 AGO2-loaded guide operators `antagomir_degradation` (pan-seed-family 98% guide degradation freeing AGO2) and `lentiviral_oe` (12% exogenous weight share + Stage-2 TF cascade); and Stage-3 target-accessible steric blockers `lna_antagomir` (pan-seed-family 98% steric blocking with AGO2 loading preserved) and `tough_decoy` (pan-seed-family 95% steric blocking + Stage-2 TF cascade).
+- **Seed-Family Simultaneous Perturbation (`perturbFamily`)**: optional checkbox to perturb all human miRNAs sharing the selected TargetScan seed family simultaneously.
+- **Mimic Dose-Response Sweet-Spot Curve (`POST /api/options/dose-response`)**: 5-point exogenous pool weight share sweep (`5%, 15%, 25%, 35%, 50%`) using the exact same mathematical engine as single-run perturbation, reporting unbiased `medianAllDirectFoldDrop`, `meanDirectFoldDrop`, `repressedDirectTargetFractionPct`, and `medianNonTargetAbsLog2FC` across **all expressed direct targets**. Single-run exogenous perturbations also report `[5%–50%]` `doseRangeStability` (`dose_sign_consistent`, `dose_top20_stable`). When the selected miRNA lacks TargetScan predictions in the reference DB (`db_unindexed_family`), has zero expressed targets in the sample (`predicted_targets_unexpressed`), or produces no positive on-target repression across `5%–50%`, `recommendedSweetSpot` returns `null` (`recommendationStatus = "indeterminate_*"`) rather than defaulting to `5%`.
+- **Stoichiometry Sensitivity & Discretization Convergence (`POST /api/options/stoichiometry-sensitivity`)**: decouples biological `miRNA:mRNA` stoichiometry ratio (`stoichiometryRatio` $\rho = N_{\text{miRNA}} / N_{\text{mRNA}}$) from discretization resolution ($N_{\text{mRNA}}$), reporting both fixed-ratio convergence (`fixedRatioConvergence`) and fixed-resolution ratio sensitivity (`stoichiometryRatioSweep`) alongside Top-20 overlap, Spearman rank correlation, effect-size range, and `stoichiometryRobustTargets`.
+- **Reverse MiRAGE Competitive Seed-Family Enrichment & Scale-Aware Inference (`POST /api/options/reverse-mirage`)**: evaluates candidate `seed_family` target enrichment (`enrichment_rank`, `within_profile_enrichment_q_value`) separately from sample/population statistical significance (`analytic_q_value`, `population_z_score`, returning `NA` on single-table inputs without `lfcSE` or replicates, propagating absolute `lfcSE` across $\rho \in \{0.0, 0.01, 0.05\}$ on summary inputs, and comparing multi-replicate designs against Wu & Smyth 2012 `limma::camera` under selectable `donor_population_mean` vs `treated_biosample_mean` estimands).
 
-The tool reruns the same mRNA matching and TPM correction using `deltaData#1` as the mRNA background. The new corrected profile is `deltaData#2`. The CSV compares `deltaData#1` with `deltaData#2` and lists genes changed by at least `1.5x` or `2x`.
+MiRAGE re-ranks the perturbed virtual miRNA population (preserving bit-for-bit Ago2 weight invariance on all unperturbed miRNAs and reporting `perturbationRealization` to distinguish model-zero compositional ceilings from biological non-response), re-runs matching against the original mRNA background using the same order-invariant random seed, decomposes per-gene repression changes via potential-outcomes counterfactual channels (`perturbed_mirna_log2fc`, `sibling_family_log2fc`, `other_mirnas_log2fc`, `nonlinear_interaction_log2fc`, plus Stage-2 `tf_cascade_log2fc`) alongside physical bound-AGO2 shifts (`delta_bound_ago2_*`), and applies the preparation-state correction parameter `correction_R` to obtain **Data B** (in TPM). Every option run mints a unique `optionRunId` and provenance JSON (`provenance_{option}_{optionRunId}.json`) so sequential runs never overwrite saved download links:
 
-### Option 2: 5' isomiR
+- `perturbation_{mirna}[_{locus}][_family]_{effect}[_tf-{mode}]_{optionRunId}_changed_1_5x.csv`: non-duplicated gene set altered by at least `1.5x` between Data A and Data B
+- `perturbation_{mirna}[_{locus}][_family]_{effect}[_tf-{mode}]_{optionRunId}_changed_2_0x.csv`: non-duplicated gene set altered by at least `2.0x` between Data A and Data B
+- `perturbation_{mirna}[_{locus}][_family]_{effect}[_tf-{mode}]_{optionRunId}_data_b.csv`: full transcriptome Data B vs Data A TPM table with 4-channel causal repression contributions and transcript provenance
 
-Choose an original miRBase miRNA and two 5' isomiR entries that have TargetScan default predictions. Each isomiR can be assigned `0-50%` in `10%` increments; the original miRNA receives the remaining percentage.
+### Option 2: Same-Precursor 5' isomiR Cleavage-Shift & Target Rewiring
 
-Three profiles are simulated:
+Choose an original miRBase mature miRNA and a sequence-verified 5' cleavage isomiR (`isomirA`, with optional second cleavage variant `isomirB`) derived from the **same precursor arm** (`32` indexed isoforms across `16` human precursor arms in TargetScanHuman 8.0 `default_predictions`, verified by exact $\pm 1\text{–}3\text{ nt}$ 5'-end mature sequence alignment and shifted `g2–g8` seed; unrelated miRNAs or opposite `-5p`/`-3p` arms are rejected). Each 5' isomiR is assigned `0-50%` in `10%` increments (combined `> 0%` and `<= 100%`), coupling any `5'-nt` (`U/A/C/G`) AGO2 MID-domain loading bias change with `g2–g8` seed target rewiring.
 
-- original miRNA + both 5' isomiRs coexist
-- original miRNA absent
-- both 5' isomiRs absent
-
-The coexist profile is used as the reference. The two absence profiles are compared against it at `1.5x` and `2x`, producing four logical gene lists merged into one integrated CSV.
+Three profiles are simulated (`coexist`, `no_original`, `no_isomir`). Using the `coexist` state's multiplicative correction parameter as reference, the two absence profiles are compared against it at `1.5x` and `2x`, classifying altered transcripts into `canonical_only_target`, `de_novo_isomir_target`, `shared_dual_target`, and `indirect_ago2_competition`.
 
 ## Matching System
 
-The default matching mode is `stable_da`, a many-to-one deferred acceptance system inspired by Gale-Shapley stable matching.
+The default matching mode is `stable_da`, an exact 1-to-1 molecule-level Gale-Shapley Deferred Acceptance system:
 
-- Applicants: virtual miRNA molecules generated from the whole miRNA expression profile.
-- Receivers: genes with capacities equal to their allocated virtual mRNA molecule counts.
-- miRNA-side preferences: tissue mRNA expression rank first, then TargetScan weighted context++ strength.
-- mRNA-side priorities: TargetScan weighted context++ strength, TargetScan percentile, miRNA abundance, then miRNA molecule rank.
-- Capacity rule: each accepted match consumes one virtual mRNA molecule from that gene.
-- RISC-active pool: by default, only the top `50%` of ranked virtual miRNA molecules are used for matching, reflecting that total miRNA abundance is not identical to AGO/RISC-loaded functional abundance.
+- **Dynamic 1-by-1 molecule ranking**: both virtual miRNA molecules and virtual mRNA molecules are ranked one molecule at a time by selecting the species with the highest remaining count, decrementing by one, and re-ranking—ensuring that even the most abundant miRNA or mRNA places its final molecule in the bottom rank tier.
+- **Applicants**: the top Ago2/RISC-active fraction (default `50%`) of ranked virtual miRNA molecules.
+- **Receivers**: individual ranked virtual mRNA molecules.
+- **miRNA molecule preferences**: cumulative multi-site TargetScan `weighted context++ score` within each gene first, then individual mRNA molecule dynamic rank.
+- **mRNA molecule priorities**: cumulative multi-site TargetScan `weighted context++ score` first, then individual miRNA molecule dynamic rank.
 
-The older one-pass rank method remains available as `greedy` for comparison.
+The one-pass sequential method remains available as `greedy` for comparison.
 
 References for the matching-theory basis:
 
@@ -200,27 +214,56 @@ References for the matching-theory basis:
 
 ## Model Note
 
-The correction is calculated on the full virtual mRNA molecule pool.
-
-1. Sum the reference mRNA TPM values and allocate integer virtual molecules to each gene for matching capacity. Retain the fractional allocation units for TPM reconstruction.
-2. Sum the input miRNA values and allocate virtual miRNA molecules.
-3. Rank the virtual miRNA molecules and pass only the configured RISC-active fraction, default `50%`, to the matching system.
-4. Each matched mRNA molecule is removed from future matching and contributes `0.8` molecule units after matching.
-5. After all matching is complete, corrected TPM is recalculated from the reduced total mRNA pool:
+1. Normalize reference tissue mRNA expression to $10^6$ TPM (`T0_tpm`), allocate integer virtual mRNA molecules, and rank them one molecule at a time.
+2. Allocate virtual miRNA molecules, rank them one molecule at a time, and pass the top Ago2-active fraction (default `50%`) to matching.
+3. Each matched virtual mRNA molecule is repressed by `alpha` (default `80%`, leaving `0.2` residual molecule units; adjustable in the GUI):
 
 ```text
-baseline_units_gene = original_tpm_gene / sum(original_tpm_all_genes) * virtual_molecule_total
-matched_units_gene = baseline_units_gene - 0.2 * matched_count_gene
-matched_tpm_gene = matched_units_gene / sum(matched_units_all_genes) * sum(original_tpm_all_genes)
+baseline_units_gene = T0_tpm_gene / 1e6 * virtual_mrna_total
+matched_units_1_gene = baseline_units_gene * (1 - alpha * matched_1_gene / virtual_count_gene)
+matched_tpm_1_gene = matched_units_1_gene / sum(matched_units_1_all_genes) * 1e6
 ```
 
-6. Release the initial modeled effect to construct `deltaData#1`:
+4. Derive the gene-specific multiplicative correction parameter `R_gene` to establish **Data A** (`1e6` TPM):
 
 ```text
-released_units_gene = matched_units_gene + 0.2 * matched_count_gene
-deltaData1_tpm_gene = released_units_gene / sum(released_units_all_genes) * sum(original_tpm_all_genes)
+R_gene = T0_tpm_gene / matched_tpm_1_gene
+DataA_tpm_gene = (matched_tpm_1_gene * R_gene) / sum(matched_tpm_1_all_genes * R_all_genes) * 1e6
 ```
 
-7. Apply the selected miRNA amplification with the same matching and RISC-active settings to produce `deltaData#2`. Only `deltaData#1` versus `deltaData#2` is evaluated at `1.5x` and `2x`.
+5. After perturbing the target miRNA and re-matching against the original mRNA background (`matched_tpm_2_gene`), apply the **same** `R_gene` to calculate **Data B** (`1e6` TPM) and extract `≥1.5x` and `≥2.0x` altered gene sets:
 
-The `50%` active-miRNA default is a conservative modeling parameter, not a universal biological constant. The UI allows `25%`, `50%`, `75%`, and `100%` so publication analyses can report sensitivity to AGO/RISC loading assumptions.
+```text
+DataB_tpm_gene = (matched_tpm_2_gene * R_gene) / sum(matched_tpm_2_all_genes * R_all_genes) * 1e6
+```
+
+## Standalone Clean-Environment Reproduction (`v1.9.0`)
+
+To reproduce the complete regression suite (both with and without `numpy`), rebuild the reference SQLite database from official providers, and regenerate the benchmark JSON + Markdown tables in a clean virtual environment:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+
+# 1. Run full unit & scientific regression tests (with NumPy and pure-Python fallback)
+python3 -m unittest discover -s tests -v
+python3 -c "import sys, unittest; sys.modules['numpy'] = None; res = unittest.TextTestRunner(verbosity=1).run(unittest.defaultTestLoader.discover('tests')); raise SystemExit(0 if res.wasSuccessful() else 1)"
+
+# 2. Build or upgrade local reference.sqlite (downloads official TargetScan 8.0, MirGeneDB, and HPA tables)
+python3 scripts/build_reference_db.py --reset --acknowledge-third-party-terms
+
+# 3. Reproduce 35-perturbation benchmark JSON and zero-drift Markdown tables
+python3 scripts/run_benchmark_evaluation.py \
+  --bench-dir /path/to/public_geo_benchmark_inputs \
+  --db data/reference.sqlite \
+  --out /path/to/output/v1_9_0_benchmark_comparison.json
+```
+
+When preparing a tagged Git release containing all standalone reproducibility files (while keeping third-party downloads and `data/reference.sqlite` excluded via `.gitignore`):
+
+```bash
+git add server/ public/ scripts/ sql/ tests/ README.md METHOD_DESIGN.md CITATION.cff requirements.txt
+git commit -m "Release MiRAGE v1.9.0"
+git tag -a v1.9.0 -m "MiRAGE v1.9.0"
+```
