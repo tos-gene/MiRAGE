@@ -1,55 +1,863 @@
+const SVG_NS = "http://www.w3.org/2000/svg";
+
 const state = {
   config: null,
   busy: false,
+  optionBusy: false,
   currentJobId: null,
   demoInput: null,
+  inputMirnaSet: new Set(),
+  complexity: "simple",
+  workflow: "forward",
+  reverseInputMode: "expression_table",
 };
 
 const els = {
+  versionPill: document.querySelector("#versionPill"),
   dbStatus: document.querySelector("#dbStatus"),
   referenceStrip: document.querySelector("#referenceStrip"),
+  simpleModeBtn: document.querySelector("#simpleModeBtn"),
+  expertModeBtn: document.querySelector("#expertModeBtn"),
+  openExpertInlineBtn: document.querySelector("#openExpertInlineBtn"),
+  workflowLead: document.querySelector("#workflowLead"),
+  activeWorkflowHeading: document.querySelector("#activeWorkflowHeading"),
+  calculationSummaryText: document.querySelector("#calculationSummaryText"),
+  presetProfileSelect: document.querySelector("#presetProfileSelect"),
+  presetTaskGuidanceNote: document.querySelector("#presetTaskGuidanceNote"),
   form: document.querySelector("#analysisForm"),
   tissue: document.querySelector("#tissue"),
   condition: document.querySelector("#condition"),
   inputType: document.querySelector("#inputType"),
   matchingMode: document.querySelector("#matchingMode"),
+  continuousModelNote: document.querySelector("#continuousModelNote"),
+  siteOverlapWrap: document.querySelector("#siteOverlapWrap"),
+  siteOverlapMode: document.querySelector("#siteOverlapMode"),
+  continuousSurvivalFormulaWrap: document.querySelector("#continuousSurvivalFormulaWrap"),
+  continuousSurvivalFormula: document.querySelector("#continuousSurvivalFormula"),
+  postBindingEfficacyModeWrap: document.querySelector("#postBindingEfficacyModeWrap"),
+  postBindingEfficacyMode: document.querySelector("#postBindingEfficacyMode"),
+  closeSiteInteractionWrap: document.querySelector("#closeSiteInteractionWrap"),
+  closeSiteInteractionMode: document.querySelector("#closeSiteInteractionMode"),
+  rankCouplingBetaWrap: document.querySelector("#rankCouplingBetaWrap"),
+  rankCouplingBeta: document.querySelector("#rankCouplingBeta"),
+  repressionModeWrap: document.querySelector("#repressionModeWrap"),
+  repressionMode: document.querySelector("#repressionMode"),
+  ago2LoadingMode: document.querySelector("#ago2LoadingMode"),
+  ago2PoolModeWrap: document.querySelector("#ago2PoolModeWrap"),
+  ago2PoolMode: document.querySelector("#ago2PoolMode"),
   maxMirna: document.querySelector("#maxMirna"),
   activeMirnaFraction: document.querySelector("#activeMirnaFraction"),
+  repressionStrength: document.querySelector("#repressionStrength"),
   maxMrna: document.querySelector("#maxMrna"),
+  stoichiometryRatio: document.querySelector("#stoichiometryRatio"),
   randomSeed: document.querySelector("#randomSeed"),
+  mirnaDropzone: document.querySelector("#mirnaDropzone"),
   fileInput: document.querySelector("#fileInput"),
+  mirnaFileBadge: document.querySelector("#mirnaFileBadge"),
+  baselineDropzone: document.querySelector("#baselineDropzone"),
+  baselineRnaFile: document.querySelector("#baselineRnaFile"),
+  baselineFileBadge: document.querySelector("#baselineFileBadge"),
+  baselineColumnConfig: document.querySelector("#baselineColumnConfig"),
+  baselineInputUnit: document.querySelector("#baselineInputUnit"),
+  baselineValueColumn: document.querySelector("#baselineValueColumn"),
+  baselineLengthWrap: document.querySelector("#baselineLengthWrap"),
+  baselineLengthColumn: document.querySelector("#baselineLengthColumn"),
   serverPathRow: document.querySelector("#serverPathRow"),
   serverFilePath: document.querySelector("#serverFilePath"),
+  pasteDrawer: document.querySelector("#pasteDrawer"),
   pastedText: document.querySelector("#pastedText"),
+  utrExtraDataDrawer: document.querySelector("#utrExtraDataDrawer"),
+  utrIsoformProfilesText: document.querySelector("#utrIsoformProfilesText"),
+  siteIsoformRatiosText: document.querySelector("#siteIsoformRatiosText"),
   dataUseAcknowledged: document.querySelector("#dataUseAcknowledged"),
   availability: document.querySelector("#availability"),
   messages: document.querySelector("#messages"),
   metrics: document.querySelector("#metrics"),
   downloads: document.querySelector("#downloads"),
   analysisStamp: document.querySelector("#analysisStamp"),
+  baselineTableDrawer: document.querySelector("#baselineTableDrawer"),
   geneTable: document.querySelector("#geneTable"),
   jobMeta: document.querySelector("#jobMeta"),
   demoButton: document.querySelector("#demoButton"),
   optionPanel: document.querySelector("#optionPanel"),
   optionMeta: document.querySelector("#optionMeta"),
   mirnaOptionForm: document.querySelector("#mirnaOptionForm"),
+  optionMirnaFilter: document.querySelector("#optionMirnaFilter"),
   optionMirna: document.querySelector("#optionMirna"),
+  modalityCardGrid: document.querySelector("#modalityCardGrid"),
   optionEffect: document.querySelector("#optionEffect"),
+  optionLocusWrap: document.querySelector("#optionLocusWrap"),
+  optionLocus: document.querySelector("#optionLocus"),
+  optionLocusShareModeWrap: document.querySelector("#optionLocusShareModeWrap"),
+  optionLocusShareMode: document.querySelector("#optionLocusShareMode"),
+  optionLocusShareCustomWrap: document.querySelector("#optionLocusShareCustomWrap"),
+  optionLocusShareCustom: document.querySelector("#optionLocusShareCustom"),
+  tfCascadeMode: document.querySelector("#tfCascadeMode"),
+  optionPerturbFamily: document.querySelector("#optionPerturbFamily"),
+  optionFamilyHint: document.querySelector("#optionFamilyHint"),
+  postAgo2IpDrawer: document.querySelector("#postAgo2IpDrawer"),
+  postAgo2IpSampleId: document.querySelector("#postAgo2IpSampleId"),
+  postAgo2IpReplicateCount: document.querySelector("#postAgo2IpReplicateCount"),
+  postAgo2IpDenominatorScope: document.querySelector("#postAgo2IpDenominatorScope"),
+  postAgo2IpCellularOccupancy: document.querySelector("#postAgo2IpCellularOccupancy"),
+  postAgo2IpPerturbedShare: document.querySelector("#postAgo2IpPerturbedShare"),
+  postAgo2IpPanelShare: document.querySelector("#postAgo2IpPanelShare"),
+  postAgo2IpCsvFile: document.querySelector("#postAgo2IpCsvFile"),
+  postAgo2IpCsvText: document.querySelector("#postAgo2IpCsvText"),
+  doseResponseButton: document.querySelector("#doseResponseButton"),
+  stoichiometryButton: document.querySelector("#stoichiometryButton"),
+  reverseMirageForm: document.querySelector("#reverseMirageForm"),
+  reverseInputMode: document.querySelector("#reverseInputMode"),
+  reverseFormatGuide: document.querySelector("#reverseFormatGuide"),
+  reverseExpressionPane: document.querySelector("#reverseExpressionPane"),
+  reverseEffectPane: document.querySelector("#reverseEffectPane"),
+  reverseReplicatePane: document.querySelector("#reverseReplicatePane"),
+  observedDropzone: document.querySelector("#observedDropzone"),
+  observedRnaFile: document.querySelector("#observedRnaFile"),
+  observedFileBadge: document.querySelector("#observedFileBadge"),
+  observedColumnConfig: document.querySelector("#observedColumnConfig"),
+  observedInputUnit: document.querySelector("#observedInputUnit"),
+  observedValueColumn: document.querySelector("#observedValueColumn"),
+  observedLengthWrap: document.querySelector("#observedLengthWrap"),
+  observedLengthColumn: document.querySelector("#observedLengthColumn"),
+  observedRnaText: document.querySelector("#observedRnaText"),
+  observedEffectFile: document.querySelector("#observedEffectFile"),
+  observedEffectText: document.querySelector("#observedEffectText"),
+  reverseAssumedRho: document.querySelector("#reverseAssumedRho"),
+  replicateMatrixFile: document.querySelector("#replicateMatrixFile"),
+  replicateMatrixText: document.querySelector("#replicateMatrixText"),
+  replicateDesignText: document.querySelector("#replicateDesignText"),
+  replicateDesignLiveSummary: document.querySelector("#replicateDesignLiveSummary"),
+  reverseEstimandMode: document.querySelector("#reverseEstimandMode"),
+  reversePermutations: document.querySelector("#reversePermutations"),
+  reverseTargetScoreScope: document.querySelector("#reverseTargetScoreScope"),
+  vizBentoGrid: document.querySelector("#vizBentoGrid"),
+  validationDesignerPanel: document.querySelector("#validationDesignerPanel"),
   isomirOptionForm: document.querySelector("#isomirOptionForm"),
   originalMirna: document.querySelector("#originalMirna"),
   isomirA: document.querySelector("#isomirA"),
   isomirAPercent: document.querySelector("#isomirAPercent"),
   isomirB: document.querySelector("#isomirB"),
   isomirBPercent: document.querySelector("#isomirBPercent"),
+  isomirCandidateMode: document.querySelector("#isomirCandidateMode"),
+  originalSequenceInput: document.querySelector("#originalSequenceInput"),
+  isomirASequenceInput: document.querySelector("#isomirASequenceInput"),
+  utrSequencesText: document.querySelector("#utrSequencesText"),
+  experimentalSitesText: document.querySelector("#experimentalSitesText"),
+  isomirAlignmentHint: document.querySelector("#isomirAlignmentHint"),
   optionMessages: document.querySelector("#optionMessages"),
   optionDownloads: document.querySelector("#optionDownloads"),
+  optionTableWrap: document.querySelector("#optionTableWrap"),
+  optionGeneTable: document.querySelector("#optionGeneTable"),
 };
+
+const WORKFLOW_COPY = {
+  forward: {
+    heading: "摂動を予測",
+    lead: "細胞背景の small RNA-seq（必須）と対照 RNA-seq（任意）から基準プロファイルを構築し、続けて摂動予測へ進みます。",
+  },
+  reverse: {
+    heading: "発現変化からmiRNAを推定",
+    lead: "まず基準状態 (Data A) の small RNA-seq と対照 RNA-seq を設定し、続けて発現表・差次発現表・反復行列から候補ファミリーを推定します。",
+  },
+  isomir: {
+    heading: "5′ isomiRを比較",
+    lead: "まず基準状態 (Data A) を構築し、同一前駆体 5′ isomiR 間のシード再配線とAGO2装填変化を比較します。",
+  },
+};
+
+const MATCHING_MODE_LABELS = {
+  stable_da: "Stable DA",
+  continuous_langmuir: "Continuous Langmuir (装填競合ON・標的減衰ON)",
+  loading_competition_only: "装填競合のみ (標的減衰OFF)",
+  target_depletion_only: "標的結合減衰のみ (装填競合OFF)",
+  no_competition: "No Competition (非競合対照)",
+  greedy: "Greedy rank",
+};
+
+const REVERSE_MODE_GUIDES = {
+  expression_table:
+    "<strong>必要列（発現表）:</strong> <code>Gene_Symbol, TPM</code>（または FPKM / counts+effective_length）。明示的な <code>0</code> 行は完全抑制として保持し、表に未記載の遺伝子と区別します。",
+  effect_table:
+    "<strong>必要列（差次発現表）:</strong> <code>Gene_Symbol, log2FC, SE</code>（SEは任意；指定時は逆分散精度重みを併用）。例: <code>ZEB1,-1.42,0.18</code>。",
+  replicate_matrix:
+    "<strong>必要列（反復あり・4階層分離）:</strong> ①発現行列 <code>Gene_Symbol + 各測定列</code>、②デザイン表 <code>sample, group(control/treatment), donor(個体/独立系列), biosample(独立処置試料), batch(測定バッチ)</code>。同一処置試料の再測定は1試料へ縮約し、独立ドナー単位で置換検定を行います。",
+};
+
+const ZERO_EFFECT_REASON_LABELS = {
+  no_conserved_or_registered_site: "保存部位なし",
+  input_unmeasured_or_zero_baseline: "入力欠測・基準ゼロ",
+  computed_zero_net_shift: "計算上の効果ゼロ",
+};
+
+const MECHANISM_META = {
+  direct_ago2_repression: { label: "直接AGO2抑制", pill: "direct" },
+  direct_ago2_derepression: { label: "直接AGO2脱抑制", pill: "direct" },
+  sibling_family_compensation: { label: "同族パラログ代償抑制", pill: "comp" },
+  ago2_competition_derepression: { label: "AGO2競合・間接上昇", pill: "comp" },
+  freed_ago2_redistribution: { label: "空きAGO2再配分低下", pill: "comp" },
+  secondary_tf_cascade: { label: "2次TFカスケード(探索)", pill: "tf" },
+  unchanged: { label: "無変動", pill: "direct" },
+};
+
+const ISOFORM_BOUND_GUARANTEE_LABELS = {
+  explicit_transcripts_provided: "明示的転写産物プロファイル指定（一意構成）",
+  exact_unique_configuration: "一意構成（共存不確かさなし）",
+  exact_charnes_cooper_lfp: "大域保証（固定遊離濃度・Charnes–Cooper線形分数計画）",
+  exact_calibrated_survival_ratio_lp: "大域保証（校正連成速度・固定遊離濃度線形計画）",
+  exact_coupled_interval_bnb_1d: "大域保証（連成標的枯渇・1次元区間分枝限定法）",
+  exact_coupled_kinetic_krawczyk_bnb_1d: "大域保証（連成定常速度・1次元Krawczyk区間分枝限定法）",
+  sampled_shared_configurations_range_only: "評価した構成間の範囲（大域境界未保証）",
+};
+
+const VALIDATION_MATURITY_LABELS = {
+  validated_core: "実測ベンチマーク検証済コア",
+  mechanistic_post_hoc: "機構分解・事後監査指標",
+  exploratory_unvalidated: "探索的モデル内部感度指標（実験濃度nM未校正）",
+};
+
+const INFERENCE_TIMING_LABELS = {
+  pre_perturbation_predictive: "摂動前予測モード",
+  post_perturbation_ago2_ip_explanatory: "摂動後AGO2-IP実測説明モード",
+};
+
+const ISOFORM_SIGN_STATUS_LABELS = {
+  sign_flip_confirmed: "符号反転確認済（反対符号の許容構成が実在）",
+  sign_flip_excluded: "符号不変保証（許容構成全域で同一符号）",
+  unresolved: "符号判定保留（外側包絡または有限点評価のみ）",
+};
+
+const ISOFORM_CANDIDATE_1_5X_STATUS_LABELS = {
+  robustly_included_1_5x: "1.5×採用保証（全域で|log2FC|≥log2(1.5)）",
+  robustly_excluded_1_5x: "1.5×非採用保証（全域で|log2FC|<log2(1.5)）",
+  threshold_1_5x_flip_confirmed: "1.5×閾値跨ぎ確認済（許容構成間で採用反転）",
+  unresolved: "1.5×閾値判定保留（外側包絡または有限点評価のみ）",
+};
+
+const ISOFORM_BOUND_SCOPE_LABELS = {
+  explicit_gene_transcript_profile: "明示的遺伝子別転写産物プロファイル",
+  exact_marginal_unique: "一意局所構成（共存自由度ゼロ）",
+  exact_marginal_independent_of_other_genes: "他遺伝子の構成不確実性に非依存な厳密境界",
+  conditional_single_gene_other_genes_fixed: "他遺伝子構成固定下の単一遺伝子条件付き境界",
+};
+
+const GENE_COL_NAMES = new Set([
+  "gene", "gene_symbol", "genesymbol", "gene symbol", "gene_name", "genename",
+  "gene name", "symbol", "hgnc_symbol", "id", "name", "gene_id", "gene id",
+]);
+const LEN_COL_NAMES = new Set([
+  "effective_length", "effectivelength", "eff_length", "efflength",
+  "transcript_length", "gene_length", "length", "len",
+]);
+
+const VALUE_COL_NAMES = new Set([
+  "expression", "value", "count", "counts", "read_count", "reads", "numreads",
+  "expected_count", "rpm", "tpm", "fpkm", "rpkm", "cpm", "signal", "intensity",
+]);
+
+function populateRnaColumnControls(rawText, wrapEl, unitEl, valSelectEl, lenWrapEl, lenSelectEl) {
+  if (!wrapEl || !valSelectEl || !lenSelectEl) return;
+  const trimmed = (rawText || "").replace(/^\ufeff/, "").trim();
+  if (!trimmed) {
+    wrapEl.hidden = true;
+    return;
+  }
+  const firstLine = trimmed.split(/\r?\n/).find((l) => l.trim() && !l.trim().startsWith("#")) || "";
+  const delim = firstLine.includes("\t") ? "\t" : (firstLine.includes(",") ? "," : ";");
+  const cols = firstLine.split(delim).map((c) => c.replace(/^["']|["']$/g, "").trim()).filter(Boolean);
+  if (cols.length < 2) {
+    wrapEl.hidden = true;
+    return;
+  }
+  const hasHeader =
+    cols.some((c) => {
+      const low = c.toLowerCase();
+      return GENE_COL_NAMES.has(low) || VALUE_COL_NAMES.has(low) || LEN_COL_NAMES.has(low);
+    }) || (cols.length >= 2 && Number.isNaN(Number(cols[1])));
+  wrapEl.hidden = false;
+  valSelectEl.innerHTML = "";
+  const autoOpt = document.createElement("option");
+  autoOpt.value = "";
+  autoOpt.textContent = hasHeader ? "自動 (TPM > FPKM > RPKM 優先)" : "自動 (2列目 / 複数列は要指定)";
+  valSelectEl.append(autoOpt);
+
+  lenSelectEl.innerHTML = "";
+  const autoLenOpt = document.createElement("option");
+  autoLenOpt.value = "";
+  autoLenOpt.textContent = "自動 (effective_length / length)";
+  lenSelectEl.append(autoLenOpt);
+
+  if (hasHeader) {
+    const valCands = cols.filter((c) => !GENE_COL_NAMES.has(c.toLowerCase()) && !LEN_COL_NAMES.has(c.toLowerCase()));
+    const lenCands = cols.filter((c) => LEN_COL_NAMES.has(c.toLowerCase()) || !GENE_COL_NAMES.has(c.toLowerCase()));
+    for (const c of valCands) {
+      const o = document.createElement("option");
+      o.value = c;
+      o.textContent = c;
+      valSelectEl.append(o);
+    }
+    for (const c of lenCands) {
+      const o = document.createElement("option");
+      o.value = c;
+      o.textContent = c;
+      lenSelectEl.append(o);
+    }
+    const tpmCol = valCands.find((c) => c.toLowerCase() === "tpm");
+    if (valCands.length > 1 && tpmCol) {
+      valSelectEl.value = tpmCol;
+    }
+  } else {
+    for (let idx = 1; idx < cols.length; idx += 1) {
+      const colSpec = `col_${idx + 1}`;
+      const vo = document.createElement("option");
+      vo.value = colSpec;
+      vo.textContent = `${colSpec} (第${idx + 1}列)`;
+      valSelectEl.append(vo);
+      const lo = document.createElement("option");
+      lo.value = colSpec;
+      lo.textContent = `${colSpec} (第${idx + 1}列)`;
+      lenSelectEl.append(lo);
+    }
+  }
+  if (lenWrapEl && unitEl) {
+    lenWrapEl.hidden = unitEl.value !== "counts" && !(hasHeader && cols.some((c) => LEN_COL_NAMES.has(c.toLowerCase())));
+  }
+}
+
+async function inspectRnaFileHeader(fileInputEl, wrapEl, unitEl, valSelectEl, lenWrapEl, lenSelectEl) {
+  const f = fileInputEl?.files?.[0];
+  if (!f) {
+    if (wrapEl) wrapEl.hidden = true;
+    return;
+  }
+  if (f.name.toLowerCase().endsWith(".gz")) {
+    if (wrapEl) wrapEl.hidden = false;
+    return;
+  }
+  const headText = await f.slice(0, 4096).text();
+  populateRnaColumnControls(headText, wrapEl, unitEl, valSelectEl, lenWrapEl, lenSelectEl);
+}
+
+function svgEl(tag, attrs = {}, text = "") {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v !== undefined && v !== null) node.setAttribute(k, String(v));
+  }
+  if (text) node.textContent = text;
+  return node;
+}
+
+const CONTINUOUS_MODES = new Set([
+  "continuous_langmuir",
+  "loading_competition_only",
+  "target_depletion_only",
+  "no_competition",
+]);
+
+function syncModelControlVisibility() {
+  const modeVal = els.matchingMode?.value || "stable_da";
+  const isCont = CONTINUOUS_MODES.has(modeVal);
+  if (els.siteOverlapWrap) els.siteOverlapWrap.hidden = !isCont;
+  if (els.continuousSurvivalFormulaWrap) els.continuousSurvivalFormulaWrap.hidden = !isCont;
+  if (els.postBindingEfficacyModeWrap) els.postBindingEfficacyModeWrap.hidden = !isCont;
+  if (els.closeSiteInteractionWrap) els.closeSiteInteractionWrap.hidden = !isCont;
+  if (els.continuousModelNote) els.continuousModelNote.hidden = !isCont;
+  if (els.rankCouplingBetaWrap) els.rankCouplingBetaWrap.hidden = isCont;
+  if (els.repressionModeWrap) els.repressionModeWrap.hidden = isCont;
+  if (els.ago2PoolModeWrap) els.ago2PoolModeWrap.hidden = isCont;
+}
+
+function detectCurrentPresetId() {
+  const modeVal = els.matchingMode?.value || "stable_da";
+  const mirMol = Number(els.maxMirna?.value || 12000);
+  const mrnaMol = Number(els.maxMrna?.value || 250000);
+  const stoichRaw = els.stoichiometryRatio?.value?.trim() || "";
+  const activeFrac = Number(els.activeMirnaFraction?.value || 0.5);
+  const loadMode = els.ago2LoadingMode?.value || "calibrated";
+  const poolMode = els.ago2PoolMode?.value || "proportional";
+  const repStr = Number(els.repressionStrength?.value || 0.8);
+  const stdCounts = mirMol === 12000 && mrnaMol === 250000 && (!stoichRaw || Math.abs(Number(stoichRaw) - 0.048) < 1e-6);
+  const stdPool = Math.abs(activeFrac - 0.5) < 1e-6 && loadMode === "calibrated" && poolMode === "proportional" && Math.abs(repStr - 0.8) < 1e-6;
+  const isStdOverlap =
+    (els.siteOverlapMode?.value || "competitive") === "competitive" &&
+    (els.continuousSurvivalFormula?.value || "additive_log_efficacy") === "additive_log_efficacy" &&
+    (els.postBindingEfficacyMode?.value || "context_scaled") === "context_scaled" &&
+    (els.closeSiteInteractionMode?.value || "none") === "none";
+  if (modeVal === "continuous_langmuir" && stdCounts && stdPool && isStdOverlap) {
+    return "paper_benchmark_v1_12";
+  }
+  if (modeVal === "loading_competition_only" && stdCounts && stdPool && isStdOverlap) {
+    return "upregulation_top20_loading_only";
+  }
+  if (modeVal === "target_depletion_only" && stdCounts && stdPool && isStdOverlap) {
+    return "direct_repression_depletion_only";
+  }
+  if (
+    modeVal === "stable_da" &&
+    stdCounts &&
+    stdPool &&
+    (els.repressionMode?.value || "cooperative") === "cooperative" &&
+    Math.abs(Number(els.rankCouplingBeta?.value || 1.5) - 1.5) < 1e-6
+  ) {
+    return "discrete_stable_da";
+  }
+  return "custom";
+}
+
+const PRESET_TASK_NOTES = {
+  discrete_stable_da:
+    "離散1:1安定マッチング設定：単一分子単位の対応関係・境界較正係数 R・占有上限を明示追跡する基本設定です。",
+  paper_benchmark_v1_12:
+    "完全機構モデル基準設定：AGO2装填競合・標的結合減衰・容量遵守孤立反実仮想帰属を同時計算する比較基準です（課題別の最良精度には下の課題別プリセットも併用してください）。",
+  paper_benchmark_v1_11:
+    "完全機構モデル基準設定：AGO2装填競合・標的結合減衰・容量遵守孤立反実仮想帰属を同時計算する比較基準です（課題別の最良精度には下の課題別プリセットも併用してください）。",
+  paper_benchmark_v1_10:
+    "完全機構モデル基準設定：AGO2装填競合・標的結合減衰・装填前反実仮想帰属を同時計算する比較基準です（課題別の最良精度には下の課題別プリセットも併用してください）。",
+  paper_benchmark_v1_9:
+    "完全機構モデル基準設定：AGO2装填競合・標的結合減衰・反実仮想チャネル帰属を同時計算する比較基準です。",
+  paper_benchmark_v1_8:
+    "完全機構モデル基準設定：AGO2装填競合・標的結合減衰・反実仮想チャネル帰属を同時計算する比較基準です。",
+  paper_benchmark_v1_7:
+    "完全機構モデル基準設定：AGO2装填競合と標的結合減衰を同時計算する比較基準です。",
+  upregulation_top20_loading_only:
+    "課題別推奨（急性上昇Top20抽出）：装填競合のみ（標的減衰OFF）は急性miRNA導入後の間接上昇Top20候補抽出で高い精度を示します。",
+  direct_repression_depletion_only:
+    "課題別推奨（直接抑制順位付け）：標的結合減衰のみ（装填競合OFF）は導入miRNAによる直接抑制順位付けに適します。",
+  custom:
+    "カスタム設定：急性上昇Top20抽出には「装填競合のみ」、直接抑制順位付けには「標的結合減衰のみ」、統合機構評価には「Continuous Langmuir」または「Stable DA」が適します。",
+};
+
+function applyPresetProfile(presetId) {
+  if (
+    presetId === "paper_benchmark_v1_12" ||
+    presetId === "paper_benchmark_v1_11" ||
+    presetId === "paper_benchmark_v1_10" ||
+    presetId === "paper_benchmark_v1_9" ||
+    presetId === "paper_benchmark_v1_8" ||
+    presetId === "paper_benchmark_v1_7" ||
+    presetId === "paper_benchmark_v1_6" ||
+    presetId === "paper_benchmark_v1_5" ||
+    presetId === "paper_benchmark_v1_4"
+  ) {
+    if (els.matchingMode) els.matchingMode.value = "continuous_langmuir";
+    if (els.siteOverlapMode) els.siteOverlapMode.value = "competitive";
+    if (els.continuousSurvivalFormula) els.continuousSurvivalFormula.value = "additive_log_efficacy";
+    if (els.postBindingEfficacyMode) els.postBindingEfficacyMode.value = "context_scaled";
+    if (els.closeSiteInteractionMode) els.closeSiteInteractionMode.value = "none";
+    if (els.activeMirnaFraction) els.activeMirnaFraction.value = "0.5";
+    if (els.ago2LoadingMode) els.ago2LoadingMode.value = "calibrated";
+    if (els.ago2PoolMode) els.ago2PoolMode.value = "proportional";
+    if (els.repressionStrength) els.repressionStrength.value = "0.8";
+    if (els.maxMirna) els.maxMirna.value = "12000";
+    if (els.maxMrna) els.maxMrna.value = "250000";
+    if (els.stoichiometryRatio) els.stoichiometryRatio.value = "";
+  } else if (presetId === "upregulation_top20_loading_only") {
+    if (els.matchingMode) els.matchingMode.value = "loading_competition_only";
+    if (els.siteOverlapMode) els.siteOverlapMode.value = "competitive";
+    if (els.activeMirnaFraction) els.activeMirnaFraction.value = "0.5";
+    if (els.ago2LoadingMode) els.ago2LoadingMode.value = "calibrated";
+    if (els.ago2PoolMode) els.ago2PoolMode.value = "proportional";
+    if (els.repressionStrength) els.repressionStrength.value = "0.8";
+    if (els.maxMirna) els.maxMirna.value = "12000";
+    if (els.maxMrna) els.maxMrna.value = "250000";
+    if (els.stoichiometryRatio) els.stoichiometryRatio.value = "";
+  } else if (presetId === "direct_repression_depletion_only") {
+    if (els.matchingMode) els.matchingMode.value = "target_depletion_only";
+    if (els.siteOverlapMode) els.siteOverlapMode.value = "competitive";
+    if (els.activeMirnaFraction) els.activeMirnaFraction.value = "0.5";
+    if (els.ago2LoadingMode) els.ago2LoadingMode.value = "calibrated";
+    if (els.ago2PoolMode) els.ago2PoolMode.value = "proportional";
+    if (els.repressionStrength) els.repressionStrength.value = "0.8";
+    if (els.maxMirna) els.maxMirna.value = "12000";
+    if (els.maxMrna) els.maxMrna.value = "250000";
+    if (els.stoichiometryRatio) els.stoichiometryRatio.value = "";
+  } else if (presetId === "discrete_stable_da") {
+    if (els.matchingMode) els.matchingMode.value = "stable_da";
+    if (els.repressionMode) els.repressionMode.value = "cooperative";
+    if (els.rankCouplingBeta) els.rankCouplingBeta.value = "1.5";
+    if (els.activeMirnaFraction) els.activeMirnaFraction.value = "0.5";
+    if (els.ago2LoadingMode) els.ago2LoadingMode.value = "calibrated";
+    if (els.ago2PoolMode) els.ago2PoolMode.value = "proportional";
+    if (els.repressionStrength) els.repressionStrength.value = "0.8";
+    if (els.maxMirna) els.maxMirna.value = "12000";
+    if (els.maxMrna) els.maxMrna.value = "250000";
+    if (els.stoichiometryRatio) els.stoichiometryRatio.value = "";
+  }
+  updateCalculationSummary();
+}
+
+function updateCalculationSummary() {
+  syncModelControlVisibility();
+  const detectedPreset = detectCurrentPresetId();
+  if (els.presetProfileSelect) {
+    els.presetProfileSelect.value = detectedPreset;
+  }
+  if (els.presetTaskGuidanceNote) {
+    els.presetTaskGuidanceNote.textContent = PRESET_TASK_NOTES[detectedPreset] || PRESET_TASK_NOTES.custom;
+  }
+  if (!els.calculationSummaryText) return;
+  const modeVal = els.matchingMode?.value || "stable_da";
+  const modeLabel = MATCHING_MODE_LABELS[modeVal] || modeVal;
+  const isLangmuirFamily = CONTINUOUS_MODES.has(modeVal);
+  const rawActiveFrac = Number(els.activeMirnaFraction?.value || 0.5);
+  const reqActivePct = Math.round(rawActiveFrac * 100);
+  const effActivePct = isLangmuirFamily ? Math.min(92, reqActivePct) : reqActivePct;
+  const activeNote = isLangmuirFamily && reqActivePct > 92
+    ? `稼働AGO2 実効${effActivePct}% (指定${reqActivePct}%上限)`
+    : `稼働AGO2 ${effActivePct}%`;
+  const repModeVal = els.repressionMode?.value || "cooperative";
+  const repMaxPct = Math.round(Number(els.repressionStrength?.value || 0.8) * 100);
+  const repLabel = isLangmuirFamily
+    ? `生化学KD線形 (スケール${repMaxPct}%)`
+    : `${repModeVal === "cooperative" ? "協同的Hill" : repModeVal === "variable" ? "可変" : "固定"} (最大${repMaxPct}% · β=${els.rankCouplingBeta?.value ?? 1.5})`;
+  const mirMol = Number(els.maxMirna?.value || 12000).toLocaleString();
+  const mrnaMol = Number(els.maxMrna?.value || 250000).toLocaleString();
+  const stoichRaw = els.stoichiometryRatio?.value?.trim();
+  const stoichNote = stoichRaw ? `量比ρ=${stoichRaw} (${mrnaMol}分子)` : `${mirMol} : ${mrnaMol}分子`;
+  const overlapMap = {
+    competitive: "区間排他競合",
+    exact_coordinate_only: "完全一致座標のみ",
+    independent: "独立占有",
+  };
+  const overlapNote = isLangmuirFamily
+    ? ` · 結合区間:${overlapMap[els.siteOverlapMode?.value] || "区間排他競合"}`
+    : "";
+  els.calculationSummaryText.textContent =
+    `計算モデル: ${modeLabel}${overlapNote} · ${activeNote} · ${repLabel} · ${stoichNote}`;
+}
+
+function setComplexityMode(mode) {
+  state.complexity = mode === "expert" ? "expert" : "simple";
+  document.body.dataset.complexity = state.complexity;
+  const isSimple = state.complexity === "simple";
+  if (els.simpleModeBtn) {
+    els.simpleModeBtn.classList.toggle("active", isSimple);
+    els.simpleModeBtn.setAttribute("aria-pressed", String(isSimple));
+  }
+  if (els.expertModeBtn) {
+    els.expertModeBtn.classList.toggle("active", !isSimple);
+    els.expertModeBtn.setAttribute("aria-pressed", String(!isSimple));
+  }
+  updateCalculationSummary();
+}
+
+function setWorkflowMode(mode) {
+  state.workflow = ["forward", "reverse", "isomir"].includes(mode) ? mode : "forward";
+  document.body.dataset.workflow = state.workflow;
+  for (const btn of document.querySelectorAll("[data-workflow-target]")) {
+    btn.classList.toggle("active", btn.dataset.workflowTarget === state.workflow);
+  }
+  for (const pane of document.querySelectorAll(".workflow-pane")) {
+    pane.hidden = pane.dataset.pane !== state.workflow;
+  }
+  const copy = WORKFLOW_COPY[state.workflow] || WORKFLOW_COPY.forward;
+  if (els.workflowLead) els.workflowLead.textContent = copy.lead;
+  if (els.activeWorkflowHeading) els.activeWorkflowHeading.textContent = copy.heading;
+  if (state.currentJobId && els.optionPanel && !els.optionPanel.hidden) {
+    els.optionPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+}
+
+function parseCsvRowSimple(line, delim) {
+  return line.split(delim).map((c) => c.replace(/^["']|["']$/g, "").trim());
+}
+
+function updateReplicateDesignLivePreview() {
+  const previewEl = els.replicateDesignLiveSummary;
+  if (!previewEl) return;
+  const rawDesign = (els.replicateDesignText?.value || "").replace(/^\ufeff/, "").trim();
+  previewEl.classList.remove("is-estimable", "is-unestimable");
+  if (!rawDesign) {
+    previewEl.textContent =
+      "デザイン対応表を入力すると、実行前に独立ドナー数・処置試料数・測定件数・集団推論の可否を表示します。";
+    return;
+  }
+  const lines = rawDesign.split(/\r?\n/).filter((l) => l.trim() && !l.trim().startsWith("#"));
+  if (!lines.length) return;
+  const delim = lines[0].includes("\t") ? "\t" : lines[0].includes(",") ? "," : ";";
+  const rows = lines.map((l) => parseCsvRowSimple(l, delim)).filter((r) => r.some(Boolean));
+  if (!rows.length) return;
+
+  let matrixCols = null;
+  const rawMat = (els.replicateMatrixText?.value || "").replace(/^\ufeff/, "").trim();
+  if (rawMat) {
+    const firstMat = rawMat.split(/\r?\n/).find((l) => l.trim() && !l.trim().startsWith("#")) || "";
+    const matDelim = firstMat.includes("\t") ? "\t" : firstMat.includes(",") ? "," : ";";
+    const mCols = parseCsvRowSimple(firstMat, matDelim).slice(1).filter(Boolean);
+    if (mCols.length) matrixCols = new Set(mCols);
+  }
+
+  const grpCtrl = new Set(["control", "ctrl", "untreated", "wt", "vehicle", "mock", "baseline", "0", "a", "ref", "reference"]);
+  const grpTrt = new Set(["treatment", "treated", "perturbation", "perturbed", "ko", "kd", "oe", "mimic", "inhibitor", "case", "1", "b"]);
+  const hdrLow = rows[0].map((c) => c.toLowerCase());
+  const isHeader = hdrLow.some((h) =>
+    ["sample", "sample_id", "group", "condition", "donor", "subject", "biosample", "batch", "block", "clone"].includes(h),
+  );
+  let sampleIdx = 0;
+  let groupIdx = 1;
+  let donorIdx = null;
+  let biosampleIdx = null;
+  let batchIdx = null;
+  let blockIdx = null;
+  let cloneIdx = null;
+  let dataStart = 0;
+  if (isHeader) {
+    dataStart = 1;
+    hdrLow.forEach((h, idx) => {
+      if (["sample", "sample_id", "sampleid", "column", "col", "replicate"].includes(h)) sampleIdx = idx;
+      else if (["group", "condition", "arm", "treatment", "status", "class"].includes(h)) groupIdx = idx;
+      else if (["donor", "donor_id", "subject", "subject_id", "individual", "patient", "animal", "mouse"].includes(h)) donorIdx = idx;
+      else if (["biosample", "biosample_id", "biological_sample", "treated_unit", "well", "dish", "culture", "flask"].includes(h)) biosampleIdx = idx;
+      else if (["batch", "batch_id", "run", "lane", "plate", "seq_batch", "tech_batch"].includes(h)) batchIdx = idx;
+      else if (["block", "pair", "pair_id", "passage", "stratum"].includes(h)) blockIdx = idx;
+      else if (["clone", "clone_id", "lineage", "cell_line", "unit_id", "biological_unit"].includes(h)) cloneIdx = idx;
+    });
+  } else {
+    const nCol = rows[0].length;
+    if (nCol >= 5) {
+      donorIdx = 2;
+      biosampleIdx = 3;
+      batchIdx = 4;
+    } else if (nCol === 4) {
+      blockIdx = 2;
+      cloneIdx = 3;
+    } else if (nCol === 3) {
+      blockIdx = 2;
+    }
+  }
+
+  const validSamples = [];
+  for (let i = dataStart; i < rows.length; i += 1) {
+    const r = rows[i];
+    if (r.length <= Math.max(sampleIdx, groupIdx)) continue;
+    const sName = r[sampleIdx];
+    const gRaw = (r[groupIdx] || "").toLowerCase();
+    const grp = grpCtrl.has(gRaw) ? "control" : grpTrt.has(gRaw) ? "treatment" : null;
+    if (!sName || !grp) continue;
+    if (matrixCols && !matrixCols.has(sName)) continue;
+    const rawDonor = donorIdx !== null && r[donorIdx] ? r[donorIdx] : "";
+    const rawBio = biosampleIdx !== null && r[biosampleIdx] ? r[biosampleIdx] : "";
+    const rawBatch = batchIdx !== null && r[batchIdx] ? r[batchIdx] : "";
+    const rawBlock = blockIdx !== null && r[blockIdx] ? r[blockIdx] : "";
+    const rawClone = cloneIdx !== null && r[cloneIdx] ? r[cloneIdx] : "";
+
+    const donor = rawDonor || rawClone || rawBlock || `${grp}::${rawBio || sName}`;
+    let biosample = rawBio;
+    if (!biosample) {
+      biosample = (rawBatch && (rawDonor || rawClone || rawBlock)) ? `${donor}::${grp}` : `${donor}::${grp}::${sName}`;
+    }
+    const batch = rawBatch || (rawDonor && rawBlock && rawBlock !== rawDonor ? rawBlock : "");
+    validSamples.push({ sName, grp, donor, biosampleKey: `${donor}||${grp}||${biosample}`, batch });
+  }
+
+  if (!validSamples.length) {
+    previewEl.textContent =
+      "実行前デザイン診断: 有効な control / treatment 行が検出されていません（列名または試料名の一致を確認してください）。";
+    return;
+  }
+
+  const nMeas = validSamples.length;
+  const bioSet = new Set(validSamples.map((x) => x.biosampleKey));
+  const donorGroups = new Map();
+  const ctrlBios = new Set();
+  const trtBios = new Set();
+  const batches = new Set();
+  for (const x of validSamples) {
+    if (!donorGroups.has(x.donor)) donorGroups.set(x.donor, new Set());
+    donorGroups.get(x.donor).add(x.grp);
+    if (x.grp === "control") ctrlBios.add(x.biosampleKey);
+    else trtBios.add(x.biosampleKey);
+    if (x.batch) batches.add(x.batch);
+  }
+  const nBio = bioSet.size;
+  const nDonors = donorGroups.size;
+  const pairedDonors = [...donorGroups.values()].filter((gs) => gs.has("control") && gs.has("treatment")).length;
+  const ctrlOnlyDonors = [...donorGroups.values()].filter((gs) => gs.has("control") && !gs.has("treatment")).length;
+  const trtOnlyDonors = [...donorGroups.values()].filter((gs) => gs.has("treatment") && !gs.has("control")).length;
+
+  let estimable = true;
+  let reason = "";
+  if (ctrlBios.size === 0 || trtBios.size === 0) {
+    estimable = false;
+    reason = "対照または処置試料が不足";
+  } else if (nDonors < 2 || (pairedDonors === 1 && ctrlOnlyDonors === 0 && trtOnlyDonors === 0) || (pairedDonors === 0 && ctrlOnlyDonors <= 1 && trtOnlyDonors <= 1)) {
+    estimable = false;
+    reason = nDonors === 1 ? "単一ドナー内の技術/バッチ反復のみ（df=0・q=NA）" : "独立単位自由度 df=0（記述順位のみ・q=NA）";
+  }
+
+  const batchNote = nMeas > nBio ? `（再測定/バッチ${batches.size || "-"}件は${nBio}処置試料へ縮約）` : "";
+  if (estimable) {
+    previewEl.classList.add("is-estimable");
+    previewEl.textContent =
+      `実行前デザイン診断: ドナー/独立単位 ${nDonors}件、処置前後 ${nBio}試料、測定 ${nMeas}件${batchNote} — 集団推論可能`;
+  } else {
+    previewEl.classList.add("is-unestimable");
+    previewEl.textContent =
+      `実行前デザイン診断: ドナー${nDonors}人、処置前後${nBio}試料、測定${nMeas}件${batchNote} — 集団推論不可（${reason}）`;
+  }
+}
+
+function setReverseInputMode(mode) {
+  const valid = ["expression_table", "effect_table", "replicate_matrix"].includes(mode) ? mode : "expression_table";
+  state.reverseInputMode = valid;
+  if (els.reverseInputMode) els.reverseInputMode.value = valid;
+  for (const btn of document.querySelectorAll("[data-reverse-mode]")) {
+    btn.classList.toggle("active", btn.dataset.reverseMode === valid);
+  }
+  if (els.reverseFormatGuide) {
+    els.reverseFormatGuide.innerHTML = REVERSE_MODE_GUIDES[valid] || REVERSE_MODE_GUIDES.expression_table;
+  }
+  if (els.reverseExpressionPane) els.reverseExpressionPane.hidden = valid !== "expression_table";
+  if (els.reverseEffectPane) els.reverseEffectPane.hidden = valid !== "effect_table";
+  if (els.reverseReplicatePane) els.reverseReplicatePane.hidden = valid !== "replicate_matrix";
+  if (valid === "replicate_matrix") {
+    updateReplicateDesignLivePreview();
+  }
+}
+
+function syncModalityCards() {
+  if (!els.modalityCardGrid || !els.optionEffect) return;
+  const val = els.optionEffect.value;
+  for (const card of els.modalityCardGrid.querySelectorAll(".modality-card")) {
+    card.classList.toggle("active", card.dataset.effect === val);
+  }
+  updateLocusSelector();
+}
+
+function multiLocusBaseKey(canonical) {
+  const s = (canonical || "").trim();
+  const mLoc = s.match(/^(hsa-(?:miR|let)-\d+[a-z]*)-\d+-(5p|3p)(?:\.\d+)?$/i);
+  if (mLoc) return mLoc[1];
+  const noDot = s.includes(".") ? s.split(".")[0] : s;
+  if (noDot.endsWith("-5p") || noDot.endsWith("-3p")) {
+    return noDot.slice(0, -3);
+  }
+  return noDot;
+}
+
+function syncLocusShareControls() {
+  const locusVisible = Boolean(els.optionLocusWrap && !els.optionLocusWrap.hidden);
+  const isAllLoci = els.optionLocus?.value === "ALL_LOCI";
+  const showShareMode = locusVisible && !isAllLoci;
+  if (els.optionLocusShareModeWrap) {
+    els.optionLocusShareModeWrap.hidden = !showShareMode;
+  }
+  if (els.optionLocusShareCustomWrap) {
+    els.optionLocusShareCustomWrap.hidden = !(showShareMode && els.optionLocusShareMode?.value === "custom");
+  }
+}
+
+function updateLocusSelector() {
+  if (!els.optionLocusWrap || !els.optionLocus) return;
+  const effectVal = els.optionEffect?.value || "";
+  const selected = els.optionMirna?.value || "";
+  if (effectVal !== "crispr_ko" || !selected) {
+    els.optionLocusWrap.hidden = true;
+    els.optionLocus.innerHTML = "";
+    syncLocusShareControls();
+    return;
+  }
+  const baseKey = multiLocusBaseKey(selected);
+  const lociDefs = state.config?.multiLocusPrecursors?.[baseKey] || [];
+  const encodingLoci = lociDefs.filter((d) => (d.arms || []).includes(selected));
+  if (encodingLoci.length <= 1) {
+    els.optionLocusWrap.hidden = true;
+    els.optionLocus.innerHTML = "";
+    syncLocusShareControls();
+    return;
+  }
+  const prev = els.optionLocus.value;
+  els.optionLocus.innerHTML = "";
+  for (const loc of encodingLoci) {
+    const opt = document.createElement("option");
+    opt.value = loc.locusId;
+    opt.textContent = `${loc.locusId}${loc.cytoband ? ` (${loc.cytoband})` : ""} — 単一座位欠失`;
+    els.optionLocus.append(opt);
+  }
+  const allOpt = document.createElement("option");
+  allOpt.value = "ALL_LOCI";
+  allOpt.textContent = `全${encodingLoci.length}遺伝子座 一括欠失 (${encodingLoci.map((d) => d.locusId).join(" + ")})`;
+  els.optionLocus.append(allOpt);
+  if (prev && [...els.optionLocus.options].some((o) => o.value === prev)) {
+    els.optionLocus.value = prev;
+  }
+  els.optionLocusWrap.hidden = false;
+  syncLocusShareControls();
+}
+
+function setupDropzone(zoneEl, inputEl, badgeEl, emptyText, onChangeCallback) {
+  if (!zoneEl || !inputEl) return;
+  const refreshBadge = () => {
+    const f = inputEl.files?.[0];
+    if (!badgeEl) return;
+    if (f) {
+      const kb = Math.max(1, Math.round(f.size / 1024));
+      badgeEl.textContent = `✓ 選択済: ${f.name} (${kb.toLocaleString()} KB)`;
+      badgeEl.classList.add("loaded");
+    } else {
+      badgeEl.textContent = emptyText;
+      badgeEl.classList.remove("loaded");
+    }
+  };
+  zoneEl.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    zoneEl.classList.add("drag-over");
+  });
+  zoneEl.addEventListener("dragleave", () => {
+    zoneEl.classList.remove("drag-over");
+  });
+  zoneEl.addEventListener("drop", (e) => {
+    e.preventDefault();
+    zoneEl.classList.remove("drag-over");
+    if (e.dataTransfer?.files?.length) {
+      inputEl.files = e.dataTransfer.files;
+      refreshBadge();
+      if (onChangeCallback) onChangeCallback();
+    }
+  });
+  inputEl.addEventListener("change", () => {
+    refreshBadge();
+    if (onChangeCallback) onChangeCallback();
+  });
+}
+
+function wireTextFileToTextarea(fileInputEl, textareaEl) {
+  if (!fileInputEl || !textareaEl) return;
+  fileInputEl.addEventListener("change", async () => {
+    const f = fileInputEl.files?.[0];
+    const badgeEl = fileInputEl.closest(".dropzone-card")?.querySelector(".file-status-badge");
+    if (!f) {
+      if (badgeEl) {
+        badgeEl.textContent = "未選択（下のテキスト貼り付けも利用可能）";
+        badgeEl.classList.remove("loaded");
+      }
+      return;
+    }
+    if (badgeEl) {
+      const kb = Math.max(1, Math.round(f.size / 1024));
+      badgeEl.textContent = `✓ 選択済: ${f.name} (${kb.toLocaleString()} KB)`;
+      badgeEl.classList.add("loaded");
+    }
+    textareaEl.value = await f.text();
+  });
+}
 
 function analysisButton() {
   return els.form.querySelector("button[type='submit']");
 }
 
+function optionButtons() {
+  return [
+    els.mirnaOptionForm?.querySelector("button[type='submit']"),
+    els.doseResponseButton,
+    els.stoichiometryButton,
+    els.reverseMirageForm?.querySelector("button[type='submit']"),
+    els.isomirOptionForm?.querySelector("button[type='submit']"),
+  ].filter(Boolean);
+}
+
 function currentProfileAvailable() {
+  if (els.baselineRnaFile?.files?.length) return true;
   const tissue = state.config?.tissues.find((item) => item.code === els.tissue.value);
   if (!tissue) return false;
   return els.condition.value === "normal" ? tissue.hasNormal : tissue.hasCancer;
@@ -57,7 +865,16 @@ function currentProfileAvailable() {
 
 function syncSubmitState() {
   const button = analysisButton();
-  button.disabled = state.busy || !currentProfileAvailable();
+  button.disabled = state.busy || state.optionBusy || !currentProfileAvailable();
+  const isoBtn = els.isomirOptionForm?.querySelector("button[type='submit']");
+  const hasValidIso = Boolean(els.originalMirna?.value && els.isomirA?.value);
+  for (const optBtn of optionButtons()) {
+    if (optBtn === isoBtn) {
+      optBtn.disabled = state.busy || state.optionBusy || !state.currentJobId || !hasValidIso;
+    } else {
+      optBtn.disabled = state.busy || state.optionBusy || !state.currentJobId;
+    }
+  }
 }
 
 function setMessage(text, type = "warn") {
@@ -101,11 +918,11 @@ function metric(label, value) {
   const node = document.createElement("div");
   node.className = "metric";
   node.setAttribute("aria-label", `${label}: ${value}`);
-  const strong = document.createElement("strong");
-  strong.textContent = value;
   const span = document.createElement("span");
   span.textContent = label;
-  node.append(strong, span);
+  const strong = document.createElement("strong");
+  strong.textContent = value;
+  node.append(span, strong);
   return node;
 }
 
@@ -121,20 +938,93 @@ function chip(className, label, value) {
   return node;
 }
 
-function fillSelect(select, values, preferredValue = "") {
-  select.innerHTML = "";
-  for (const value of values || []) {
-    const option = document.createElement("option");
-    option.value = value;
-    option.textContent = value;
-    select.append(option);
+function routeSiteOrGeneIsoformInput(rawText) {
+  const trimmed = (rawText || "").trim();
+  if (!trimmed) return {};
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    return { siteIsoformRatios: trimmed };
   }
-  if (preferredValue && values?.includes(preferredValue)) {
-    select.value = preferredValue;
+  const firstDataLine = trimmed
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find((l) => l && !l.startsWith("#")) || "";
+  const delim = firstDataLine.includes("\t") ? "\t" : (firstDataLine.includes(",") ? "," : ";");
+  const colCount = firstDataLine.split(delim).filter((c) => c.trim() !== "").length;
+  if (colCount <= 2) {
+    const dict = {};
+    const lines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+    for (let i = 0; i < lines.length; i += 1) {
+      const parts = lines[i].split(delim).map((x) => x.replace(/^["']|["']$/g, "").trim());
+      if (parts.length < 2) continue;
+      const val = Number(parts[1]);
+      if (i === 0 && Number.isNaN(val)) continue;
+      if (!Number.isNaN(val) && parts[0]) {
+        dict[parts[0]] = val;
+      }
+    }
+    return Object.keys(dict).length ? { geneIsoformRatios: dict } : {};
+  }
+  return { siteIsoformRatios: trimmed };
+}
+
+function renderOptionMirnaOptions(preferredValue = "") {
+  const current = preferredValue || els.optionMirna.value;
+  const query = (els.optionMirnaFilter?.value || "").trim().toLowerCase();
+  const allMirnas = state.config?.mirnas || [];
+  const tsSet = new Set(state.config?.targetscanMirnas || []);
+  const inputSet = state.inputMirnaSet;
+
+  const filtered = allMirnas.filter((name) => !query || name.toLowerCase().includes(query));
+  filtered.sort((a, b) => {
+    const aTs = tsSet.has(a) ? 0 : 1;
+    const bTs = tsSet.has(b) ? 0 : 1;
+    const aIn = inputSet.has(a) ? 0 : 1;
+    const bIn = inputSet.has(b) ? 0 : 1;
+    const aRank = aTs * 2 + aIn;
+    const bRank = bTs * 2 + bIn;
+    if (aRank !== bRank) return aRank - bRank;
+    return a.localeCompare(b);
+  });
+
+  els.optionMirna.innerHTML = "";
+  for (const name of filtered) {
+    const option = document.createElement("option");
+    option.value = name;
+    const tags = [];
+    if (inputSet.has(name)) tags.push("入力内");
+    tags.push(tsSet.has(name) ? "TS予測収録" : "TS予測未収録");
+    option.textContent = `${name} (${tags.join("・")})`;
+    els.optionMirna.append(option);
+  }
+  if (current && filtered.includes(current)) {
+    els.optionMirna.value = current;
+  } else if (filtered.length > 0) {
+    els.optionMirna.value = filtered[0];
+  }
+  updateOptionFamilyHint();
+  updateLocusSelector();
+}
+
+function updateOptionFamilyHint() {
+  if (!els.optionFamilyHint) return;
+  const selected = els.optionMirna?.value || "";
+  const tsSet = new Set(state.config?.targetscanMirnas || []);
+  const fam = state.config?.mirnaFamilies?.[selected];
+  const count = fam ? (state.config?.familySizes?.[fam] ?? 1) : 0;
+  if (selected && !tsSet.has(selected)) {
+    els.optionFamilyHint.textContent = fam
+      ? `（Seed: ${fam} · 登録${count}種 · TargetScan保存予測DBに未収録）`
+      : "（Seedファミリー未登録・標的予測DB未収録）";
+  } else if (fam) {
+    els.optionFamilyHint.textContent = `（Seed: ${fam} · 登録 ${count}種 · TS保存予測収録）`;
+  } else {
+    els.optionFamilyHint.textContent = "";
   }
 }
 
 function fillPercentSelect(select, preferredValue) {
+  if (!select) return;
+  const current = select.value;
   select.innerHTML = "";
   for (const value of [0, 10, 20, 30, 40, 50]) {
     const option = document.createElement("option");
@@ -142,10 +1032,18 @@ function fillPercentSelect(select, preferredValue) {
     option.textContent = `${value}%`;
     select.append(option);
   }
-  select.value = String(preferredValue);
+  select.value = current && ["0", "10", "20", "30", "40", "50"].includes(current)
+    ? current
+    : String(preferredValue);
 }
 
 function updateAvailability() {
+  if (els.baselineRnaFile?.files?.length) {
+    els.availability.textContent = "対照RNA-seq: カスタム ✓";
+    els.availability.className = "availability-badge ready";
+    syncSubmitState();
+    return;
+  }
   const tissue = state.config?.tissues.find((item) => item.code === els.tissue.value);
   if (!tissue) {
     els.availability.textContent = "";
@@ -154,7 +1052,7 @@ function updateAvailability() {
     return;
   }
   const hasProfile = els.condition.value === "normal" ? tissue.hasNormal : tissue.hasCancer;
-  els.availability.textContent = hasProfile ? "Reference ready" : "Reference missing";
+  els.availability.textContent = hasProfile ? "HPA参照 ✓" : "参照なし";
   els.availability.className = `availability-badge ${hasProfile ? "ready" : "warn"}`;
   syncSubmitState();
 }
@@ -163,15 +1061,143 @@ function renderReferenceStrip(config) {
   els.referenceStrip.innerHTML = "";
   const stats = config.stats || {};
   if (!config.dbReady) {
-    els.referenceStrip.append(chip("reference-chip", "Reference", "DB not built"));
+    els.referenceStrip.append(chip("reference-chip", "状態", "参照DB未構築"));
     return;
   }
+  const siteRecs = stats.targetBindingSiteRecords ?? stats.targetBindingSites ?? 0;
+  const uniqCoords = stats.distinctBindingCoordinates;
+  const siteText = uniqCoords
+    ? `${siteRecs.toLocaleString()}件 (一意座標 ${uniqCoords.toLocaleString()}か所)`
+    : `${siteRecs.toLocaleString()}件`;
   els.referenceStrip.append(
-    chip("reference-chip ok", "mRNA profiles", String(stats.expressionProfiles ?? 0)),
-    chip("reference-chip", "miRBase names", String(stats.mirnaNames ?? 0)),
-    chip("reference-chip", "TargetScan pairs", String(stats.targetPredictions ?? 0)),
-    chip("reference-chip", "TargetScan-matchable miRNAs", String(stats.targetscanMirnas ?? 0)),
+    chip("reference-chip", "HPA mRNA", `${(stats.expressionProfiles ?? 0).toLocaleString()}件`),
+    chip(
+      "reference-chip",
+      "TargetScan到達 / miRBase",
+      `${(stats.targetscanMirnas ?? 0).toLocaleString()} / ${(stats.mirnaNames ?? 0).toLocaleString()} (${stats.targetFamilies ?? 0} family)`,
+    ),
+    chip("reference-chip", "予測遺伝子対", `${(stats.targetPredictions ?? 0).toLocaleString()}組`),
+    chip("reference-chip", "部位レコード", siteText),
   );
+}
+
+function updateIsomirAlignmentHint() {
+  if (!els.isomirAlignmentHint) return;
+  const orig = els.originalMirna?.value || "";
+  const isoA = els.isomirA?.value || "";
+  const isoB = els.isomirB?.value || "";
+  const partners = state.config?.verifiedIsomirCatalog?.[orig] || [];
+  const metaA = partners.find((p) => p.isomir === isoA);
+  if (!orig || !metaA) {
+    els.isomirAlignmentHint.textContent = "※同一前駆体アームから生じる5′末端シフト予測ペアのみ比較可能です。";
+    return;
+  }
+  const dirA = metaA.shiftNt > 0 ? `+${metaA.shiftNt}nt (5′短縮)` : `${metaA.shiftNt}nt (5′伸長)`;
+  const metaB = isoB ? partners.find((p) => p.isomir === isoB) : null;
+  const partBText = metaB
+    ? ` ／ 第2変異 ${metaB.isomir}: ${metaB.shiftNt > 0 ? `+${metaB.shiftNt}nt` : `${metaB.shiftNt}nt`} (Seed ${metaB.isomirSeed})`
+    : "";
+  els.isomirAlignmentHint.textContent =
+    `✓ 同一前駆体アライメント確認済: ${orig} [5′-${metaA.original5pNt} · Seed ${metaA.originalSeed}] → ` +
+    `${isoA} [${dirA} · 5′-${metaA.isomir5pNt} · 新Seed ${metaA.isomirSeed} · 共通コア${metaA.coreOverlapNt}nt]${partBText}`;
+}
+
+function updateIsomirPartnerOptions(preferredA = "", preferredB = "") {
+  if (!els.originalMirna || !els.isomirA || !els.isomirB) return;
+  const orig = els.originalMirna.value || "";
+  const partners = state.config?.verifiedIsomirCatalog?.[orig] || [];
+  const prevA = preferredA || els.isomirA.value;
+  const prevB = preferredB !== undefined ? preferredB : els.isomirB.value;
+
+  els.isomirA.innerHTML = "";
+  for (const p of partners) {
+    const opt = document.createElement("option");
+    opt.value = p.isomir;
+    const shiftStr = p.shiftNt > 0 ? `+${p.shiftNt}nt` : `${p.shiftNt}nt`;
+    opt.textContent = `${p.isomir} (${shiftStr} · 5′-${p.original5pNt}→${p.isomir5pNt} · Seed ${p.originalSeed}→${p.isomirSeed})`;
+    els.isomirA.append(opt);
+  }
+  if (prevA && partners.some((p) => p.isomir === prevA)) {
+    els.isomirA.value = prevA;
+  } else if (partners.length > 0) {
+    els.isomirA.value = partners[0].isomir;
+  }
+
+  const chosenA = els.isomirA.value;
+  els.isomirB.innerHTML = "";
+  const noneOpt = document.createElement("option");
+  noneOpt.value = "";
+  noneOpt.textContent = "なし (1対1 5′切断シフト比較)";
+  els.isomirB.append(noneOpt);
+  for (const p of partners) {
+    if (p.isomir === chosenA) continue;
+    const opt = document.createElement("option");
+    opt.value = p.isomir;
+    const shiftStr = p.shiftNt > 0 ? `+${p.shiftNt}nt` : `${p.shiftNt}nt`;
+    opt.textContent = `${p.isomir} (${shiftStr} · Seed ${p.isomirSeed})`;
+    els.isomirB.append(opt);
+  }
+  if (prevB && partners.some((p) => p.isomir === prevB && p.isomir !== chosenA)) {
+    els.isomirB.value = prevB;
+  } else {
+    els.isomirB.value = "";
+  }
+  if (els.isomirBPercent) {
+    if (!els.isomirB.value) {
+      els.isomirBPercent.value = "0";
+      els.isomirBPercent.disabled = true;
+    } else {
+      els.isomirBPercent.disabled = false;
+    }
+  }
+  updateIsomirAlignmentHint();
+  syncSubmitState();
+}
+
+function renderIsomirSelectors(preferredOriginal = "", preferredA = "", preferredB = "") {
+  if (!els.originalMirna) return;
+  const isoCat = state.config?.verifiedIsomirCatalog || {};
+  const candidates = Object.keys(isoCat);
+  const currentOrig = preferredOriginal || els.originalMirna.value;
+  const inputSet = state.inputMirnaSet;
+
+  candidates.sort((a, b) => {
+    const aIn = inputSet.has(a) ? 0 : 1;
+    const bIn = inputSet.has(b) ? 0 : 1;
+    if (aIn !== bIn) return aIn - bIn;
+    return a.localeCompare(b);
+  });
+
+  els.originalMirna.innerHTML = "";
+  if (!candidates.length) {
+    const emptyOpt = document.createElement("option");
+    emptyOpt.value = "";
+    emptyOpt.textContent = "（参照DB内に同一前駆体5′ isomiRペアなし）";
+    els.originalMirna.append(emptyOpt);
+    els.isomirA.innerHTML = "";
+    els.isomirB.innerHTML = "";
+    updateIsomirAlignmentHint();
+    syncSubmitState();
+    return;
+  }
+
+  for (const name of candidates) {
+    const opt = document.createElement("option");
+    opt.value = name;
+    const partners = isoCat[name] || [];
+    const p0 = partners[0];
+    const shiftTag = p0 ? `${p0.shiftNt > 0 ? `+${p0.shiftNt}` : p0.shiftNt}nt` : "";
+    const inTag = inputSet.has(name) ? "入力内 · " : "";
+    opt.textContent = `${name} (${inTag}5′シフト ${shiftTag})`;
+    els.originalMirna.append(opt);
+  }
+  if (currentOrig && candidates.includes(currentOrig)) {
+    els.originalMirna.value = currentOrig;
+  } else {
+    const inInput = candidates.find((c) => inputSet.has(c));
+    els.originalMirna.value = inInput || candidates[0];
+  }
+  updateIsomirPartnerOptions(preferredA, preferredB);
 }
 
 function renderConfig(config) {
@@ -181,6 +1207,9 @@ function renderConfig(config) {
   const previousIsomirA = els.isomirA.value;
   const previousIsomirB = els.isomirB.value;
   state.config = config;
+  if (els.versionPill && config.modelVersion) {
+    els.versionPill.textContent = `v${config.modelVersion}`;
+  }
   els.tissue.innerHTML = "";
   for (const tissue of config.tissues) {
     const option = document.createElement("option");
@@ -195,22 +1224,16 @@ function renderConfig(config) {
   if (config.tissues.some((tissue) => tissue.code === previousTissue)) {
     els.tissue.value = previousTissue;
   }
-  const stats = config.stats;
-  const profileText = `${stats.expressionProfiles} profiles`;
-  els.dbStatus.textContent = config.dbReady ? profileText : "DB未作成";
-  els.dbStatus.className = `status-pill ${stats.expressionProfiles ? "ready" : "warn"}`;
+  const stats = config.stats || {};
+  els.dbStatus.textContent = config.dbReady ? "利用可能" : "未構築";
+  els.dbStatus.className = `reference-status-text ${stats.expressionProfiles ? "ready" : "warn"}`;
   els.serverPathRow.hidden = !config.serverPathInputEnabled;
   renderReferenceStrip(config);
-  fillSelect(els.optionMirna, config.mirnas, previousOptionMirna || config.mirnas?.[0]);
-  fillSelect(els.originalMirna, config.mirnas, previousOriginalMirna || config.mirnas?.[0]);
-  fillSelect(els.isomirA, config.targetscanMirnas, previousIsomirA || config.targetscanMirnas?.[0]);
-  fillSelect(
-    els.isomirB,
-    config.targetscanMirnas,
-    previousIsomirB || config.targetscanMirnas?.[1] || config.targetscanMirnas?.[0],
-  );
-  fillPercentSelect(els.isomirAPercent, 10);
-  fillPercentSelect(els.isomirBPercent, 10);
+  renderOptionMirnaOptions(previousOptionMirna || config.targetscanMirnas?.[0] || config.mirnas?.[0]);
+  fillPercentSelect(els.isomirAPercent, 20);
+  fillPercentSelect(els.isomirBPercent, 0);
+  renderIsomirSelectors(previousOriginalMirna, previousIsomirA, previousIsomirB);
+  updateCalculationSummary();
   updateAvailability();
 }
 
@@ -225,55 +1248,182 @@ function setBusy(busy) {
   const button = analysisButton();
   button.setAttribute("aria-busy", busy ? "true" : "false");
   button.innerHTML = busy
-    ? `<span aria-hidden="true">●</span><span>解析中</span>`
-    : `<span aria-hidden="true">▶</span><span>解析開始</span>`;
+    ? `<span aria-hidden="true">●</span><span>基準プロファイル構築中...</span>`
+    : `<span aria-hidden="true">▶</span><span>基準プロファイル (Data A) 解析開始</span>`;
+  syncSubmitState();
+}
+
+function setOptionBusy(busy) {
+  state.optionBusy = busy;
+  for (const btn of optionButtons()) {
+    btn.setAttribute("aria-busy", busy ? "true" : "false");
+  }
   syncSubmitState();
 }
 
 function renderAnalysisStamp(result) {
   els.analysisStamp.innerHTML = "";
   const summary = result.summary || {};
-  const tissueLabel = els.tissue.selectedOptions[0]?.textContent || els.tissue.value;
-  const conditionLabel = els.condition.selectedOptions[0]?.textContent || els.condition.value;
-  const matchingLabel = summary.matchingMode === "stable_da" ? "Stable DA" : "Greedy";
-  const activePercent = Math.round((summary.activeMirnaFraction ?? Number(els.activeMirnaFraction.value)) * 100);
+  const savedTissueCode = summary.tissue || result.tissue || "";
+  const savedCondCode = summary.condition || result.condition || "";
+  const tissueLabel = summary.tissueLabel || result.tissueLabel || savedTissueCode || "未記録";
+  const conditionLabel = summary.conditionLabel || result.conditionLabel || savedCondCode || "未記録";
+  const mMode = summary.matchingMode;
+  const isCont = Boolean(mMode && CONTINUOUS_MODES.has(mMode));
+  const matchingLabel = mMode ? (MATCHING_MODE_LABELS[mMode] || mMode) : "未記録";
+  const betaRaw = summary.realizedRankCouplingBeta ?? summary.rankCouplingBeta;
+  const betaVal = betaRaw !== null && betaRaw !== undefined ? betaRaw : "未記録";
+  const realizedRep = summary.realizedRepressionMode || summary.repressionMode;
+  const repModeLabel = !realizedRep
+    ? "未記録"
+    : realizedRep === "biochemical_kd_transcript_linear_survival" || realizedRep === "biochemical_kd_linear"
+      ? "生化学KD・転写産物線形生存"
+      : realizedRep === "cooperative"
+        ? "協同的Hill"
+        : realizedRep === "variable"
+          ? "可変"
+          : "固定";
+  const ago2Mode = summary.ago2LoadingMode;
+  const ago2Label = !ago2Mode ? "未記録" : ago2Mode === "linear" ? "生比例" : "5′較正";
+  const poolMode = summary.ago2PoolMode;
+  const poolLabel = !poolMode ? "未記録" : poolMode === "proportional" ? "比例装填" : "上位切断";
+  const stoichVal = summary.stoichiometryRatio ?? "未記録";
+  const mirVirt = summary.mirnaVirtualMolecules ?? "未記録";
+  const mrnaVirt = summary.mrnaVirtualMolecules ?? "未記録";
+  const hasActiveFrac = summary.realizedActiveMirnaFraction !== undefined || summary.activeMirnaFraction !== undefined;
+  const reqActivePct = summary.activeMirnaFraction !== undefined ? Math.round(Number(summary.activeMirnaFraction) * 100) : null;
+  const effActivePct = hasActiveFrac
+    ? Math.round(Number(summary.realizedActiveMirnaFraction ?? summary.activeMirnaFraction) * 100)
+    : null;
+  const activeText = effActivePct === null
+    ? "未記録"
+    : summary.activeMirnaFractionCapped && reqActivePct !== null
+      ? `実効${effActivePct}% (指定${reqActivePct}%)`
+      : `${effActivePct}%`;
+  const repressionPercent = summary.repressionStrength !== undefined && summary.repressionStrength !== null
+    ? `${Math.round(Number(summary.repressionStrength) * 100)}%`
+    : "未記録";
+  const rnaProv = result.rnaInputProvenance;
+  const realizedOv = summary.realizedSiteOverlapMode || summary.siteOverlapMode;
+  const overlapLabel = !realizedOv
+    ? "未記録"
+    : realizedOv === "independent"
+      ? "独立占有"
+      : realizedOv === "exact_coordinate_only"
+        ? "完全一致座標のみ"
+        : "区間排他競合";
+  const presetIdSaved = summary.presetProfile;
+  const presetLabelShort =
+    presetIdSaved === "paper_benchmark_v1_9" ||
+    presetIdSaved === "paper_benchmark_v1_8" ||
+    presetIdSaved === "paper_benchmark_v1_7" ||
+    presetIdSaved === "paper_benchmark_v1_6" ||
+    presetIdSaved === "paper_benchmark_v1_5" ||
+    presetIdSaved === "paper_benchmark_v1_4"
+      ? "完全機構モデル基準設定"
+      : presetIdSaved === "upregulation_top20_loading_only"
+        ? "課題別推奨：上昇Top20抽出"
+        : presetIdSaved === "direct_repression_depletion_only"
+          ? "課題別推奨：直接抑制順位付け"
+          : presetIdSaved === "discrete_stable_da"
+            ? "離散1:1安定マッチング設定"
+            : presetIdSaved === "custom"
+              ? "カスタム設定"
+              : "未記録";
   els.analysisStamp.append(
-    chip("stamp-chip", "Sample", `${tissueLabel} / ${conditionLabel}`),
-    chip("stamp-chip", "RISC-active", `${activePercent}%`),
-    chip("stamp-chip", "Matching", matchingLabel),
-    chip("stamp-chip", "Profile", result.profileSource || "-"),
+    chip("stamp-chip", "プリセット", presetLabelShort),
+    chip("stamp-chip", "試料背景", `${tissueLabel} / ${conditionLabel}`),
+    chip(
+      "stamp-chip",
+      "実効モデル",
+      !mMode ? "未記録" : isCont ? `${matchingLabel} · 結合区間:${overlapLabel}` : `${matchingLabel} (β=${betaVal})`,
+    ),
+    chip(
+      "stamp-chip",
+      "実効AGO2装填",
+      isCont ? `${activeText} (${ago2Label})` : `${activeText} · ${poolLabel} (${ago2Label})`,
+    ),
+    chip("stamp-chip", "量比 ρ", `${stoichVal} (${mirVirt}:${mrnaVirt})`),
+    chip("stamp-chip", "実効抑制式", `${repModeLabel} (${isCont ? "スケール" : "最大"}${repressionPercent})`),
+    chip(
+      "stamp-chip",
+      "RNA単位・列",
+      rnaProv
+        ? `${(rnaProv.detectedInputUnit || "tpm").toUpperCase()} [${rnaProv.selectedValueColumn || "-"}]`
+        : summary.customBaselineUsed
+          ? "未記録"
+          : "HPA参照 (TPM)",
+    ),
   );
+  const utrCustom = [];
+  if (summary.utrIsoformProfilesProvided) utrCustom.push("3′UTRアイソフォーム表");
+  if (summary.siteIsoformRatiosProvided || summary.geneIsoformRatiosProvided) utrCustom.push("部位/遺伝子有効率表");
+  if (!utrCustom.length && result.utrUsageMode && result.utrUsageMode !== "reference_db_default") {
+    utrCustom.push(result.utrUsageMode);
+  }
+  if (utrCustom.length) {
+    els.analysisStamp.append(chip("stamp-chip", "追加UTRデータ", utrCustom.join(" + ")));
+  }
+  const poolCov = result.matchingDiagnostics?.ago2PoolCoverageSummary || summary.ago2PoolCoverageSummary;
+  if (poolCov && typeof poolCov.unindexedNoSiteWeightPct === "number") {
+    const dirPct = Number(poolCov.guideSpecificCoveredWeightPct || 0).toFixed(1);
+    const famPct = Number(poolCov.familyFallbackCoveredWeightPct || 0).toFixed(1);
+    const unidxPct = Number(poolCov.unindexedNoSiteWeightPct || 0).toFixed(1);
+    els.analysisStamp.append(
+      chip("stamp-chip", "AGO2参照網羅率", `ガイド直接${dirPct}% · family${famPct}% · 部位未収録${unidxPct}%`),
+    );
+  }
 }
 
 function renderResult(result) {
   els.messages.innerHTML = "";
   els.optionMessages.innerHTML = "";
+  els.optionDownloads.innerHTML = "";
+  if (els.vizBentoGrid) {
+    els.vizBentoGrid.innerHTML = "";
+    els.vizBentoGrid.hidden = true;
+  }
+  if (els.validationDesignerPanel) {
+    els.validationDesignerPanel.innerHTML = "";
+    els.validationDesignerPanel.hidden = true;
+  }
+  els.optionTableWrap.hidden = true;
+  els.optionGeneTable.innerHTML = "";
   appendWarnings(result.warnings);
   state.currentJobId = result.jobId;
+  document.body.dataset.hasJob = "true";
+  state.inputMirnaSet = new Set(result.inputMirnaNames || []);
+  const tsSet = new Set(state.config?.targetscanMirnas || []);
+  const preferredInputMirna = (result.inputMirnaNames || []).find((m) => tsSet.has(m)) || result.inputMirnaNames?.[0];
+  renderOptionMirnaOptions(preferredInputMirna);
+  renderIsomirSelectors();
+
   els.optionPanel.hidden = false;
-  els.optionMeta.textContent = `${result.jobId} deltaData#1`;
-  els.jobMeta.textContent = `${result.jobId} / ${result.profileSource}`;
+  els.optionMeta.textContent = `Job ${result.jobId.slice(0, 8)} · Data A 構築完了`;
+  els.jobMeta.textContent = `${result.profileSource}`;
   renderAnalysisStamp(result);
+
   const summary = result.summary;
   els.metrics.innerHTML = "";
   els.metrics.append(
-    metric("Input miRNAs", summary.inputMirnas),
-    metric("Matching", summary.matchingMode === "stable_da" ? "Stable DA" : "Greedy"),
-    metric("Active miRNA pool", `${summary.activeMirnaMolecules ?? "-"} (${Math.round((summary.activeMirnaFraction ?? 0) * 100)}%)`),
-    metric("Matched pairs", summary.matchedPairs),
-    metric("Genes with matches", summary.genesWithMatches),
-    metric("Matched-state mRNA pool", summary.correctedVirtualMrnaMolecules ?? "-"),
-    metric("deltaData#1 max |ΔTPM|", summary.deltaData1MaxAbsTpmDifference ?? "-"),
+    metric(
+      "入力miRNA (TS予測収録)",
+      `${summary.inputMirnas} (${summary.predictionCoveredInputMirnas ?? "-"}種)`,
+    ),
+    metric("稼働AGO2分子数", `${summary.activeMirnaMolecules ?? "-"} (${Math.round((summary.activeMirnaFraction ?? 0) * 100)}%)`),
+    metric("結合RISC対", summary.matchedPairs),
+    metric("基準被抑制遺伝子", summary.genesWithMatches),
+    metric("最大境界較正係数 R", `${summary.maxCorrectionR ?? "-"}×`),
+    metric("Data A 総TPM", summary.dataATpmTotal ?? "-"),
   );
 
   els.downloads.innerHTML = "";
   const labels = {
-    "corrected_expression.csv": "Matched-state expression",
-    "delta_data_1.csv": "deltaData#1",
-    "match_pairs.csv": "Matched pairs",
-    "normalized_mirna.csv": "Normalized miRNA",
-    "matching_diagnostics.csv": "Matching diagnostics",
-    "data_attribution.csv": "Data attribution",
+    "data_a.csv": "⬇ データA & 補正R (data_a.csv)",
+    "match_pairs.csv": "⬇ マッチング対 (match_pairs.csv)",
+    "normalized_mirna.csv": "⬇ 正規化miRNA (normalized_mirna.csv)",
+    "matching_diagnostics.csv": "⬇ マッチ診断 (diagnostics.csv)",
+    "data_attribution.csv": "⬇ 出典帰属 (attribution.csv)",
   };
   for (const [name, url] of Object.entries(result.files)) {
     const link = document.createElement("a");
@@ -288,18 +1438,21 @@ function renderResult(result) {
   if (!rows.length) {
     const row = document.createElement("tr");
     const cell = document.createElement("td");
-    cell.colSpan = 5;
+    cell.colSpan = 7;
     cell.className = "empty";
     cell.textContent = "マッチした遺伝子はありません";
     row.append(cell);
     els.geneTable.append(row);
+    syncSubmitState();
     return;
   }
   for (const item of rows) {
     const row = document.createElement("tr");
     for (const value of [
       item.Gene_Symbol,
+      item.dataA_tpm,
       item.matched_state_tpm,
+      item.correction_R,
       item.matched_molecules,
       item.virtual_count,
       item.matched_fraction,
@@ -310,9 +1463,1234 @@ function renderResult(result) {
     }
     els.geneTable.append(row);
   }
+  syncSubmitState();
+}
+
+function addDownloadLink(container, url, label) {
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = url.split("/").at(-1);
+  link.textContent = `⬇ ${label}`;
+  container.prepend(link);
+}
+
+/* Pure Zero-Dependency SVG Visualization Builders */
+function buildStoichiometryDonutCard(result) {
+  const card = document.createElement("div");
+  card.className = "viz-card";
+  const h = document.createElement("h4");
+  h.textContent = "AGO2-RISC シェア3指標 & 化学量論状態";
+
+  const share = Math.max(0, Math.min(1, Number(result.summary?.postPerturbationPoolShare ?? result.postPerturbationPoolShare ?? 0)));
+  const actShare = Math.max(0, Math.min(1, Number(result.summary?.realizedActiveAgo2Share ?? result.realizedActiveAgo2Share ?? 0)));
+  const matShare = Math.max(0, Math.min(1, Number(result.summary?.realizedMatchedRiscShare ?? result.realizedMatchedRiscShare ?? 0)));
+  const sharePct = (share * 100).toFixed(1);
+  const r = 44;
+  const circ = 2 * Math.PI * r;
+  const dash = share * circ;
+
+  const svg = svgEl("svg", { viewBox: "0 0 245 134", class: "viz-svg", role: "img", "aria-label": "AGO2 pool stoichiometry summary" });
+  svg.append(
+    svgEl("circle", { cx: 60, cy: 67, r, "stroke-width": 12, class: "ring-track" }),
+    svgEl("circle", {
+      cx: 60,
+      cy: 67,
+      r,
+      "stroke-width": 12,
+      "stroke-dasharray": `${dash.toFixed(2)} ${circ.toFixed(2)}`,
+      transform: "rotate(-90 60 67)",
+      class: "ring-perturbed",
+    }),
+    svgEl("text", { x: 60, y: 69, "text-anchor": "middle", class: "ring-center-big" }, `${sharePct}%`),
+    svgEl("text", { x: 60, y: 83, "text-anchor": "middle", class: "ring-center-sub" }, "モデル重み比"),
+    svgEl("text", { x: 120, y: 36, class: "svg-gene-tag" }, `操作対象鎖: ${result.perturbedMirnas?.length ?? 1}種`),
+    svgEl("text", { x: 120, y: 54, class: "svg-label" }, `活性AGO2内: ${(actShare * 100).toFixed(1)}%`),
+    svgEl("text", { x: 120, y: 72, class: "svg-label" }, `結合RISC内: ${(matShare * 100).toFixed(1)}%`),
+    svgEl("text", { x: 120, y: 90, class: "svg-label" }, `占有変化遺伝子: ${result.summary?.moleculeChangedGenes ?? 0}件`),
+    svgEl("text", { x: 120, y: 108, class: "svg-label" }, `探索TF稼働: ${result.summary?.tfCascadeDriversActive ?? 0}種`),
+  );
+  card.append(h, svg);
+  return card;
+}
+
+function appendShapeMarker(svg, shapeType, cx, cy, size, cls, titleText) {
+  let marker;
+  if (shapeType === "diamond") {
+    const pts = `${cx},${(cy - size).toFixed(1)} ${(cx + size).toFixed(1)},${cy} ${cx},${(cy + size).toFixed(1)} ${(cx - size).toFixed(1)},${cy}`;
+    marker = svgEl("polygon", { points: pts, class: cls });
+  } else if (shapeType === "square") {
+    const half = size * 0.85;
+    marker = svgEl("rect", {
+      x: (cx - half).toFixed(1),
+      y: (cy - half).toFixed(1),
+      width: (half * 2).toFixed(1),
+      height: (half * 2).toFixed(1),
+      class: cls,
+    });
+  } else if (shapeType === "cross") {
+    const d = `M${(cx - size).toFixed(1)},${cy}L${(cx + size).toFixed(1)},${cy}M${cx},${(cy - size).toFixed(1)}L${cx},${(cy + size).toFixed(1)}`;
+    marker = svgEl("path", { d, class: cls });
+  } else if (shapeType === "overflow_up") {
+    const pts = `${cx},${(cy - size - 1).toFixed(1)} ${(cx + size).toFixed(1)},${(cy + size).toFixed(1)} ${(cx - size).toFixed(1)},${(cy + size).toFixed(1)}`;
+    marker = svgEl("polygon", { points: pts, class: cls });
+  } else if (shapeType === "overflow_down") {
+    const pts = `${cx},${(cy + size + 1).toFixed(1)} ${(cx + size).toFixed(1)},${(cy - size).toFixed(1)} ${(cx - size).toFixed(1)},${(cy - size).toFixed(1)}`;
+    marker = svgEl("polygon", { points: pts, class: cls });
+  } else {
+    marker = svgEl("circle", { cx: cx.toFixed(1), cy: cy.toFixed(1), r: size.toFixed(1), class: cls });
+  }
+  if (titleText) {
+    marker.append(svgEl("title", {}, titleText));
+  }
+  svg.append(marker);
+}
+
+function buildMaScatterCard(result) {
+  const card = document.createElement("div");
+  card.className = "viz-card";
+  const h = document.createElement("h4");
+  h.textContent = "全体 log2FC 密度分布（左）＋ 選択候補遺伝子プロット（右）";
+
+  const pts = result.plotPoints || [];
+  const ps = result.plotSummary || {};
+  const totalExpressed = ps.totalExpressedGenes ?? (result.summary?.totalGenes || pts.length);
+  const shiftedShown = ps.displayedShiftedCount ?? pts.filter((p) => p.m !== "unchanged").length;
+  const bgShown = ps.displayedBackgroundCount ?? pts.filter((p) => p.m === "unchanged").length;
+  const clipLimit = Number(ps.axisClipAbsLog2FC || 3.5);
+  const clippedTotal = Number(ps.clippedCount || pts.filter((p) => Math.abs(p.y) > clipLimit || p.ov).length);
+
+  const caption = document.createElement("p");
+  caption.className = "viz-caption";
+  const clipNote = clippedTotal > 0 ? ` · 軸範囲 (±${clipLimit}) 外 ${clippedTotal} 件は ▲/▼ と実値で表示` : "";
+  caption.textContent =
+    `全発現 ${totalExpressed.toLocaleString()} 遺伝子：左＝全遺伝子の log2FC 分布（中央値 ${ps.medianLog2FC ?? 0}）／ ` +
+    `右＝変動上位 ${shiftedShown} 件＋背景標本 ${bgShown} 件を抽出表示${clipNote}`;
+
+  const W = 620;
+  const H = 205;
+  const padT = 20;
+  const padB = 28;
+  const ph = H - padT - padB;
+
+  const histL = 36;
+  const histR = 152;
+  const histW = histR - histL;
+
+  const scatL = 196;
+  const scatR = W - 16;
+  const scatW = scatR - scatL;
+
+  const xs = pts.map((p) => p.x);
+  const ysInBounds = pts.map((p) => Math.min(clipLimit, Math.abs(p.y)));
+  const minX = Math.min(0, ...(xs.length ? xs : [0]));
+  const maxX = Math.max(4.5, ...(xs.length ? xs : [4.5]));
+  const maxAbsY = clippedTotal > 0
+    ? clipLimit
+    : Math.max(1.0, Math.min(clipLimit, Math.max(...(ysInBounds.length ? ysInBounds : [1.0])) * 1.15));
+
+  const mapScatX = (x) => scatL + ((x - minX) / Math.max(0.5, maxX - minX)) * scatW;
+  const mapY = (y) => {
+    const clamped = Math.max(-maxAbsY, Math.min(maxAbsY, y));
+    return padT + ((maxAbsY - clamped) / (2 * maxAbsY)) * ph;
+  };
+
+  const svg = svgEl("svg", {
+    viewBox: `0 0 ${W} ${H}`,
+    class: "viz-svg",
+    role: "img",
+    "aria-label": "Whole-transcriptome log2FC density and candidate scatter plot",
+  });
+
+  const yZero = mapY(0);
+  const yUp15 = mapY(Math.log2(1.5));
+  const yDn15 = mapY(-Math.log2(1.5));
+
+  // Panel headers & axes
+  svg.append(
+    svgEl("text", { x: (histL + histR) / 2, y: 12, "text-anchor": "middle", class: "svg-panel-title" }, `全遺伝子密度 (N=${totalExpressed})`),
+    svgEl("text", { x: (scatL + scatR) / 2, y: 12, "text-anchor": "middle", class: "svg-panel-title" }, `候補探索 (上位${shiftedShown}+背景${bgShown})`),
+    // Left histogram axes & grid
+    svgEl("line", { x1: histL, y1: yZero, x2: histR, y2: yZero, class: "svg-zero" }),
+    svgEl("line", { x1: histL, y1: padT, x2: histL, y2: H - padB, class: "svg-axis" }),
+    svgEl("line", { x1: histL, y1: H - padB, x2: histR, y2: H - padB, class: "svg-axis" }),
+    svgEl("text", { x: histL - 4, y: padT + 6, "text-anchor": "end", class: "svg-label" }, `+${maxAbsY.toFixed(1)}`),
+    svgEl("text", { x: histL - 4, y: yZero + 3, "text-anchor": "end", class: "svg-label" }, "0"),
+    svgEl("text", { x: histL - 4, y: H - padB, "text-anchor": "end", class: "svg-label" }, `-${maxAbsY.toFixed(1)}`),
+    svgEl("text", { x: (histL + histR) / 2, y: H - 6, "text-anchor": "middle", class: "svg-label" }, "遺伝子数 (log1p幅)"),
+    // Right scatter axes & grid
+    svgEl("line", { x1: scatL, y1: yUp15, x2: scatR, y2: yUp15, class: "svg-grid" }),
+    svgEl("line", { x1: scatL, y1: yDn15, x2: scatR, y2: yDn15, class: "svg-grid" }),
+    svgEl("line", { x1: scatL, y1: yZero, x2: scatR, y2: yZero, class: "svg-zero" }),
+    svgEl("line", { x1: scatL, y1: padT, x2: scatL, y2: H - padB, class: "svg-axis" }),
+    svgEl("line", { x1: scatL, y1: H - padB, x2: scatR, y2: H - padB, class: "svg-axis" }),
+    svgEl("text", { x: scatL - 4, y: yUp15 + 3, "text-anchor": "end", class: "svg-label" }, "+0.58"),
+    svgEl("text", { x: scatL - 4, y: yZero + 3, "text-anchor": "end", class: "svg-label" }, "0"),
+    svgEl("text", { x: scatL - 4, y: yDn15 + 3, "text-anchor": "end", class: "svg-label" }, "-0.58"),
+    svgEl("text", { x: (scatL + scatR) / 2, y: H - 6, "text-anchor": "middle", class: "svg-label" }, "基準発現量 Log10(TPM_A)"),
+  );
+
+  // Left sub-panel: all-gene horizontal density bars (log1p-scaled so tail and bulk are both legible)
+  const bins = ps.histogramBins || [];
+  const maxLogCnt = Math.max(1, ...bins.map((b) => Math.log1p(Number(b.totalCount || 0))));
+  for (const b of bins) {
+    const totCnt = Number(b.totalCount || 0);
+    if (totCnt <= 0) continue;
+    const bLo = Number(b.binLo ?? 0);
+    const bHi = Number(b.binHi ?? 0);
+    if (bHi < -maxAbsY || bLo > maxAbsY) continue;
+    const yTop = mapY(Math.min(maxAbsY, bHi));
+    const yBot = mapY(Math.max(-maxAbsY, bLo));
+    const bh = Math.max(1.8, yBot - yTop - 0.6);
+    const bwAll = (Math.log1p(totCnt) / maxLogCnt) * (histW - 4);
+    const rectAll = svgEl("rect", {
+      x: histL + 1,
+      y: yTop.toFixed(1),
+      width: bwAll.toFixed(1),
+      height: bh.toFixed(1),
+      class: "hist-bar-all",
+    });
+    rectAll.append(svgEl("title", {}, `[${bLo.toFixed(2)}, ${bHi.toFixed(2)}]: 全${totCnt}件 (直接標的 ${b.directTargetCount ?? 0}件)`));
+    svg.append(rectAll);
+    const dirCnt = Number(b.directTargetCount || 0);
+    if (dirCnt > 0) {
+      const bwDir = (Math.log1p(dirCnt) / maxLogCnt) * (histW - 4);
+      svg.append(
+        svgEl("rect", {
+          x: histL + 1,
+          y: yTop.toFixed(1),
+          width: bwDir.toFixed(1),
+          height: bh.toFixed(1),
+          class: "hist-bar-direct",
+        }),
+      );
+    }
+  }
+
+  // Right sub-panel: background crosses first, then distinct shapes per mechanism, plus overflow ▲/▼
+  const ordered = [...pts].sort((a, b) => (a.m === "unchanged" ? -1 : 1) - (b.m === "unchanged" ? -1 : 1));
+  const overflowPoints = [];
+  for (const p of ordered) {
+    const cx = mapScatX(p.x);
+    const isOverflowUp = p.ov === "up" || p.y > maxAbsY;
+    const isOverflowDn = p.ov === "down" || p.y < -maxAbsY;
+    const cy = isOverflowUp ? padT + 4 : isOverflowDn ? H - padB - 4 : mapY(p.y);
+    const mechLabel = MECHANISM_META[p.m]?.label || p.m;
+    const tip = `${p.g} | 実値 Log2FC: ${p.y >= 0 ? "+" : ""}${p.y} | ${mechLabel}`;
+
+    if (isOverflowUp || isOverflowDn) {
+      appendShapeMarker(svg, isOverflowUp ? "overflow_up" : "overflow_down", cx, cy, 4.3, "overflow-marker", tip);
+      overflowPoints.push({ p, cx, cy, isOverflowUp });
+      continue;
+    }
+
+    if (p.m === "unchanged") {
+      appendShapeMarker(svg, "cross", cx, cy, 2.2, "dot-bg", tip);
+    } else if (p.m === "secondary_tf_cascade") {
+      appendShapeMarker(svg, "square", cx, cy, 3.6, "dot-tf", tip);
+    } else if (p.m === "direct_ago2_repression" || p.m === "direct_ago2_derepression") {
+      appendShapeMarker(svg, "circle", cx, cy, 3.7, "dot-direct", tip);
+    } else {
+      appendShapeMarker(svg, "diamond", cx, cy, 4.1, "dot-comp", tip);
+    }
+  }
+
+  // Annotate overflow points with ▲/▼ + exact unclipped value
+  overflowPoints
+    .sort((a, b) => Math.abs(b.p.y) - Math.abs(a.p.y))
+    .slice(0, 5)
+    .forEach(({ p, cx, cy, isOverflowUp }, idx) => {
+      const arrow = isOverflowUp ? "▲" : "▼";
+      const valStr = `${p.y >= 0 ? "+" : ""}${Number(p.y).toFixed(2)}`;
+      const lx = Math.max(scatL + 4, Math.min(scatR - 78, cx + 6));
+      const ly = isOverflowUp ? cy + 8 + (idx % 2) * 9 : cy - 4 - (idx % 2) * 9;
+      svg.append(svgEl("text", { x: lx.toFixed(1), y: ly.toFixed(1), class: "svg-overflow-tag" }, `${arrow}${p.g} (${valStr})`));
+    });
+
+  // Label top in-bounds shifted genes
+  const topLabeled = pts
+    .filter((p) => p.m !== "unchanged" && !p.ov && Math.abs(p.y) <= maxAbsY && Math.abs(p.y) >= 0.25)
+    .sort((a, b) => Math.abs(b.y) - Math.abs(a.y))
+    .slice(0, 5);
+  for (const p of topLabeled) {
+    const lx = Math.min(scatR - 46, mapScatX(p.x) + 5).toFixed(1);
+    const ly = Math.max(padT + 10, Math.min(H - padB - 4, mapY(p.y) - 4)).toFixed(1);
+    svg.append(svgEl("text", { x: lx, y: ly, class: "svg-gene-tag" }, p.g));
+  }
+
+  const legend = document.createElement("div");
+  legend.className = "viz-legend";
+  legend.innerHTML = `
+    <span class="legend-item"><span class="legend-shape teal">●</span>直接AGO2抑制/脱抑制</span>
+    <span class="legend-item"><span class="legend-shape coral">◆</span>AGO2競合/再配分</span>
+    <span class="legend-item"><span class="legend-shape violet">■</span>2次TFカスケード (探索層)</span>
+    <span class="legend-item"><span class="legend-shape muted-shape">＋</span>背景標本</span>
+    <span class="legend-item"><span class="legend-shape danger-shape">▲▼</span>軸範囲外 (実値併記)</span>
+  `;
+  card.append(h, caption, svg, legend);
+  return card;
+}
+
+function buildDoseResponseSvgCard(result) {
+  const card = document.createElement("div");
+  card.className = "viz-card full-width";
+  const h = document.createElement("h4");
+  h.textContent = `${result.mirna} 外因性Mimic 用量反応曲線 (直接標的抑制 vs 非標的AGO2競合上昇)`;
+
+  const curve = result.curve || [];
+  const best = result.recommendedSweetSpot;
+  const W = 620;
+  const H = 190;
+  const padL = 46;
+  const padR = 46;
+  const padT = 18;
+  const padB = 28;
+  const pw = W - padL - padR;
+  const ph = H - padT - padB;
+
+  const maxDrop = Math.max(1.5, ...curve.map((r) => Number(r.meanDirectFoldDrop || 1)));
+  const maxHijack = Math.max(5, ...curve.map((r) => Number(r.indirectAgo2HijackUp1_5x || 0)));
+
+  const mapX = (pct) => padL + ((pct - 5) / 45) * pw;
+  const mapDropY = (fold) => padT + ((maxDrop - fold) / Math.max(0.4, maxDrop - 1.0)) * ph;
+  const mapHijackY = (cnt) => padT + ((maxHijack - cnt) / maxHijack) * ph;
+
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "viz-svg", role: "img", "aria-label": "Mimic dose-response curve" });
+
+  if (best && typeof best.occupancyPct === "number") {
+    const bx = mapX(best.occupancyPct);
+    const zw = Math.min(36, pw * 0.12);
+    svg.append(
+      svgEl("rect", { x: Math.max(padL, bx - zw / 2), y: padT, width: zw, height: ph, class: "sweet-zone" }),
+      svgEl("line", { x1: bx, y1: padT, x2: bx, y2: H - padB, class: "sweet-line" }),
+      svgEl("text", { x: bx, y: padT - 4, "text-anchor": "middle", class: "svg-gene-tag" }, `推奨 ${best.occupancyPct}%`),
+    );
+  }
+
+  svg.append(
+    svgEl("line", { x1: padL, y1: padT, x2: padL, y2: H - padB, class: "svg-axis" }),
+    svgEl("line", { x1: padL, y1: H - padB, x2: W - padR, y2: H - padB, class: "svg-axis" }),
+  );
+
+  const onPts = curve.map((r) => `${mapX(r.occupancyPct).toFixed(1)},${mapDropY(r.meanDirectFoldDrop).toFixed(1)}`).join(" ");
+  const hjPts = curve.map((r) => `${mapX(r.occupancyPct).toFixed(1)},${mapHijackY(r.indirectAgo2HijackUp1_5x).toFixed(1)}`).join(" ");
+  svg.append(
+    svgEl("polyline", { points: onPts, class: "curve-ontarget" }),
+    svgEl("polyline", { points: hjPts, class: "curve-hijack" }),
+  );
+
+  for (const r of curve) {
+    const cx = mapX(r.occupancyPct);
+    appendShapeMarker(svg, "circle", cx, mapDropY(r.meanDirectFoldDrop), 3.8, "dot-direct", `${r.occupancyPct}%: 平均低下 ${r.meanDirectFoldDrop}×`);
+    appendShapeMarker(svg, "diamond", cx, mapHijackY(r.indirectAgo2HijackUp1_5x), 4.0, "dot-comp", `${r.occupancyPct}%: 非標的上昇 ${r.indirectAgo2HijackUp1_5x}件`);
+    svg.append(svgEl("text", { x: cx.toFixed(1), y: H - 8, "text-anchor": "middle", class: "svg-label" }, `${r.occupancyPct}%`));
+  }
+
+  const legend = document.createElement("div");
+  legend.className = "viz-legend";
+  legend.innerHTML = `
+    <span class="legend-item"><span class="legend-shape teal">●</span>直接標的平均低下倍率 (実線)</span>
+    <span class="legend-item"><span class="legend-shape coral">◆</span>非標的AGO2競合 ≥1.5×上昇数 (破線)</span>
+  `;
+  card.append(h, svg, legend);
+  return card;
+}
+
+function buildReverseDriversSvgCard(result) {
+  const top = (result.topDrivers || []).slice(0, 8);
+  if (!top.length) return null;
+  const card = document.createElement("div");
+  card.className = "viz-card full-width";
+  const h = document.createElement("h4");
+  h.textContent = "Reverse MiRAGE 候補 Seed Family 整合 Zスコア (解析的 q値 & 置換 p値)";
+
+  const maxZ = Math.max(3, ...top.map((r) => Number(r.concordance_z_score || 0)));
+  const rowH = 22;
+  const W = 670;
+  const H = 22 + top.length * rowH;
+  const padL = 190;
+  const padR = 165;
+  const barMaxW = W - padL - padR;
+
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "viz-svg", role: "img", "aria-label": "Reverse MiRAGE Seed Family Z-score bar chart" });
+  top.forEach((r, idx) => {
+    const y = 8 + idx * rowH;
+    const bw = Math.max(4, (Number(r.concordance_z_score) / maxZ) * barMaxW);
+    const isGain = r.inferred_direction === "upregulated_driver";
+    const sigMark = r.is_significant ? "★" : "";
+    const permText = r.empirical_permutation_p_value !== null && r.empirical_permutation_p_value !== undefined
+      ? ` · perm p=${r.empirical_permutation_p_value}`
+      : "";
+    const analyticQSvg = r.analytic_q_value ?? r.q_value;
+    const analyticQStr = analyticQSvg === null || analyticQSvg === undefined ? "NA" : String(analyticQSvg);
+    svg.append(
+      svgEl("text", { x: padL - 8, y: y + 13, "text-anchor": "end", class: "svg-gene-tag" }, `#${r.rank} ${sigMark}${r.seed_family}`),
+      svgEl("rect", { x: padL, y: y + 3, width: bw.toFixed(1), height: 13, rx: 4, class: isGain ? "bar-gain" : "bar-loss" }),
+      svgEl(
+        "text",
+        { x: (padL + bw + 6).toFixed(1), y: y + 13, class: "svg-label" },
+        `Z=${r.concordance_z_score ?? "NA"} · 解析q=${analyticQStr}${permText}`,
+      ),
+    );
+  });
+  card.append(h, svg);
+  return card;
+}
+
+/* Validation Candidate Renderer */
+function renderValidationDesigner(result) {
+  if (!els.validationDesignerPanel) return;
+  els.validationDesignerPanel.innerHTML = "";
+  const cards = [];
+
+  if (result.paralogDiagnostics && result.paralogDiagnostics.intactSiblingCount > 0 && !result.perturbFamily) {
+    const pd = result.paralogDiagnostics;
+    const ratioVal = pd.residualFamilyWeightRatio ?? pd.paralogCompensationIndex ?? 0;
+    const pciPct = Math.round(ratioVal * 1000) / 10;
+    const alertBox = document.createElement("div");
+    alertBox.className = `designer-card paralog-${pd.compensationRisk}`;
+    const h = document.createElement("h4");
+    h.textContent = `残存ファミリーAGO2重み比: ${pciPct}% (同一Seed未変動メンバー ${pd.intactSiblingCount}種)`;
+    const meterWrap = document.createElement("div");
+    meterWrap.className = "meter-wrap";
+    const prog = document.createElement("progress");
+    prog.className = `carte-meter ${pd.compensationRisk === "high" ? "danger" : "warn"}`;
+    prog.max = 100;
+    prog.value = Math.min(100, pciPct);
+    const pctSpan = document.createElement("span");
+    pctSpan.textContent = `${pciPct}%`;
+    meterWrap.append(prog, pctSpan);
+    const p = document.createElement("p");
+    p.textContent = pd.recommendation;
+    alertBox.append(h, meterWrap, p);
+    cards.push(alertBox);
+  }
+
+  if (result.locusContributionDiagnostics) {
+    const ld = result.locusContributionDiagnostics;
+    const statArms = Object.entries(ld.statisticalInterval95ByArm || {})
+      .filter(([, b]) => b && typeof b.lower95 === "number")
+      .map(([arm, b]) => `${arm.split("-").at(-1)}鎖 統計95%区間 [${b.lower95}, ${b.upper95}]`)
+      .join(" / ");
+    const gridSharesArr = ld.evaluatedGridShares || [];
+    const gridPtCnt = ld.evaluatedGridPointCount ?? gridSharesArr.length ?? 0;
+    const sensArms = Object.entries(ld.sensitivityShareBoundsByArm || {})
+      .filter(([, b]) => b && typeof b.minDeletedShare === "number")
+      .map(([arm, b]) => {
+        const shares = b.evaluatedGridShares || gridSharesArr;
+        const sharesTxt = shares.length ? ` [評価分率: ${shares.join(", ")}]` : "";
+        return `${arm.split("-").at(-1)}鎖 感度区間 [${b.minDeletedShare}, ${b.maxDeletedShare}] (${shares.length || gridPtCnt || "-"}点評価${sharesTxt})`;
+      })
+      .join(" / ");
+    if (statArms || sensArms) {
+      const locBox = document.createElement("div");
+      locBox.className = "designer-card full-width";
+      const h = document.createElement("h4");
+      h.textContent = `重複遺伝子座寄与率：統計区間と感度グリッド (${gridPtCnt || "-"}点) の分離診断`;
+      const p = document.createElement("p");
+      p.textContent =
+        `推定根拠: ${ld.locusShareBasis || "-"} · ${statArms || "統計区間: 反対鎖リードなし"} · ${sensArms || "-"} · ` +
+        `方向一貫直接標的 ${ld.locusDirectionRobustDirectTargetCount ?? 0}/${result.sampleExpressedTargetCount ?? "-"}件 ` +
+        `(中間点を含む符号反転: ${ld.interiorSignFlipDirectTargetCount ?? 0}件)`;
+      locBox.append(h, p);
+      cards.push(locBox);
+    }
+  }
+
+  if (result.channelPhysicalDeltas && result.channelPhysicalDeltas.perturbed) {
+    const cpd = result.channelPhysicalDeltas;
+    const stageLabels = {
+      total_mature_mirna: "Stage 1: 総成熟miRNA量 (上下対称飽和装填 R^0.72)",
+      ago2_loaded_guide: "Stage 2: AGO2装填済みガイド量",
+      target_accessible_guide: "Stage 3: 標的結合可能なガイド比 (AGO2装填保持・立体阻害)",
+    };
+    const stgTxt = stageLabels[result.perturbationStage] || result.perturbationStage || "-";
+    const fmtD = (v) => (typeof v === "number" ? `${v >= 0 ? "+" : ""}${v.toFixed(6)}` : "0");
+    const physCard = document.createElement("div");
+    physCard.className = "designer-card full-width";
+    const h = document.createElement("h4");
+    h.textContent = `物理的AGO2変化量 & 反実仮想帰属（${stgTxt}）`;
+    const p = document.createElement("p");
+    p.textContent =
+      `操作ガイド [装填Δ=${fmtD(cpd.perturbed.deltaLoadedAgo2PerMrna)}, 結合可能Δ=${fmtD(cpd.perturbed.deltaAccessibleAgo2PerMrna)}, 自由Δ=${fmtD(cpd.perturbed.deltaFreeAgo2PerMrna)}, 標的占有Δ=${fmtD(cpd.perturbed.deltaBoundAgo2PerMrna)}] · ` +
+      `他miRNA群 [装填Δ=${fmtD(cpd.other.deltaLoadedAgo2PerMrna)}, 自由Δ=${fmtD(cpd.other.deltaFreeAgo2PerMrna)}, 標的占有Δ=${fmtD(cpd.other.deltaBoundAgo2PerMrna)}]（他ガイド占有不変なら競合解放log2FC=0を厳密保証）`;
+    physCard.append(h, p);
+    cards.push(physCard);
+  }
+
+  if (result.doseRangeStability && result.doseRangeStability.applicable) {
+    const ds = result.doseRangeStability;
+    const doseCard = document.createElement("div");
+    doseCard.className = "designer-card";
+    const h = document.createElement("h4");
+    const gridTxt = Array.isArray(ds.evaluatedDoseGridShares)
+      ? ds.evaluatedDoseGridShares.map((s) => `${Math.round(Number(s) * 100)}%`).join("/")
+      : "5%–50%";
+    h.textContent = `外因性装填シェア [${gridTxt}] 用量安定性診断`;
+    const p = document.createElement("p");
+    p.textContent =
+      `処置後AGO2-IP未実測のため絶対効果量倍率は ${ds.medianEffectScaleRatio_50pct_over_5pct ?? "-"}× 変動しますが、` +
+      `変動遺伝子の符号一致率 ${ds.shiftedGeneSignConsistentPct ?? 100}% (中間点符号反転 ${ds.interiorSignFlipGeneCount ?? 0}件) · ` +
+      `順位相関 ρ=${ds.spearmanRankCorrelation_5pct_vs_50pct ?? "-"} · ` +
+      `Top20両端共通=${ds.top20StableAcross5To50Count ?? "-"}件 / 全点共通=${ds.top20StableAcrossAllGridPointsCount ?? "-"}件`;
+    doseCard.append(h, p);
+    cards.push(doseCard);
+  }
+
+  if (result.isoformCooccurrenceSummary && result.isoformCooccurrenceSummary.ambiguousGeneCount > 0) {
+    const ic = result.isoformCooccurrenceSummary;
+    const isoCard = document.createElement("div");
+    isoCard.className = "designer-card";
+    const h = document.createElement("h4");
+    h.textContent = `3′UTR複数部位アイソフォーム共存不確かさ (${ic.ambiguousGeneCount}遺伝子)`;
+    const p = document.createElement("p");
+    const indetTxt = Number(ic.indeterminateRobustnessGeneCount || 0) > 0
+      ? ` · 境界保証外(判定不能) ${ic.indeterminateRobustnessGeneCount}件`
+      : "";
+    const topGuar = ic.topAmbiguousGenes?.[0]?.boundGuarantee || "";
+    const topScope = ic.topAmbiguousGenes?.[0]?.boundScope || ic.defaultBoundScope || "";
+    const guarLabel = ISOFORM_BOUND_GUARANTEE_LABELS[topGuar] || topGuar || "共通構成境界";
+    const scopeLabel = ISOFORM_BOUND_SCOPE_LABELS[topScope] || topScope || "-";
+    p.textContent =
+      `仮定=${ic.isoformCooccurrenceAssumption} (${guarLabel} · ${scopeLabel}) · 最大log2FC区間幅 ${ic.maxLog2fcBoundWidth} · ` +
+      `1.5×候補採用境界変化 ${ic.candidateInclusionFlipCount1_5x}件 · 符号反転 ${ic.signFlipCount}件${indetTxt}`;
+    isoCard.append(h, p);
+    cards.push(isoCard);
+  }
+
+  if (result.counterfactualEquilibriumSummary) {
+    const cf = result.counterfactualEquilibriumSummary;
+    if (cf.counterfactualEquilibriumMode && cf.counterfactualEquilibriumMode !== "fixed_equilibrium_activity") {
+      const cfCard = document.createElement("div");
+      cfCard.className = "designer-card";
+      const h = document.createElement("h4");
+      h.textContent = `反実仮想平衡再計算 (${cf.counterfactualEquilibriumMode})`;
+      const p = document.createElement("p");
+      const occPct = typeof cf.maxCounterfactualCellularAgo2OccupancyFraction === "number"
+        ? `${(cf.maxCounterfactualCellularAgo2OccupancyFraction * 100).toFixed(2)}%`
+        : "-";
+      const excessTxt = typeof cf.virtualExcessAgo2FractionOverCellularCapacity === "number" && cf.virtualExcessAgo2FractionOverCellularCapacity > 0
+        ? ` · ⚠仮想超過AGO2: +${(cf.virtualExcessAgo2FractionOverCellularCapacity * 100).toFixed(2)}%`
+        : "";
+      p.textContent =
+        `介入段階: ${cf.counterfactualInterventionStage || "-"} · 反実仮想内最大細胞AGO2装填率: ${occPct}${excessTxt} · ` +
+        `独立再計算残差 max|ε|=${cf.maxEmpiricalReconstructionResidualLog2FC ?? 0}`;
+      cfCard.append(h, p);
+      cards.push(cfCard);
+    }
+  }
+
+  const vr = result.validationRecommendations;
+  if (vr) {
+    const groups = [
+      ["reporterPositiveControls", "検証候補：3′UTRレポーター / qPCR 陽性対照", "headroom"],
+      ["phenotypeDriverCandidates", "検証候補：表現型関連因子 (TF・制御因子)", "fold"],
+      ["saturatedCautionTargets", "既飽和ターゲット注意 (Mimicより阻害向き)", "saturation"],
+      ["competitionOffTargetMonitors", "AGO2競合・間接変動モニター候補", "fold"],
+    ];
+    for (const [key, title, meterMode] of groups) {
+      const items = vr[key] || [];
+      if (!items.length) continue;
+      const box = document.createElement("div");
+      box.className = "designer-card";
+      const h = document.createElement("h4");
+      h.textContent = title;
+      const ul = document.createElement("ul");
+      ul.className = "carte-list";
+      for (const item of items) {
+        const li = document.createElement("li");
+        li.className = "carte-row";
+        const gSpan = document.createElement("span");
+        gSpan.className = "carte-gene";
+        gSpan.textContent = `${item.Gene_Symbol} (${item.direction === "up" ? "↑" : "↓"}${item.fold_change}×)`;
+        const tpmSpan = document.createElement("span");
+        tpmSpan.textContent = `TPM ${item.dataA_tpm}`;
+        const mWrap = document.createElement("div");
+        mWrap.className = "meter-wrap";
+        const prog = document.createElement("progress");
+        prog.className = `carte-meter ${meterMode === "saturation" ? "warn" : ""}`;
+        prog.max = 100;
+        if (meterMode === "saturation") {
+          prog.value = Math.min(100, Number(item.baseline_saturation_pct || 0));
+          const lbl = document.createElement("span");
+          lbl.textContent = `占有${item.baseline_saturation_pct}%`;
+          mWrap.append(prog, lbl);
+        } else if (meterMode === "headroom") {
+          const hrPct = Math.min(100, Math.round((Number(item.repression_headroom_fold || 1) / 5.0) * 100));
+          prog.value = hrPct;
+          const lbl = document.createElement("span");
+          lbl.textContent = `余地${item.repression_headroom_fold}×`;
+          mWrap.append(prog, lbl);
+        } else {
+          prog.value = Math.min(100, Math.round(Math.min(4, Number(item.fold_change || 1)) * 25));
+          const lbl = document.createElement("span");
+          lbl.textContent = `R=${item.correction_R}`;
+          mWrap.append(prog, lbl);
+        }
+        li.append(gSpan, tpmSpan, mWrap);
+        ul.append(li);
+      }
+      box.append(h, ul);
+      cards.push(box);
+    }
+  }
+
+  if (cards.length) {
+    els.validationDesignerPanel.append(...cards);
+    els.validationDesignerPanel.hidden = false;
+  } else {
+    els.validationDesignerPanel.hidden = true;
+  }
+}
+
+function renderDoseResponseResult(result) {
+  if (els.vizBentoGrid) {
+    els.vizBentoGrid.innerHTML = "";
+    els.vizBentoGrid.append(buildDoseResponseSvgCard(result));
+    els.vizBentoGrid.hidden = false;
+  }
+  if (!els.validationDesignerPanel) return;
+  els.validationDesignerPanel.innerHTML = "";
+  els.validationDesignerPanel.hidden = false;
+  els.optionTableWrap.hidden = true;
+
+  const runTag = result.optionRunId ? ` [${result.optionRunId.slice(0, 6)}]` : "";
+  if (result.provenanceFile) {
+    addDownloadLink(els.optionDownloads, result.provenanceFile, `${result.mirna}${runTag}: 用量解析 Provenance JSON`);
+  }
+  addDownloadLink(els.optionDownloads, result.file, `${result.mirna}${runTag}: Mimic用量反応 CSV`);
+  els.optionMessages.innerHTML = "";
+  for (const w of result.warnings || []) {
+    const wNode = document.createElement("div");
+    wNode.className = "message warn";
+    wNode.textContent = w;
+    els.optionMessages.append(wNode);
+  }
+  const best = result.recommendedSweetSpot;
+  const hasBest = Boolean(best && typeof best.occupancyPct === "number");
+  const drHash = (result.executedEffectiveModelConfigHash || result.effectiveModelConfigHash || "").replace(/^sha256:/, "").slice(0, 12);
+  const drMaturity = VALIDATION_MATURITY_LABELS[result.validationMaturityTier] || "探索的モデル内部感度指標（実験濃度nM未校正）";
+  const banner = document.createElement("div");
+  if (hasBest) {
+    banner.className = "message ok";
+    banner.textContent = `${result.mirna} 推奨モデル供給シェア (${drMaturity}${drHash ? ` · cfg:${drHash}` : ""}): ${best.occupancyPct}% [活性AGO2内 ${best.realizedActiveAgo2Pct ?? "-"}% / 結合RISC内 ${best.realizedMatchedRiscPct ?? "-"}% · 実験モル濃度nM未校正] (全発現直接標的中央値低下 ${best.medianAllDirectFoldDrop ?? "-"}×・平均低下 ${best.meanDirectFoldDrop}×・抑制標的割合 ${best.repressedDirectTargetFractionPct ?? "-"}%・直接≥1.5倍低下 ${best.directDown1_5x}件・非標的AGO2競合≥1.5倍上昇 ${best.indirectAgo2HijackUp1_5x}件)`;
+  } else {
+    banner.className = "message warn";
+    banner.textContent = `${result.mirna} 推奨モデル供給シェア (${drMaturity}${drHash ? ` · cfg:${drHash}` : ""}): 算出不可 — ${result.recommendationReason || "直接標的の応答が観察されないため推奨値を算出できません。"}`;
+  }
+  els.optionMessages.prepend(banner);
+
+  const card = document.createElement("div");
+  card.className = "designer-card full-width";
+  const h = document.createElement("h4");
+  h.textContent = `${result.mirna} 重みシェア別サマリー表 (全発現直接標的 ${result.curve?.[0]?.directTargetCount ?? 0}件分母)`;
+  const tbl = document.createElement("table");
+  tbl.innerHTML = `
+    <thead>
+      <tr>
+        <th>投入重みシェア</th>
+        <th>活性AGO2 / 結合RISC%</th>
+        <th>全直接標的 中央値 / 平均低下</th>
+        <th>抑制標的割合 (%)</th>
+        <th>直接 ≥1.5× 低下</th>
+        <th>非標的 ≥1.5× 上昇 (中央値|LFC|)</th>
+        <th>特異性スコア</th>
+      </tr>
+    </thead>
+  `;
+  const tbody = document.createElement("tbody");
+  for (const row of result.curve || []) {
+    const tr = document.createElement("tr");
+    const isBestRow = hasBest && row.occupancyPct === best.occupancyPct;
+    if (isBestRow) {
+      tr.className = "sweet-spot-row";
+    }
+    for (const val of [
+      `${row.occupancyPct}%${isBestRow ? " (推奨)" : ""}`,
+      `${row.realizedActiveAgo2Pct ?? "-"}% / ${row.realizedMatchedRiscPct ?? "-"}%`,
+      `${row.medianAllDirectFoldDrop ?? "-"}× / ${row.meanDirectFoldDrop}×`,
+      `${row.repressedDirectTargetFractionPct ?? 0}% (${row.repressedDirectTargetCount ?? 0}/${row.directTargetCount ?? 0})`,
+      `${row.directDown1_5x} (${row.directDown1_5xPct ?? 0}%)`,
+      `${row.indirectAgo2HijackUp1_5x} (${row.medianNonTargetAbsLog2FC ?? 0})`,
+      row.sweetSpotScore,
+    ]) {
+      const td = document.createElement("td");
+      td.textContent = val;
+      tr.append(td);
+    }
+    tbody.append(tr);
+  }
+  tbl.append(tbody);
+  card.append(h, tbl);
+  els.validationDesignerPanel.append(card);
+}
+
+function renderReverseMirageResult(result) {
+  if (els.vizBentoGrid) {
+    els.vizBentoGrid.innerHTML = "";
+    const barCard = buildReverseDriversSvgCard(result);
+    if (barCard) {
+      els.vizBentoGrid.append(barCard);
+      els.vizBentoGrid.hidden = false;
+    } else {
+      els.vizBentoGrid.hidden = true;
+    }
+  }
+  if (!els.validationDesignerPanel) return;
+  els.validationDesignerPanel.innerHTML = "";
+  els.validationDesignerPanel.hidden = false;
+  els.optionTableWrap.hidden = true;
+
+  const revTag = result.optionRunId ? ` [${result.optionRunId.slice(0, 6)}]` : "";
+  if (result.provenanceFile) {
+    addDownloadLink(els.optionDownloads, result.provenanceFile, `Reverse MiRAGE${revTag}: Provenance JSON`);
+  }
+  if (result.allHypothesesFile) {
+    addDownloadLink(
+      els.optionDownloads,
+      result.allHypothesesFile,
+      `Reverse MiRAGE${revTag}: 方向別全仮説 CSV (全${result.allHypothesesRowCount ?? "-"}行)`,
+    );
+  }
+  addDownloadLink(
+    els.optionDownloads,
+    result.familyRankingFile || result.file,
+    `Reverse MiRAGE${revTag}: family代表ランキング CSV (全${result.familyRankingRowCount ?? result.candidatesEvaluated ?? "-"}行)`,
+  );
+  els.optionMessages.innerHTML = "";
+  const top1 = result.topDrivers?.[0];
+  const obsProv = result.observedInputProvenance || {};
+  const inputModeLabels = {
+    single_sample_tpm: `発現表 (${obsProv.selectedValueColumn || "-"} · ${(obsProv.detectedInputUnit || "tpm").toUpperCase()})`,
+    tpm_with_se: "発現表 + SE",
+    effect_size_and_se: "差次発現表 (log2FC + SE)",
+    multi_replicate_matrix: "反復発現行列 (デザイン対応表)",
+  };
+  const inputModeText = inputModeLabels[result.statisticalInputMode] || result.statisticalInputMode || "発現表";
+  const permSum = result.permutationDesignSummary;
+  const estimable = result.estimableTreatmentContrast !== false;
+  const isZeroUnitDfDescriptive =
+    result.designIdentifiability === "pseudoreplicated_single_unit_per_group" ||
+    result.designIdentifiability === "pseudoreplicated_single_paired_unit" ||
+    result.designIdentifiability === "zero_unit_residual_df_descriptive_only";
+  const hasPermSummary = Boolean(permSum && permSum.minAchievablePermutationP !== null && permSum.minAchievablePermutationP !== undefined);
+  const unitHeadline = permSum?.independentUnitsSummary || "単一表 (反復なし)";
+  const reqPermTxt = permSum?.requestedPermutations ? `要求${permSum.requestedPermutations}回` : "自動";
+  const hypCntTxt = permSum?.directionalHypothesesTested ?? result.allHypothesesRowCount ?? "-";
+  const minQTxt = permSum?.minSingleDriverAchievablePermutationQ !== null && permSum?.minSingleDriverAchievablePermutationQ !== undefined
+    ? `, 単一仮説最小q=${permSum.minSingleDriverAchievablePermutationQ}`
+    : "";
+  const permAuditDetail = hasPermSummary
+    ? `置換(${permSum.mode}): ${reqPermTxt} → 実行割当 ${permSum.distinctAllocationsEvaluated}/${permSum.totalDistinctExchangeableAllocations}通り, 仮説数=${hypCntTxt}, 到達可能最小p=${permSum.minAchievablePermutationP}${minQTxt}`
+    : !estimable
+      ? `デザイン識別性: 推定不能 (${result.designIdentifiability || "unestimable"})`
+      : "置換検定: 反復なし (解析的CAMERAのみ)";
+  const scopeLabels = {
+    sample_isoform_weighted: "試料別3′UTR有効率加重標的",
+    reference_db_unadjusted: "参照DB標準標的全体(未補正)",
+    reference_db_default: "参照DB標準標的",
+  };
+  const scopeText = scopeLabels[result.targetScoreScope] || result.targetScoreScope || "参照DB標準標的";
+  const detailMetaLine =
+    `入力形式: ${inputModeText} · 評価集合: ${scopeText} · 共通遺伝子 ${result.commonGenes}件` +
+    ` [処置後0保持 ${result.measuredZeroInObserved ?? 0}件 / 対照0保持 ${result.measuredZeroInControl ?? 0}件] · ${permAuditDetail}`;
+  const estimandLabels = {
+    donor_population_mean: "ドナー集団への等重み平均効果",
+    treated_biosample_mean: "独立処置試料への効果",
+    not_applicable_no_replicates: "単一プロファイル",
+  };
+  const estimandTxt = estimandLabels[result.estimandMode] || result.estimandMode || "-";
+  const popStatus = result.populationInferenceStatus || (estimable ? "estimable" : "unestimable");
+  const isSingleProfileEnrichmentOnly = popStatus === "unestimable_without_replicates_or_se";
+  const isInsufficientObservedSeCoverage = popStatus === "unestimable_insufficient_observed_se_coverage";
+  const banner = document.createElement("div");
+  if (isSingleProfileEnrichmentOnly || isInsufficientObservedSeCoverage) {
+    banner.className = "message warn";
+    const seReason = isInsufficientObservedSeCoverage
+      ? "評価不能（観測SE被覆率不足のため欠測補完を行わず解析q=NA）"
+      : "評価不能（反復・SEなしのため解析q=NA）";
+    banner.textContent =
+      `入力単位: ${unitHeadline} · 集団レベルの有意性: ${seReason} · ` +
+      `プロファイル内標的濃縮 第1位: ${top1 ? `${top1.seed_family} (濃縮Z=${top1.enrichment_z_score ?? top1.concordance_z_score}, 濃縮q=${top1.within_profile_enrichment_q_value ?? "-"})` : "-"}`;
+  } else if (isZeroUnitDfDescriptive) {
+    banner.className = "message warn";
+    banner.textContent =
+      `独立単位数: ${unitHeadline} · 推定可否: 集団q=NA（プロファイル内濃縮順位のみ） · 第1位 ${top1 ? top1.seed_family : "-"} (最小置換p=${permSum?.minAchievablePermutationP ?? 0.5})`;
+  } else if (!estimable) {
+    banner.className = "message error";
+    banner.textContent =
+      `独立単位数: ${unitHeadline} · 推定可否: 推定不能（バッチ交絡または自由度不足のため集団p/q値はNA）`;
+  } else if (result.significantDriverDetected && top1) {
+    banner.className = "message ok";
+    const basisTxt = top1.significance_basis_label || "★FDR有意";
+    const permText = top1.empirical_permutation_p_value !== null && top1.empirical_permutation_p_value !== undefined
+      ? `, 置換p=${top1.empirical_permutation_p_value}`
+      : "";
+    banner.textContent =
+      `推定量: ${estimandTxt} (${unitHeadline}) · 主要結果: #1 ${top1.seed_family} [濃縮#${top1.enrichment_rank ?? 1} · ${basisTxt} · 集団解析q=${top1.analytic_q_value ?? top1.q_value}${permText}]`;
+  } else {
+    banner.className = "message warn";
+    banner.textContent =
+      `推定量: ${estimandTxt} (${unitHeadline}) · 集団レベルの有意基準 (BH-FDR q < 0.05) を満たすfamilyなし` +
+      (top1 ? `（プロファイル内濃縮1位: ${top1.seed_family}, 濃縮Z=${top1.enrichment_z_score ?? top1.concordance_z_score}, 集団q=${top1.analytic_q_value ?? "NA"}）` : "");
+  }
+  const topDetails = document.createElement("details");
+  topDetails.className = "rev-detail-drawer";
+  const topSum = document.createElement("summary");
+  topSum.textContent = "解析デザイン・置換解像度・ゼロ保持の詳細を表示";
+  const topBody = document.createElement("div");
+  topBody.className = "rev-detail-body";
+  topBody.textContent = detailMetaLine;
+  topDetails.append(topSum, topBody);
+  els.optionMessages.append(banner, topDetails);
+  for (const w of result.warnings || []) {
+    const wItem = document.createElement("div");
+    wItem.className = "message warn";
+    wItem.textContent = w;
+    els.optionMessages.append(wItem);
+  }
+
+  const sigScopeBadges = {
+    both_sample_and_reference_db: "試料別・参照DBとも有意",
+    sample_isoform_weighted_only: "試料別有効標的のみ有意",
+    reference_db_unadjusted_only: "参照DB全体のみ有意(試料別非有意)",
+  };
+
+  const card = document.createElement("div");
+  card.className = "designer-card full-width";
+  const h = document.createElement("h4");
+  h.textContent = `Reverse MiRAGE: 候補family結果 (代表${result.familyRankingRowCount ?? "-"}行 / 全${result.allHypothesesRowCount ?? "-"}仮説CSV出力)`;
+
+  const kpiStrip = document.createElement("div");
+  kpiStrip.className = "reverse-kpi-strip";
+  const unmeasObs = Number(result.unmeasuredInObservedExcluded ?? 0);
+  const unmeasCtrl = Number(result.unmeasuredInControlExcluded ?? 0);
+  const unmeasRep = Number(result.unmeasuredInReplicatesExcluded ?? 0);
+  const unmeasTotal = unmeasObs + unmeasCtrl + unmeasRep;
+  const minTgtThresh = Number(result.minTargetCountThreshold ?? 3);
+  const exclBelowMin = Number(result.excludedBelowMinTargetsFamilyCount ?? 0);
+  const kpiDefs = [
+    [
+      `独立ドナー/単位数: ${unitHeadline}`,
+      `集団推論: ${estimable && !isZeroUnitDfDescriptive ? "可能" : "不可 (記述順位のみ・q=NA)"}`,
+    ],
+    [
+      `未測定除外遺伝子: 計 ${unmeasTotal}件`,
+      `処置未記載 ${unmeasObs} / 対照未記載 ${unmeasCtrl} / 反復間欠測 ${unmeasRep} (測定0保持 ${result.measuredZeroInObserved ?? 0}件)`,
+    ],
+    [
+      `候補採用閾値: 評価可能標的 ≥${minTgtThresh}件`,
+      `閾値未満除外 ${exclBelowMin} family · 評価対象 ${result.familyRankingRowCount ?? result.candidatesEvaluated ?? 0} family`,
+    ],
+  ];
+  for (const [titleTxt, subTxt] of kpiDefs) {
+    const itemDiv = document.createElement("div");
+    itemDiv.className = "reverse-kpi-item";
+    const st = document.createElement("strong");
+    st.textContent = titleTxt;
+    const sp = document.createElement("span");
+    sp.textContent = subTxt;
+    itemDiv.append(st, sp);
+    kpiStrip.append(itemDiv);
+  }
+
+  const tbl = document.createElement("table");
+  tbl.innerHTML = `
+    <thead>
+      <tr>
+        <th>候補family・方向</th>
+        <th>プロファイル内標的濃縮順位 (濃縮Z / 濃縮q)</th>
+        <th>試料・集団レベルの有意性 (集団q / 置換p)</th>
+        <th>推定量・ドナー別効果・CAMERA型内部比較</th>
+      </tr>
+    </thead>
+  `;
+  const tbody = document.createElement("tbody");
+  for (const row of (result.topDrivers || []).slice(0, 15)) {
+    const tr = document.createElement("tr");
+    if (row.is_significant) {
+      tr.className = "sweet-spot-row";
+    }
+    const scopeBadge = sigScopeBadges[row.significance_scope_summary]
+      ? ` [${sigScopeBadges[row.significance_scope_summary]}]`
+      : "";
+    const analyticQ = row.analytic_q_value ?? row.q_value;
+    const seCovBadge = row.se_observed_targets !== undefined && row.evaluated_targets !== undefined && unitHeadline.includes("要約")
+      ? ` [SE既知標的 ${row.se_observed_targets}/${row.evaluated_targets}, 背景SE ${row.background_se_coverage_pct ?? 0}%]`
+      : "";
+    const analyticPart = !estimable || analyticQ === null || analyticQ === undefined
+      ? `集団q: NA (反復/SE不足または推定不能)${seCovBadge}`
+      : `集団q=${analyticQ} (Z=${row.population_z_score ?? row.concordance_z_score})${seCovBadge}`;
+    let permPart = !estimable && !isZeroUnitDfDescriptive ? "" : " · 置換なし";
+    if (row.empirical_permutation_p_value !== null && row.empirical_permutation_p_value !== undefined) {
+      const minP = row.min_achievable_permutation_p ?? permSum?.minAchievablePermutationP ?? "-";
+      const pq = row.empirical_permutation_q_value !== null && row.empirical_permutation_q_value !== undefined
+        ? `, 置換q=${row.empirical_permutation_q_value}`
+        : "";
+      permPart = ` · 置換p=${row.empirical_permutation_p_value} (最小p=${minP}${pq})`;
+    }
+    const rhoSensTxt = row.q_value_rho_0 !== null && row.q_value_rho_0 !== undefined
+      ? ` [ρ感度 q(0/0.01/0.05)=${row.q_value_rho_0}/${row.q_value_rho_001}/${row.q_value_rho_005}]`
+      : "";
+    const lodoWarn = row.leave_one_donor_out_sign_flip ? ` ⚠LODO符号反転(${row.influential_sign_flip_donors})` : "";
+    const dirShort = row.hypothesis_direction === "gain_of_function"
+      ? "機能亢進 (標的低下)"
+      : row.baseline_loss_supported
+        ? "機能喪失 (標的脱抑制)"
+        : "標的上昇のみ (基準未発現)";
+    const familyAndDirCol = `#${row.rank} ${row.seed_family} (${row.family_member_count ?? 1}種) · ${dirShort}${lodoWarn}`;
+    const allDescShift = row.all_targets_descriptive_mean_shift_log2fc ?? row.weighted_mean_target_log2fc;
+    const seObsShiftTxt =
+      row.se_observed_mean_target_shift_log2fc !== null && row.se_observed_mean_target_shift_log2fc !== undefined
+        ? ` · SE既知平均Δ=${row.se_observed_mean_target_shift_log2fc}`
+        : "";
+    const enrichCol =
+      `濃縮#${row.enrichment_rank ?? row.rank} · 濃縮Z=${row.enrichment_z_score ?? row.concordance_z_score} · ` +
+      `プロファイル内q=${row.within_profile_enrichment_q_value ?? "-"} (全標的平均Δ=${allDescShift})`;
+    const popSigCol = `${row.significance_basis_label || "-"} · ${analyticPart}${seObsShiftTxt}${permPart}${rhoSensTxt}${scopeBadge}`;
+    const baseShareText = `${row.expressed_family_members || row.baseline_mirna_status || "-"} (${row.baseline_pool_share_pct ?? 0}%)`;
+
+    for (const val of [familyAndDirCol, enrichCol, popSigCol]) {
+      const td = document.createElement("td");
+      td.textContent = val;
+      tr.append(td);
+    }
+    const detailTd = document.createElement("td");
+    const detailsEl = document.createElement("details");
+    detailsEl.className = "rev-detail-drawer";
+    const sumEl = document.createElement("summary");
+    const camQVal = row.internal_camera_q_value ?? row.limma_camera_q_value;
+    const camQStr = camQVal !== null && camQVal !== undefined
+      ? `CAMERA内部比較 q=${camQVal}`
+      : estimandTxt;
+    sumEl.textContent = `詳細 (${camQStr})`;
+    const bodyEl = document.createElement("div");
+    bodyEl.className = "rev-detail-body";
+    const allocAudit = hasPermSummary
+      ? `割当 ${permSum.distinctAllocationsEvaluated}/${permSum.totalDistinctExchangeableAllocations} (${reqPermTxt})`
+      : "単一表";
+    const donorTxt = row.per_donor_target_shifts ? ` · ドナー別効果:[${row.per_donor_target_shifts}]` : "";
+    const camTVal = row.internal_camera_t_stat ?? row.limma_camera_t_stat;
+    const camVifVal = row.internal_camera_vif ?? row.limma_camera_vif;
+    const camTxt = camTVal !== null && camTVal !== undefined
+      ? ` · CAMERA型内部比較(t=${camTVal}, df=${row.internal_camera_df ?? "-"}, q=${camQVal}, VIF=${camVifVal})`
+      : "";
+    bodyEl.textContent =
+      `推定量:${estimandTxt} · 基準発現:${baseShareText} · ${allocAudit} · VIF=${row.camera_vif ?? 1}${camTxt}${donorTxt} · 主要説明遺伝子: ${row.top_explained_targets || "-"}`;
+    detailsEl.append(sumEl, bodyEl);
+    detailTd.append(detailsEl);
+    tr.append(detailTd);
+    tbody.append(tr);
+  }
+  tbl.append(tbody);
+  card.append(h, kpiStrip, tbl);
+  els.validationDesignerPanel.append(card);
+}
+
+function renderIsomirResult(result) {
+  if (els.vizBentoGrid) {
+    els.vizBentoGrid.innerHTML = "";
+    els.vizBentoGrid.hidden = true;
+  }
+  if (!els.validationDesignerPanel) return;
+  els.validationDesignerPanel.innerHTML = "";
+  els.validationDesignerPanel.hidden = false;
+  els.optionTableWrap.hidden = true;
+
+  const isoRunTag = result.optionRunId ? ` [${result.optionRunId.slice(0, 6)}]` : "";
+  if (result.provenanceFile) {
+    addDownloadLink(els.optionDownloads, result.provenanceFile, `5′ isomiR${isoRunTag}: Provenance JSON`);
+  }
+  if (result.geneComparisonFile) {
+    addDownloadLink(
+      els.optionDownloads,
+      result.geneComparisonFile,
+      `5′ isomiR (${result.originalMirna} vs ${result.isomirA})${isoRunTag}: 全候補遺伝子比較 CSV (全${result.geneLevelTotalCount ?? "-"}件)`,
+    );
+  }
+  addDownloadLink(
+    els.optionDownloads,
+    result.file,
+    `5′ isomiR (${result.originalMirna} vs ${result.isomirA})${isoRunTag}: 比較条件別 CSV`,
+  );
+  els.optionMessages.innerHTML = "";
+  for (const w of result.warnings || []) {
+    const wNode = document.createElement("div");
+    wNode.className = "message warn";
+    wNode.textContent = w;
+    els.optionMessages.append(wNode);
+  }
+
+  const c0 = result.cleavageDiagnostics?.[0];
+  const rw = result.rewiringSummary || {};
+  const abProv = result.abundanceProvenance || {};
+  const sourceModeLabels = {
+    measured_coexpression_reallocated: `実測共存 (実測比率 ${abProv.measuredIsomirSharePct ?? "-"}% → 指定 ${result.isomirAPercent}%)`,
+    measured_single_isoform_virtual_split: `単一型実測からの指定配分 (${100 - result.isomirAPercent - (result.isomirBPercent || 0)}%:${result.isomirAPercent}%)`,
+    imputed_from_absent_baseline: `未検出からの最小正値補完 (${abProv.imputedTotalAbundance ?? "-"})`,
+  };
+  const sourceModeText = sourceModeLabels[abProv.sourceMode] || abProv.sourceMode || "";
+  const candModeLabels = {
+    db_only: "DB保存予測のみ",
+    db_plus_sequence_shifted: "DB予測＋シード遷移/3′UTR走査",
+    db_plus_utr_sequence_scan: "DB予測＋実3′UTR配列走査",
+    utr_sequence_scan: "実3′UTR配列走査のみ",
+    db_plus_experimental: "DB予測＋配列走査/遷移＋実測結合部位",
+  };
+  const candModeText = candModeLabels[result.isomirCandidateMode] || result.isomirCandidateMode || "DB予測＋3′UTR配列スキャン";
+  const banner = document.createElement("div");
+  banner.className = "message ok";
+  const shiftInfo = c0
+    ? `${c0.shiftNt > 0 ? `+${c0.shiftNt}nt` : `${c0.shiftNt}nt`} · 5′-${c0.original5pNt}→${c0.isomir5pNt} (AGO2相対比 ×${c0.ago2BiasRatio}) · Seed ${c0.originalSeed}→${c0.isomirSeed}`
+    : "";
+  const extCorrEntries = Object.values(result.externalSequenceCorrespondence || {});
+  const extSeqInfo = extCorrEntries.length
+    ? ` · 外部配列指定: ${extCorrEntries.map((e) => `${e.mirnaName}[5′-${e.input5pNt}, seed一致=${e.seedMatch ? "○" : "×"}, 全長一致=${e.fullMatureSequenceMatch ? "○" : "不一致"}]`).join(" / ")}`
+    : "";
+  const isoHash = (result.executedEffectiveModelConfigHash || result.effectiveModelConfigHash || "").replace(/^sha256:/, "").slice(0, 12);
+  banner.textContent =
+    `5′ isomiR 比較完了${isoHash ? ` [cfg:${isoHash}]` : ""}: ${result.originalMirna} vs ${result.isomirA} (${result.isomirAPercent}%)` +
+    (result.isomirB ? ` + ${result.isomirB} (${result.isomirBPercent}%)` : "") +
+    (shiftInfo ? ` [${shiftInfo}]` : "") +
+    extSeqInfo +
+    ` · 候補範囲: ${candModeText}` +
+    (sourceModeText ? ` · 量由来: ${sourceModeText}` : "") +
+    ` — 全候補 ${result.geneLevelTotalCount ?? "-"}遺伝子 (Canonical専用 ${rw.canonicalExclusiveTargets ?? 0} / 新規5′-isomiR専用 ${rw.deNovoIsomirExclusiveTargets ?? 0} / 共有 ${rw.sharedTargets ?? 0}［うち配列スキャン追加共有 ${rw.sequenceDerivedAddedSharedTargets ?? 0}］)`;
+  els.optionMessages.prepend(banner);
+
+  const rewiringLabels = {
+    canonical_only_target: "Canonical専用標的",
+    de_novo_isomir_target: "新規5′-isomiR標的",
+    shared_dual_target: "両鎖共有標的",
+    indirect_ago2_competition: "非標的AGO2競合",
+  };
+  const compLabels = {
+    no_original_miRNA_vs_coexist: "Canonical喪失 vs 共存",
+    no_5p_isomiR_vs_coexist: "5′-isomiR喪失 vs 共存",
+  };
+
+  const card = document.createElement("div");
+  card.className = "designer-card full-width";
+  const h = document.createElement("h4");
+  h.textContent = `5′ isomiR 標的再配線候補テーブル (画面表示上位 — 全 ${result.geneLevelTotalCount ?? "-"} 遺伝子の集計は「全候補遺伝子比較 CSV」に出力)`;
+  const tbl = document.createElement("table");
+  tbl.innerHTML = `
+    <thead>
+      <tr>
+        <th>比較条件</th>
+        <th>Gene Symbol</th>
+        <th>標的再配線クラス</th>
+        <th>共存基準 TPM</th>
+        <th>比較条件 TPM</th>
+        <th>方向</th>
+        <th>制御FC (Reg log2FC / 生TPM log2比)</th>
+      </tr>
+    </thead>
+  `;
+  const tbody = document.createElement("tbody");
+  const topRows = result.topChanges || [];
+  if (!topRows.length) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 7;
+    td.className = "empty";
+    td.textContent = "1.5倍以上変化した遺伝子はありません（微小変動を含む全候補はCSVを参照してください）";
+    tr.append(td);
+    tbody.append(tr);
+  } else {
+    for (const row of topRows) {
+      const tr = document.createElement("tr");
+      const regLfc = typeof row.log2_fold_change === "number" ? row.log2_fold_change.toFixed(3) : (row.log2_fold_change ?? "-");
+      const compLfc = typeof row.compositional_tpm_log2fc === "number" ? row.compositional_tpm_log2fc.toFixed(3) : (row.compositional_tpm_log2fc ?? "-");
+      for (const val of [
+        compLabels[row.comparison] || row.comparison,
+        row.Gene_Symbol,
+        rewiringLabels[row.rewiring_class] || row.rewiring_class || "-",
+        row.reference_tpm,
+        row.variant_tpm,
+        row.direction === "up" ? "↑ up" : "↓ down",
+        `${row.fold_change}× (${regLfc} / ${compLfc})`,
+      ]) {
+        const td = document.createElement("td");
+        td.textContent = val;
+        tr.append(td);
+      }
+      tbody.append(tr);
+    }
+  }
+  tbl.append(tbody);
+  card.append(h, tbl);
+  els.validationDesignerPanel.append(card);
+}
+
+function renderStoichiometryResult(result) {
+  if (els.vizBentoGrid) {
+    els.vizBentoGrid.innerHTML = "";
+    els.vizBentoGrid.hidden = true;
+  }
+  if (!els.validationDesignerPanel) return;
+  els.validationDesignerPanel.innerHTML = "";
+  els.validationDesignerPanel.hidden = false;
+  els.optionTableWrap.hidden = true;
+
+  const stTag = result.optionRunId ? ` [${result.optionRunId.slice(0, 6)}]` : "";
+  if (result.provenanceFile) {
+    addDownloadLink(els.optionDownloads, result.provenanceFile, `${result.mirna}${stTag}: 量比感度 Provenance JSON`);
+  }
+  addDownloadLink(els.optionDownloads, result.file, `${result.mirna}${stTag}: 量比感度 & 解像度収束 CSV`);
+
+  els.optionMessages.innerHTML = "";
+  const er = result.effectSizeRange || {};
+  const delLociStr = result.deletedLoci?.length
+    ? ` · 欠失座位: ${result.deletedLoci.map((d) => d.locusId).join("+")}`
+    : "";
+  const banner = document.createElement("div");
+  banner.className = "message ok";
+  const robSummaryLabel =
+    result.robustnessStatus === "indeterminate_fewer_than_two_distinct_realized_ratios"
+      ? `量比頑健性: 判定不能 (独立な実現量比 ${result.distinctRealizedRatioCount ?? 1}条件 < 2)`
+      : `独立な実現量比(${result.distinctRealizedRatioCount ?? result.stoichiometryRatioSweep?.length ?? 0}条件)で安定な上位候補 ${result.stoichiometryRobustTargets?.length ?? 0}遺伝子`;
+  const stHash = (result.executedEffectiveModelConfigHash || result.effectiveModelConfigHash || "").replace(/^sha256:/, "").slice(0, 12);
+  banner.textContent =
+    `${result.mirna} [${result.effect}${delLociStr}]${stHash ? ` [cfg:${stHash}]` : ""} 量比・解像度分離評価完了 — ` +
+    `${robSummaryLabel} · ` +
+    `≥1.5×変動数の幅 ${er.minChanged1_5xAcrossRatios ?? 0}〜${er.maxChanged1_5xAcrossRatios ?? 0}件`;
+  els.optionMessages.append(banner);
+  for (const w of result.warnings || []) {
+    const wNode = document.createElement("div");
+    wNode.className = "message warn";
+    wNode.textContent = w;
+    els.optionMessages.append(wNode);
+  }
+
+  const buildSweepTableCard = (title, rows, overlapHeader, overlapKey) => {
+    const card = document.createElement("div");
+    card.className = "designer-card full-width";
+    const h = document.createElement("h4");
+    h.textContent = title;
+    const tbl = document.createElement("table");
+    tbl.innerHTML = `
+      <thead>
+        <tr>
+          <th>miRNA : mRNA 分子数</th>
+          <th>実現量比 ρ</th>
+          <th>≥1.5× 変動 (up/down)</th>
+          <th>${overlapHeader}</th>
+          <th>Spearman 順位相関</th>
+          <th>直接標的 LFC中央値 / P90|LFC|</th>
+        </tr>
+      </thead>
+    `;
+    const tbody = document.createElement("tbody");
+    if (!rows || !rows.length) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 6;
+      td.className = "empty";
+      td.textContent = "指定量比を分子数上下限内で維持できる有効な解像度条件がありません";
+      tr.append(td);
+      tbody.append(tr);
+    } else {
+      for (const r of rows) {
+        const tr = document.createElement("tr");
+        const top20Display =
+          r[overlapKey] === null || r[overlapKey] === undefined || r.top20Jaccard === null || r.top20Jaccard === undefined
+            ? (r.top20Status || "評価対象なし")
+            : `${r[overlapKey]}/20 (J=${r.top20Jaccard})`;
+        const spDisplay =
+          r.spearmanRankCorr === null || r.spearmanRankCorr === undefined
+            ? (r.spearmanStatus || "算出不能")
+            : r.spearmanRankCorr;
+        for (const val of [
+          `${r.mirnaMolecules} : ${r.mrnaMolecules}`,
+          r.stoichiometryRatio,
+          `${r.changed1_5x} (${r.up1_5x}/${r.down1_5x})`,
+          top20Display,
+          spDisplay,
+          `${r.medianDirectLog2FC} / ${r.p90DirectAbsLog2FC}`,
+        ]) {
+          const td = document.createElement("td");
+          td.textContent = val;
+          tr.append(td);
+        }
+        tbody.append(tr);
+      }
+    }
+    tbl.append(tbody);
+    card.append(h, tbl);
+    return card;
+  };
+
+  els.validationDesignerPanel.append(
+    buildSweepTableCard(
+      `① 量比固定・離散化解像度収束試験 (固定量比 ρ = ${result.fixedRatio})`,
+      result.fixedRatioConvergence,
+      "最大解像度とのTop20一致",
+      "top20OverlapWithMaxRes",
+    ),
+    buildSweepTableCard(
+      `② 解像度固定・生物学的 miRNA:mRNA 量比感度試験 (固定mRNA解像度 = ${result.evalMrnaMolecules}分子)`,
+      result.stoichiometryRatioSweep,
+      "中央量比とのTop20一致",
+      "top20OverlapWithMidRatio",
+    ),
+  );
+
+  if (result.stoichiometryRobustTargets?.length) {
+    const robCard = document.createElement("div");
+    robCard.className = "designer-card full-width";
+    const h = document.createElement("h4");
+    h.textContent = "③ 量比間で一貫した上位検証候補 (≥75%の独立実現量比でTop20入り)";
+    const tbl = document.createElement("table");
+    tbl.innerHTML = `
+      <thead>
+        <tr>
+          <th>Gene Symbol</th>
+          <th>直接標的</th>
+          <th>Top20一致条件数</th>
+          <th>LFC中央値</th>
+          <th>効果量の幅 (min 〜 max Log2FC)</th>
+        </tr>
+      </thead>
+    `;
+    const tbody = document.createElement("tbody");
+    for (const r of result.stoichiometryRobustTargets) {
+      const tr = document.createElement("tr");
+      for (const val of [
+        r.Gene_Symbol,
+        r.isDirectTarget ? "Direct MRE" : "Indirect",
+        `${r.ratiosInTop20}/${r.testedRatios}`,
+        r.medianLog2FC,
+        `${r.minLog2FC} 〜 ${r.maxLog2FC}`,
+      ]) {
+        const td = document.createElement("td");
+        td.textContent = val;
+        tr.append(td);
+      }
+      tbody.append(tr);
+    }
+    tbl.append(tbody);
+    robCard.append(h, tbl);
+    els.validationDesignerPanel.append(robCard);
+  }
 }
 
 function renderOptionResult(result) {
+  if (result.option === "dose_response") {
+    renderDoseResponseResult(result);
+    return;
+  }
+  if (result.option === "reverse_mirage") {
+    renderReverseMirageResult(result);
+    return;
+  }
+  if (result.option === "isomir") {
+    renderIsomirResult(result);
+    return;
+  }
+  if (result.option === "stoichiometry_sensitivity") {
+    renderStoichiometryResult(result);
+    return;
+  }
   els.optionMessages.innerHTML = "";
   for (const warning of result.warnings || []) {
     const item = document.createElement("div");
@@ -320,42 +2698,209 @@ function renderOptionResult(result) {
     item.textContent = warning;
     els.optionMessages.append(item);
   }
-  const link = document.createElement("a");
-  link.href = result.file;
-  link.download = result.file.split("/").at(-1);
-  link.textContent = result.option === "isomir" ? "5' isomiR integrated CSV" : "miRNA perturbation CSV";
-  els.optionDownloads.prepend(link);
+
   const summary = document.createElement("div");
-  summary.className = "message";
-  if (result.option === "isomir") {
-    summary.textContent = `5' isomiR: ${result.summary.totalRows} rows exported`;
-  } else {
-    summary.textContent = `deltaData#2 vs deltaData#1: ${result.summary.changed1_5x} genes at 1.5x, ${result.summary.changed2x} genes at 2x`;
+  summary.className = "message ok";
+  if (els.vizBentoGrid) {
+    els.vizBentoGrid.innerHTML = "";
+    els.vizBentoGrid.append(buildStoichiometryDonutCard(result), buildMaScatterCard(result));
+    els.vizBentoGrid.hidden = false;
+  }
+  renderValidationDesigner(result);
+  const scopeSuffix = result.clusterLabel
+    ? ` [${result.clusterLabel} 計${result.perturbedMirnas?.length ?? 1}種]`
+    : result.perturbFamily && (result.perturbedMirnas?.length ?? 0) > 1
+      ? ` + 同一Seedファミリー計${result.perturbedMirnas.length}種`
+      : (result.perturbedMirnas?.length ?? 0) > 1
+        ? ` (計${result.perturbedMirnas.length}鎖)`
+        : "";
+  const locusNote = result.deletedPrecursorLoci?.length ? ` · 座位:${result.deletedPrecursorLoci.join("+")}` : "";
+  const runIdBadge = result.optionRunId ? ` #${result.optionRunId.slice(0, 6)}` : "";
+  const tag = `${result.mirna}${scopeSuffix} [${result.effectLabel || result.effect}${locusNote}]${runIdBadge}`;
+  const s = result.summary || {};
+  const pr = result.perturbationRealization || {};
+  const deltaActText = typeof pr.deltaActiveMolecules === "number"
+    ? `・実効活性Δ=${pr.deltaActiveMolecules >= 0 ? "+" : ""}${pr.deltaActiveMolecules}分子`
+    : "";
+  const shareText = typeof s.postPerturbationPoolShare === "number"
+    ? `・重みシェア ${(s.postPerturbationPoolShare * 100).toFixed(1)}% (活性AGO2 ${(Number(s.realizedActiveAgo2Share || 0) * 100).toFixed(1)}% / 結合RISC ${(Number(s.realizedMatchedRiscShare || 0) * 100).toFixed(1)}%)${deltaActText}`
+    : "";
+  const gammaOffset = typeof s.compositionalClosureLog2Offset === "number"
+    ? `・組成閉包オフセット log2(γ)=${s.compositionalClosureLog2Offset >= 0 ? "+" : ""}${s.compositionalClosureLog2Offset.toFixed(4)}`
+    : "";
+  const tfDiagStatus = result.tfCascadeDiagnostics?.status || s.tfCascadeStatus || "disabled";
+  const tfText = s.tfCascadeDriversActive
+    ? `・探索的2次TF層 ${s.tfCascadeDriversActive}種稼働 (${tfDiagStatus}, η=${result.tfCascadeEta})`
+    : `・TF層:${tfDiagStatus}`;
+  if (result.files?.provenance) {
+    addDownloadLink(els.optionDownloads, result.files.provenance, `${tag}: Provenance JSON`);
+  }
+  if (result.files?.dataB) {
+    addDownloadLink(els.optionDownloads, result.files.dataB, `${tag}: データB 全遺伝子 CSV (4チャネル内訳 & 2種LFC併記)`);
+  }
+  if (result.files?.changed2x) {
+    addDownloadLink(
+      els.optionDownloads,
+      result.files.changed2x,
+      `${tag}: ≥2.0倍 変動遺伝子 CSV (${s.changed2x ?? 0}件)`,
+    );
+  }
+  if (result.files?.changed1_5x) {
+    addDownloadLink(
+      els.optionDownloads,
+      result.files.changed1_5x,
+      `${tag}: ≥1.5倍 変動遺伝子 CSV (${s.changed1_5x ?? 0}件)`,
+    );
+  }
+  const ptHash = (result.executedEffectiveModelConfigHash || result.effectiveModelConfigHash || "").replace(/^sha256:/, "").slice(0, 12);
+  const ptTiming = INFERENCE_TIMING_LABELS[result.inferenceTimingMode] || "";
+  const ptMetaTag = [ptTiming, ptHash ? `cfg:${ptHash}` : ""].filter(Boolean).join(" · ");
+  summary.textContent = `${tag}${ptMetaTag ? ` (${ptMetaTag})` : ""}${shareText}${tfText}${gammaOffset} (Data B vs Data A): ≥1.5倍 ${s.changed1_5x}遺伝子 (up ${s.up1_5x ?? 0} / down ${s.down1_5x ?? 0})、≥2.0倍 ${s.changed2x}遺伝子 (up ${s.up2x ?? 0} / down ${s.down2x ?? 0})`;
+  const zb = result.predictionFunnel?.zeroEffectBreakdown || s.zeroEffectBreakdown;
+  if (zb) {
+    const zbStrip = document.createElement("div");
+    zbStrip.className = "zero-reason-strip";
+    const zbPills = [
+      `効果ゼロ遺伝子の内訳 — 保存部位なし: ${zb.noConservedOrRegisteredSiteGenes ?? 0}件`,
+      `入力欠測・基準ゼロ: ${zb.inputUnmeasuredOrZeroBaselineGenes ?? 0}件`,
+      `計算上の効果ゼロ: ${zb.computedZeroNetShiftGenes ?? 0}件`,
+    ];
+    for (const txt of zbPills) {
+      const p = document.createElement("span");
+      p.className = "zero-reason-pill";
+      p.textContent = txt;
+      zbStrip.append(p);
+    }
+    summary.append(zbStrip);
   }
   els.optionMessages.prepend(summary);
+
+  const changes = result.topChanges || [];
+  els.optionGeneTable.innerHTML = "";
+  els.optionTableWrap.hidden = false;
+  if (!changes.length) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 7;
+    cell.className = "empty";
+    const zbSuffix = zb
+      ? `（内訳 — 保存部位なし: ${zb.noConservedOrRegisteredSiteGenes ?? 0}件 / 入力欠測・基準ゼロ: ${zb.inputUnmeasuredOrZeroBaselineGenes ?? 0}件 / 計算上の効果ゼロ: ${zb.computedZeroNetShiftGenes ?? 0}件）`
+      : "";
+    cell.textContent = pr.effectivePerturbationRealized === false
+      ? `モデル上の実効活性分子数変化がゼロ (${pr.perturbationStatus}) のため予測変化は0件です${zbSuffix}`
+      : `1.5倍以上変化した遺伝子はありません${zbSuffix}（全遺伝子と効果ゼロ理由はデータB全遺伝子CSVで確認できます）`;
+    row.append(cell);
+    els.optionGeneTable.append(row);
+  } else {
+    for (const item of changes) {
+      const row = document.createElement("tr");
+      const geneCell = document.createElement("td");
+      const txSuffix = item.representative_transcript_id ? ` (${item.representative_transcript_id})` : "";
+      geneCell.textContent = `${item.Gene_Symbol}${txSuffix}`;
+      geneCell.className = "carte-gene";
+
+      const mechCell = document.createElement("td");
+      const zeroReasonLabel = ZERO_EFFECT_REASON_LABELS[item.zero_effect_reason];
+      const meta = MECHANISM_META[item.mechanism_class] || { label: item.mechanism_class || "-", pill: "direct" };
+      const mBadge = document.createElement("span");
+      mBadge.className = `mech-pill ${meta.pill}`;
+      mBadge.textContent = zeroReasonLabel ? `${meta.label} (${zeroReasonLabel})` : meta.label;
+      mechCell.append(mBadge);
+      if (item.gene_role === "TF_Regulator") {
+        const rBadge = document.createElement("span");
+        rBadge.className = "role-pill";
+        rBadge.textContent = "TF";
+        mechCell.append(rBadge);
+      }
+
+      const dirCell = document.createElement("td");
+      dirCell.className = item.direction === "up" ? "dir-up" : "dir-down";
+      dirCell.textContent = item.direction === "up" ? "↑ up" : "↓ down";
+
+      const regLfc = typeof item.log2_fold_change === "number" ? item.log2_fold_change.toFixed(3) : item.log2_fold_change;
+      const compLfc = typeof item.compositional_tpm_log2fc === "number" ? item.compositional_tpm_log2fc.toFixed(3) : (item.compositional_tpm_log2fc ?? "-");
+      const fcDisplay = `${item.fold_change}× (${regLfc} / ${compLfc})`;
+      const pCh = typeof item.perturbed_mirna_log2fc === "number" ? item.perturbed_mirna_log2fc.toFixed(2) : "0";
+      const sCh = typeof item.sibling_family_log2fc === "number" ? item.sibling_family_log2fc.toFixed(2) : "0";
+      const oCh = typeof item.other_mirnas_log2fc === "number" ? item.other_mirnas_log2fc.toFixed(2) : "0";
+      const nlCh = typeof item.nonlinear_interaction_log2fc === "number" ? item.nonlinear_interaction_log2fc.toFixed(2) : "0";
+      const tCh = typeof item.tf_cascade_log2fc === "number" ? item.tf_cascade_log2fc.toFixed(2) : "0";
+      const dOccP = typeof item.delta_bound_ago2_perturbed === "number" ? item.delta_bound_ago2_perturbed.toFixed(3) : "0";
+      const guarTag = item.isoform_bound_guarantee
+        ? (ISOFORM_BOUND_GUARANTEE_LABELS[item.isoform_bound_guarantee] || item.isoform_bound_guarantee)
+        : "";
+      const scopeTag = item.isoform_bound_scope
+        ? (ISOFORM_BOUND_SCOPE_LABELS[item.isoform_bound_scope] || item.isoform_bound_scope)
+        : "";
+      const signTag = item.isoform_sign_status
+        ? ` · ${ISOFORM_SIGN_STATUS_LABELS[item.isoform_sign_status] || item.isoform_sign_status}`
+        : "";
+      const isoMetaTag = guarTag ? ` (${guarTag}${scopeTag ? ` · ${scopeTag}` : ""}${signTag})` : "";
+      const isoRange =
+        typeof item.isoform_min_log2fc === "number" &&
+        typeof item.isoform_max_log2fc === "number" &&
+        Math.abs(item.isoform_max_log2fc - item.isoform_min_log2fc) > 1e-4
+          ? ` · UTR区間[${item.isoform_min_log2fc.toFixed(2)}, ${item.isoform_max_log2fc.toFixed(2)}]${isoMetaTag}`
+          : "";
+      const satHeadR = `操作:${pCh} 同族:${sCh} 他:${oCh} 非線形:${nlCh} TF:${tCh} · Δ占有:${dOccP}${isoRange} · R=${item.correction_R}`;
+      row.append(geneCell, mechCell);
+      for (const v of [item.dataA_tpm, item.dataB_tpm]) {
+        const c = document.createElement("td");
+        c.textContent = v;
+        row.append(c);
+      }
+      row.append(dirCell);
+      for (const v of [fcDisplay, satHeadR]) {
+        const c = document.createElement("td");
+        c.textContent = v;
+        row.append(c);
+      }
+      els.optionGeneTable.append(row);
+    }
+  }
 }
 
 async function postOption(url, payload) {
   if (!state.currentJobId) {
-    throw new Error("Run the basic analysis first.");
+    throw new Error("先に基準状態 (Data A) の解析を実行してください。");
   }
-  const response = await fetch(url, {
+  setOptionBusy(true);
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await readApiResponse(response);
+    if (!response.ok) throw new Error(data.error || "Option analysis failed.");
+    renderOptionResult(data);
+  } finally {
+    setOptionBusy(false);
+  }
+}
+
+async function stageBaselineRnaFile(baselineFile) {
+  const response = await fetch("/api/stage-baseline-rna", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "X-Mir-File-Name": encodeURIComponent(baselineFile.name),
+    },
+    body: baselineFile,
   });
   const data = await readApiResponse(response);
-  if (!response.ok) throw new Error(data.error || "Option analysis failed.");
-  renderOptionResult(data);
+  if (!response.ok) throw new Error(data.error || "RNA-seq upload failed.");
+  return data.baselineRnaToken;
 }
 
 async function submitAnalysis(event) {
   event.preventDefault();
-  if (state.busy) return;
+  if (state.busy || state.optionBusy) return;
   setBusy(true);
   setMessage("");
   try {
     const file = els.fileInput.files?.[0];
+    const baselineFile = els.baselineRnaFile?.files?.[0];
     const serverFilePath = els.serverFilePath.value.trim();
     const filePayload = {};
     if (state.demoInput) {
@@ -367,19 +2912,44 @@ async function submitAnalysis(event) {
     } else {
       filePayload.fileText = els.pastedText.value;
     }
+    if (baselineFile && !state.demoInput) {
+      filePayload.baselineRnaToken = await stageBaselineRnaFile(baselineFile);
+      if (els.baselineInputUnit?.value) filePayload.baselineInputUnit = els.baselineInputUnit.value;
+      if (els.baselineValueColumn?.value) filePayload.baselineValueColumn = els.baselineValueColumn.value;
+      if (els.baselineLengthColumn?.value) filePayload.baselineLengthColumn = els.baselineLengthColumn.value;
+    }
+    const stoichRaw = els.stoichiometryRatio?.value?.trim() || "";
+    const utrProfilesRaw = els.utrIsoformProfilesText?.value?.trim() || "";
+    const siteOrGeneIso = routeSiteOrGeneIsoformInput(els.siteIsoformRatiosText?.value || "");
+    const optionsObj = {
+      presetProfile: els.presetProfileSelect ? els.presetProfileSelect.value : "custom",
+      matchingMode: els.matchingMode.value,
+      siteOverlapMode: els.siteOverlapMode ? els.siteOverlapMode.value : "competitive",
+      continuousSurvivalFormula: els.continuousSurvivalFormula ? els.continuousSurvivalFormula.value : "additive_log_efficacy",
+      postBindingEfficacyMode: els.postBindingEfficacyMode ? els.postBindingEfficacyMode.value : "context_scaled",
+      closeSiteInteractionMode: els.closeSiteInteractionMode ? els.closeSiteInteractionMode.value : "none",
+      rankCouplingBeta: els.rankCouplingBeta ? Number(els.rankCouplingBeta.value) : 1.5,
+      repressionMode: els.repressionMode ? els.repressionMode.value : "cooperative",
+      ago2LoadingMode: els.ago2LoadingMode ? els.ago2LoadingMode.value : "calibrated",
+      ago2PoolMode: els.ago2PoolMode ? els.ago2PoolMode.value : "proportional",
+      maxMirnaMolecules: Number(els.maxMirna.value || 12000),
+      stoichiometryRatio: stoichRaw ? Number(stoichRaw) : undefined,
+      activeMirnaFraction: Number(els.activeMirnaFraction.value || 0.5),
+      repressionStrength: Number(els.repressionStrength.value || 0.8),
+      maxMrnaMolecules: Number(els.maxMrna.value || 250000),
+      randomSeed: els.randomSeed.value ? Number(els.randomSeed.value) : undefined,
+      ...siteOrGeneIso,
+    };
+    if (utrProfilesRaw) {
+      optionsObj.utrIsoformProfiles = utrProfilesRaw;
+    }
     const payload = {
       tissue: els.tissue.value,
       condition: els.condition.value,
       inputType: els.inputType.value,
       dataUseAcknowledged: els.dataUseAcknowledged.checked,
       ...filePayload,
-      options: {
-        matchingMode: els.matchingMode.value,
-        maxMirnaMolecules: Number(els.maxMirna.value || 10000),
-        activeMirnaFraction: Number(els.activeMirnaFraction.value || 0.5),
-        maxMrnaMolecules: Number(els.maxMrna.value || 100000),
-        randomSeed: els.randomSeed.value ? Number(els.randomSeed.value) : undefined,
-      },
+      options: optionsObj,
     };
     const response = file && !state.demoInput && !serverFilePath
       ? await fetch("/api/analyze-upload", {
@@ -399,7 +2969,6 @@ async function submitAnalysis(event) {
     const data = await readApiResponse(response);
     if (!response.ok) throw new Error(data.error || "Analysis failed.");
     renderResult(data);
-    await loadConfig();
   } catch (error) {
     setMessage(error.message || String(error), "error");
   } finally {
@@ -407,15 +2976,159 @@ async function submitAnalysis(event) {
   }
 }
 
+function attachLocusOptionsToPayload(reqPayload) {
+  if (els.optionLocus && !els.optionLocusWrap?.hidden && els.optionLocus.value) {
+    reqPayload.locusId = els.optionLocus.value;
+    if (els.optionLocus.value !== "ALL_LOCI" && els.optionLocusShareMode?.value) {
+      reqPayload.locusShareMode = els.optionLocusShareMode.value;
+      if (els.optionLocusShareMode.value === "custom" && els.optionLocusShareCustom?.value !== "") {
+        reqPayload.locusShare = Number(els.optionLocusShareCustom.value);
+      }
+    }
+  }
+}
+
+function attachPostPerturbationAgo2IpToPayload(reqPayload) {
+  const sampleId = els.postAgo2IpSampleId?.value?.trim() || "";
+  const csvText = els.postAgo2IpCsvText?.value?.trim() || "";
+  const pertShareRaw = els.postAgo2IpPerturbedShare?.value?.trim() || "";
+  const cellOccRaw = els.postAgo2IpCellularOccupancy?.value?.trim() || "";
+  const panelShareRaw = els.postAgo2IpPanelShare?.value?.trim() || "";
+  if (!sampleId && !csvText && !pertShareRaw && !cellOccRaw && !panelShareRaw) {
+    return;
+  }
+  if (!sampleId) {
+    throw new Error("処置後AGO2-IPデータを指定する場合は「処置後試料ID」を入力してください。");
+  }
+  if (!csvText && !pertShareRaw) {
+    throw new Error("処置後AGO2-IP指定時は「ガイドカウント表」または「操作ガイド最終総装填シェア」のいずれかを入力してください。");
+  }
+  const repCnt = Math.max(1, Math.round(Number(els.postAgo2IpReplicateCount?.value || 1)));
+  const denomScope = els.postAgo2IpDenominatorScope?.value || "all_sequenced_ago2_guides";
+  const postObj = {
+    sampleId,
+    replicateCount: repCnt,
+    denominatorScope: denomScope,
+  };
+  if (csvText) {
+    postObj.csvText = csvText;
+  }
+  if (pertShareRaw !== "") {
+    postObj.observedPerturbedLoadedShare = Number(pertShareRaw);
+  }
+  if (cellOccRaw !== "") {
+    postObj.observedCellularAgo2OccupancyFraction = Number(cellOccRaw);
+  }
+  if (panelShareRaw !== "") {
+    postObj.observedPanelLoadedShare = Number(panelShareRaw);
+  }
+  reqPayload.postPerturbationAgo2Ip = postObj;
+}
+
 async function submitMirnaOption(event) {
   event.preventDefault();
+  if (state.optionBusy) return;
   setMessage("");
   try {
-    await postOption("/api/options/mirna-amplification", {
+    const reqPayload = {
       jobId: state.currentJobId,
       mirna: els.optionMirna.value,
       effect: els.optionEffect.value,
+      tfCascadeMode: els.tfCascadeMode ? els.tfCascadeMode.value : "auto",
+      perturbFamily: Boolean(els.optionPerturbFamily?.checked),
+    };
+    attachLocusOptionsToPayload(reqPayload);
+    attachPostPerturbationAgo2IpToPayload(reqPayload);
+    await postOption("/api/options/mirna-perturbation", reqPayload);
+  } catch (error) {
+    setMessage(error.message || String(error), "error");
+  }
+}
+
+async function submitDoseResponse() {
+  if (state.optionBusy) return;
+  setMessage("");
+  try {
+    await postOption("/api/options/dose-response", {
+      jobId: state.currentJobId,
+      mirna: els.optionMirna.value,
+      perturbFamily: Boolean(els.optionPerturbFamily?.checked),
     });
+  } catch (error) {
+    setMessage(error.message || String(error), "error");
+  }
+}
+
+async function submitStoichiometrySensitivity() {
+  if (state.optionBusy) return;
+  setMessage("");
+  try {
+    const reqPayload = {
+      jobId: state.currentJobId,
+      mirna: els.optionMirna.value,
+      effect: els.optionEffect.value,
+      tfCascadeMode: els.tfCascadeMode ? els.tfCascadeMode.value : "auto",
+      perturbFamily: Boolean(els.optionPerturbFamily?.checked),
+    };
+    if (els.optionLocus && !els.optionLocusWrap?.hidden && els.optionLocus.value) {
+      reqPayload.locusId = els.optionLocus.value;
+      if (els.optionLocus.value !== "ALL_LOCI" && els.optionLocusShareMode?.value) {
+        reqPayload.locusShareMode = els.optionLocusShareMode.value;
+        if (els.optionLocusShareMode.value === "custom" && els.optionLocusShareCustom?.value !== "") {
+          reqPayload.locusShare = Number(els.optionLocusShareCustom.value);
+        }
+      }
+    }
+    attachPostPerturbationAgo2IpToPayload(reqPayload);
+    await postOption("/api/options/stoichiometry-sensitivity", reqPayload);
+  } catch (error) {
+    setMessage(error.message || String(error), "error");
+  }
+}
+
+async function submitReverseMirage(event) {
+  event.preventDefault();
+  if (state.optionBusy) return;
+  setMessage("");
+  try {
+    const payload = { jobId: state.currentJobId };
+    if (els.reverseTargetScoreScope?.value) payload.targetScoreScope = els.reverseTargetScoreScope.value;
+
+    const mode = state.reverseInputMode || "expression_table";
+    if (mode === "effect_table") {
+      const effText = els.observedEffectText?.value?.trim() || "";
+      if (!effText) {
+        throw new Error("差次発現表 (Gene_Symbol, log2FC, SE) を選択または貼り付けてください。");
+      }
+      payload.observedEffectText = effText;
+      if (els.reverseAssumedRho?.value !== undefined && els.reverseAssumedRho?.value !== "") {
+        payload.assumedInterGeneCorrelation = Number(els.reverseAssumedRho.value);
+      }
+    } else if (mode === "replicate_matrix") {
+      const matText = els.replicateMatrixText?.value?.trim() || "";
+      const desText = els.replicateDesignText?.value?.trim() || "";
+      if (!matText || !desText) {
+        throw new Error("反復発現行列と実験デザイン対応表 (sample, group, donor, biosample, batch) の両方を入力してください。");
+      }
+      payload.replicateMatrixText = matText;
+      payload.replicateDesignText = desText;
+      if (els.reverseEstimandMode?.value) payload.estimandMode = els.reverseEstimandMode.value;
+      payload.permutationCount = Number(els.reversePermutations?.value ?? 500);
+    } else {
+      const obsFile = els.observedRnaFile?.files?.[0];
+      const obsText = els.observedRnaText?.value?.trim() || "";
+      if (els.observedInputUnit?.value) payload.observedInputUnit = els.observedInputUnit.value;
+      if (els.observedValueColumn?.value) payload.observedValueColumn = els.observedValueColumn.value;
+      if (els.observedLengthColumn?.value) payload.observedLengthColumn = els.observedLengthColumn.value;
+      if (obsFile) {
+        payload.observedRnaToken = await stageBaselineRnaFile(obsFile);
+      } else if (obsText) {
+        payload.observedRnaText = obsText;
+      } else {
+        throw new Error("処置後 RNA-seq ファイルを選択するか、発現表を貼り付けてください。");
+      }
+    }
+    await postOption("/api/options/reverse-mirage", payload);
   } catch (error) {
     setMessage(error.message || String(error), "error");
   }
@@ -423,16 +3136,38 @@ async function submitMirnaOption(event) {
 
 async function submitIsomirOption(event) {
   event.preventDefault();
+  if (state.optionBusy) return;
   setMessage("");
   try {
-    await postOption("/api/options/isomir", {
+    const isoBVal = els.isomirB?.value || "";
+    const expSites = els.experimentalSitesText?.value?.trim() || "";
+    const utrSeqText = els.utrSequencesText?.value?.trim() || "";
+    const rawCandMode = els.isomirCandidateMode?.value || "db_plus_sequence_shifted";
+    const effCandMode = expSites && rawCandMode === "db_plus_sequence_shifted" ? "db_plus_experimental" : rawCandMode;
+    const origSeq = els.originalSequenceInput?.value?.trim() || "";
+    const isoASeq = els.isomirASequenceInput?.value?.trim() || "";
+    const reqPayload = {
       jobId: state.currentJobId,
       originalMirna: els.originalMirna.value,
       isomirA: els.isomirA.value,
       isomirAPercent: Number(els.isomirAPercent.value),
-      isomirB: els.isomirB.value,
-      isomirBPercent: Number(els.isomirBPercent.value),
-    });
+      isomirB: isoBVal,
+      isomirBPercent: isoBVal ? Number(els.isomirBPercent.value) : 0,
+      isomirCandidateMode: effCandMode,
+    };
+    if (origSeq) {
+      reqPayload.originalSequence = origSeq;
+    }
+    if (isoASeq) {
+      reqPayload.isomirASequence = isoASeq;
+    }
+    if (utrSeqText) {
+      reqPayload.utrSequencesText = utrSeqText;
+    }
+    if (expSites) {
+      reqPayload.experimentalSitesText = expSites;
+    }
+    await postOption("/api/options/isomir", reqPayload);
   } catch (error) {
     setMessage(error.message || String(error), "error");
   }
@@ -447,6 +3182,7 @@ async function loadDemoInput() {
     els.inputType.value = "ngs";
     els.matchingMode.value = "stable_da";
     els.activeMirnaFraction.value = "0.5";
+    els.repressionStrength.value = "0.8";
     els.fileInput.value = "";
     els.serverFilePath.value = "";
     els.pastedText.value = [
@@ -454,10 +3190,14 @@ async function loadDemoInput() {
       "hsa-miR-demo-a-5p,42",
       "hsa-miR-demo-b-5p,31",
       "hsa-miR-demo-c-3p,18",
+      "hsa-miR-demo-iso-3p.1,16",
       "hsa-miR-demo-d-5p,9",
     ].join("\n");
+    if (els.pasteDrawer) els.pasteDrawer.open = true;
     els.dataUseAcknowledged.checked = true;
-    setMessage("Synthetic demo ready: liver / normal (no third-party records)", "ok");
+    renderIsomirSelectors("hsa-miR-demo-iso-3p.1");
+    updateCalculationSummary();
+    setMessage("デモ入力を読み込みました（liver / normal）— 「基準プロファイル (Data A) 解析開始」を押してください。", "ok");
     updateAvailability();
     return;
   }
@@ -467,21 +3207,145 @@ async function loadDemoInput() {
   els.inputType.value = "ngs";
   els.matchingMode.value = "stable_da";
   els.activeMirnaFraction.value = "0.5";
+  els.repressionStrength.value = "0.8";
   if (state.config?.mirnas?.includes("hsa-let-7a-5p")) {
-    els.optionMirna.value = "hsa-let-7a-5p";
-    els.originalMirna.value = "hsa-let-7a-5p";
+    renderOptionMirnaOptions("hsa-let-7a-5p");
   }
-  if (state.config?.targetscanMirnas?.length >= 3) {
-    els.isomirA.value = state.config.targetscanMirnas[1];
-    els.isomirB.value = state.config.targetscanMirnas[2];
-  }
+  renderIsomirSelectors();
   els.fileInput.value = "";
   els.serverFilePath.value = "";
   els.pastedText.value = "";
   els.dataUseAcknowledged.checked = true;
-  setMessage(`${demo.label} demo ready: colon / cancer`, "ok");
+  updateCalculationSummary();
+  setMessage(`${demo.label} デモを読み込みました（colon / cancer）— 「基準プロファイル (Data A) 解析開始」を押してください。`, "ok");
   updateAvailability();
 }
+
+/* Wire Interactive Controls */
+els.simpleModeBtn?.addEventListener("click", () => setComplexityMode("simple"));
+els.expertModeBtn?.addEventListener("click", () => setComplexityMode("expert"));
+els.openExpertInlineBtn?.addEventListener("click", () => setComplexityMode("expert"));
+els.presetProfileSelect?.addEventListener("change", () => {
+  if (els.presetProfileSelect.value && els.presetProfileSelect.value !== "custom") {
+    applyPresetProfile(els.presetProfileSelect.value);
+  }
+});
+
+for (const btn of document.querySelectorAll("[data-workflow-target]")) {
+  btn.addEventListener("click", () => setWorkflowMode(btn.dataset.workflowTarget));
+}
+
+for (const btn of document.querySelectorAll("[data-reverse-mode]")) {
+  btn.addEventListener("click", () => setReverseInputMode(btn.dataset.reverseMode));
+}
+
+for (const settingEl of [
+  els.matchingMode,
+  els.siteOverlapMode,
+  els.continuousSurvivalFormula,
+  els.postBindingEfficacyMode,
+  els.closeSiteInteractionMode,
+  els.activeMirnaFraction,
+  els.rankCouplingBeta,
+  els.repressionMode,
+  els.ago2LoadingMode,
+  els.ago2PoolMode,
+  els.repressionStrength,
+  els.maxMirna,
+  els.maxMrna,
+  els.stoichiometryRatio,
+]) {
+  settingEl?.addEventListener("change", updateCalculationSummary);
+  settingEl?.addEventListener("input", updateCalculationSummary);
+}
+
+els.modalityCardGrid?.addEventListener("click", (event) => {
+  const card = event.target.closest(".modality-card");
+  if (!card || !els.optionEffect) return;
+  els.optionEffect.value = card.dataset.effect;
+  syncModalityCards();
+});
+els.optionEffect?.addEventListener("change", syncModalityCards);
+els.optionLocus?.addEventListener("change", syncLocusShareControls);
+els.optionLocusShareMode?.addEventListener("change", syncLocusShareControls);
+
+wireTextFileToTextarea(els.observedEffectFile, els.observedEffectText);
+wireTextFileToTextarea(els.replicateMatrixFile, els.replicateMatrixText);
+wireTextFileToTextarea(els.postAgo2IpCsvFile, els.postAgo2IpCsvText);
+els.replicateMatrixFile?.addEventListener("change", () => setTimeout(updateReplicateDesignLivePreview, 50));
+els.replicateMatrixText?.addEventListener("input", updateReplicateDesignLivePreview);
+els.replicateDesignText?.addEventListener("input", updateReplicateDesignLivePreview);
+
+setupDropzone(
+  els.mirnaDropzone,
+  els.fileInput,
+  els.mirnaFileBadge,
+  "未選択（デモまたは下の貼り付けも可）",
+  clearDemoInput,
+);
+setupDropzone(
+  els.baselineDropzone,
+  els.baselineRnaFile,
+  els.baselineFileBadge,
+  "未指定：選択組織のHPA参照を使用",
+  () => {
+    clearDemoInput();
+    updateAvailability();
+    inspectRnaFileHeader(
+      els.baselineRnaFile,
+      els.baselineColumnConfig,
+      els.baselineInputUnit,
+      els.baselineValueColumn,
+      els.baselineLengthWrap,
+      els.baselineLengthColumn,
+    );
+  },
+);
+setupDropzone(
+  els.observedDropzone,
+  els.observedRnaFile,
+  els.observedFileBadge,
+  "未選択（下のテキスト貼り付けも利用可能）",
+  () => {
+    inspectRnaFileHeader(
+      els.observedRnaFile,
+      els.observedColumnConfig,
+      els.observedInputUnit,
+      els.observedValueColumn,
+      els.observedLengthWrap,
+      els.observedLengthColumn,
+    );
+  },
+);
+els.baselineInputUnit?.addEventListener("change", () => {
+  if (els.baselineLengthWrap && els.baselineInputUnit) {
+    els.baselineLengthWrap.hidden = els.baselineInputUnit.value !== "counts";
+  }
+});
+els.observedInputUnit?.addEventListener("change", () => {
+  if (els.observedLengthWrap && els.observedInputUnit) {
+    els.observedLengthWrap.hidden = els.observedInputUnit.value !== "counts";
+  }
+});
+els.observedRnaText?.addEventListener("input", () => {
+  if (!els.observedRnaFile?.files?.length) {
+    populateRnaColumnControls(
+      els.observedRnaText.value,
+      els.observedColumnConfig,
+      els.observedInputUnit,
+      els.observedValueColumn,
+      els.observedLengthWrap,
+      els.observedLengthColumn,
+    );
+  }
+});
+els.inputType?.addEventListener("change", () => {
+  if (els.inputType.value === "ago2_ip") {
+    if (els.activeMirnaFraction) els.activeMirnaFraction.value = "1";
+    if (els.ago2LoadingMode) els.ago2LoadingMode.value = "linear";
+    updateCalculationSummary();
+  }
+});
 
 els.form.addEventListener("submit", submitAnalysis);
 els.tissue.addEventListener("change", () => {
@@ -492,20 +3356,45 @@ els.condition.addEventListener("change", () => {
   clearDemoInput();
   updateAvailability();
 });
-els.fileInput.addEventListener("change", clearDemoInput);
 els.serverFilePath.addEventListener("input", clearDemoInput);
 els.pastedText.addEventListener("input", clearDemoInput);
 els.demoButton.addEventListener("click", loadDemoInput);
+els.optionMirnaFilter?.addEventListener("input", () => renderOptionMirnaOptions());
+els.optionMirna?.addEventListener("change", () => {
+  updateOptionFamilyHint();
+  updateLocusSelector();
+});
+els.originalMirna?.addEventListener("change", () => updateIsomirPartnerOptions());
+els.isomirA?.addEventListener("change", () => updateIsomirPartnerOptions(els.isomirA.value, els.isomirB?.value || ""));
+els.isomirB?.addEventListener("change", () => {
+  if (els.isomirBPercent) {
+    if (!els.isomirB.value) {
+      els.isomirBPercent.value = "0";
+      els.isomirBPercent.disabled = true;
+    } else {
+      if (els.isomirBPercent.value === "0") els.isomirBPercent.value = "10";
+      els.isomirBPercent.disabled = false;
+    }
+  }
+  updateIsomirAlignmentHint();
+});
 els.mirnaOptionForm.addEventListener("submit", submitMirnaOption);
+els.doseResponseButton?.addEventListener("click", submitDoseResponse);
+els.stoichiometryButton?.addEventListener("click", submitStoichiometrySensitivity);
+els.reverseMirageForm?.addEventListener("submit", submitReverseMirage);
 els.isomirOptionForm.addEventListener("submit", submitIsomirOption);
 
 loadConfig().catch((error) => {
   els.dbStatus.textContent = "DBエラー";
-  els.dbStatus.className = "status-pill warn";
+  els.dbStatus.className = "reference-status-text warn";
   els.referenceStrip.innerHTML = "";
-  els.referenceStrip.append(chip("reference-chip", "Reference", "DB error"));
+  els.referenceStrip.append(chip("reference-chip", "状態", "読み込みエラー"));
   syncSubmitState();
   setMessage(error.message, "error");
 });
 
+setComplexityMode("simple");
+setWorkflowMode("forward");
+setReverseInputMode("expression_table");
+syncModalityCards();
 syncSubmitState();
