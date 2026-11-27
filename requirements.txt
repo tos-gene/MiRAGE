@@ -1,0 +1,7 @@
+# MiRAGE v1.7.0 runtime & benchmark dependencies (Python >= 3.10)
+# Core web server (`server/app.py`, `server/analysis.py`) and database builder
+# (`scripts/init_db.py`, `scripts/fetch_reference_data.py`) run on the Python >= 3.10
+# standard library alone (pure-Python fallbacks are regression-tested).
+# NumPy accelerates dense coupled-equilibrium Jacobians and is used by
+# `scripts/run_benchmark_evaluation.py`.
+numpy>=1.26.0,<3.0.0
