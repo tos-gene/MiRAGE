@@ -62,13 +62,99 @@ CREATE TABLE IF NOT EXISTS target_prediction (
   context_score_percentile REAL,
   weighted_context_score REAL,
   weighted_context_score_percentile REAL,
+  agarwal_cwcs REAL,
   site_count INTEGER NOT NULL DEFAULT 1,
+  representative_transcript_id TEXT NOT NULL DEFAULT '',
+  site_type_summary TEXT NOT NULL DEFAULT '',
+  utr_span TEXT NOT NULL DEFAULT '',
+  mean_isoform_ratio REAL NOT NULL DEFAULT 1.0,
   source TEXT NOT NULL DEFAULT 'TargetScanHuman 8.0',
   PRIMARY KEY (targetscan_family, gene_symbol)
 );
 
 CREATE INDEX IF NOT EXISTS idx_target_prediction_gene
 ON target_prediction(gene_symbol);
+
+CREATE TABLE IF NOT EXISTS target_transcript_prediction (
+  targetscan_family TEXT NOT NULL,
+  transcript_id TEXT NOT NULL,
+  gene_symbol TEXT NOT NULL,
+  context_score REAL,
+  weighted_context_score REAL,
+  agarwal_cwcs REAL,
+  site_count INTEGER NOT NULL DEFAULT 1,
+  site_type_summary TEXT NOT NULL DEFAULT '',
+  utr_span TEXT NOT NULL DEFAULT '',
+  mean_isoform_ratio REAL NOT NULL DEFAULT 1.0,
+  source TEXT NOT NULL DEFAULT 'TargetScanHuman 8.0',
+  PRIMARY KEY (targetscan_family, transcript_id, gene_symbol)
+);
+
+CREATE INDEX IF NOT EXISTS idx_target_transcript_prediction_gene
+ON target_transcript_prediction(gene_symbol);
+
+CREATE TABLE IF NOT EXISTS target_physical_site (
+  gene_symbol TEXT NOT NULL,
+  transcript_id TEXT NOT NULL,
+  utr_start INTEGER NOT NULL,
+  utr_end INTEGER NOT NULL,
+  default_site_air REAL NOT NULL DEFAULT 1.0,
+  air_source TEXT NOT NULL DEFAULT 'targetscan_expm1_inverted',
+  air_rounding_uncertainty REAL NOT NULL DEFAULT 0.0,
+  source TEXT NOT NULL DEFAULT 'TargetScanHuman 8.0',
+  PRIMARY KEY (gene_symbol, transcript_id, utr_start, utr_end)
+);
+
+CREATE INDEX IF NOT EXISTS idx_target_physical_site_gene
+ON target_physical_site(gene_symbol);
+
+CREATE TABLE IF NOT EXISTS target_binding_site (
+  targetscan_family TEXT NOT NULL,
+  gene_symbol TEXT NOT NULL,
+  transcript_id TEXT NOT NULL,
+  utr_start INTEGER NOT NULL,
+  utr_end INTEGER NOT NULL,
+  site_type TEXT NOT NULL DEFAULT '',
+  context_score REAL NOT NULL,
+  weighted_context_score REAL NOT NULL,
+  default_site_air REAL NOT NULL DEFAULT 1.0,
+  air_source TEXT NOT NULL DEFAULT 'targetscan_expm1_inverted',
+  air_rounding_uncertainty REAL NOT NULL DEFAULT 0.0,
+  predicted_ln_kd REAL,
+  source TEXT NOT NULL DEFAULT 'TargetScanHuman 8.0',
+  PRIMARY KEY (targetscan_family, gene_symbol, transcript_id, utr_start, utr_end)
+);
+
+CREATE INDEX IF NOT EXISTS idx_target_binding_site_fam_gene
+ON target_binding_site(targetscan_family, gene_symbol);
+
+CREATE INDEX IF NOT EXISTS idx_target_binding_site_gene_coord
+ON target_binding_site(gene_symbol, utr_start, utr_end);
+
+CREATE TABLE IF NOT EXISTS target_guide_binding_site (
+  canonical_name TEXT NOT NULL,
+  targetscan_family TEXT NOT NULL,
+  gene_symbol TEXT NOT NULL,
+  transcript_id TEXT NOT NULL,
+  utr_start INTEGER NOT NULL,
+  utr_end INTEGER NOT NULL,
+  site_type TEXT NOT NULL DEFAULT '',
+  context_score REAL NOT NULL,
+  weighted_context_score REAL NOT NULL,
+  default_site_air REAL NOT NULL DEFAULT 1.0,
+  air_source TEXT NOT NULL DEFAULT 'targetscan_expm1_inverted',
+  air_rounding_uncertainty REAL NOT NULL DEFAULT 0.0,
+  predicted_ln_kd REAL,
+  affinity_source TEXT NOT NULL DEFAULT 'targetscan_kd_biochemical',
+  source TEXT NOT NULL DEFAULT 'TargetScanHuman 8.0',
+  PRIMARY KEY (canonical_name, gene_symbol, transcript_id, utr_start, utr_end)
+);
+
+CREATE INDEX IF NOT EXISTS idx_target_guide_binding_site_mirna_gene
+ON target_guide_binding_site(canonical_name, gene_symbol);
+
+CREATE INDEX IF NOT EXISTS idx_target_guide_binding_site_gene_coord
+ON target_guide_binding_site(gene_symbol, utr_start, utr_end);
 
 CREATE TABLE IF NOT EXISTS expression_profile (
   profile_id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -7,6 +7,7 @@ import gzip
 import hashlib
 import io
 import json
+import math
 import re
 import sqlite3
 import urllib.request
@@ -391,11 +392,126 @@ def as_float(value: str) -> float | None:
         return None
 
 
-def import_targetscan_predictions(conn: sqlite3.Connection, download_dir: Path, force: bool) -> None:
+LN2 = math.log(2.0)
+
+
+def compute_weighted_cs_from_air(context_score: float, site_air: float) -> float:
+    """TargetScan forward site formula: WCS = log2(1 + AIR * (2^CS - 1))."""
+    u = max(0.0, min(1.0, float(site_air)))
+    c = float(context_score)
+    if u <= 0.0 or c >= 0.0:
+        return 0.0 if u <= 0.0 else c * u
+    prod = u * math.expm1(c * LN2)
+    if prod <= -1.0 + 1e-15:
+        return c
+    return math.log1p(prod) / LN2
+
+
+def compute_site_air_from_targetscan_scores(
+    context_score: float,
+    weighted_context_score: float,
+    *,
+    rounding_half_ulp: float = 0.0005,
+) -> tuple[float, str, float]:
+    """Invert TargetScan's site formula WCS = log2(1 + AIR * (2^CS - 1)) via expm1, with rounding uncertainty."""
+    c = float(context_score)
+    w = float(weighted_context_score)
+    if c >= -1e-4:
+        air_unid = 0.0 if (c < 0.0 and abs(w) <= 1e-9) else 1.0
+        return air_unid, "unidentifiable_near_zero_cs", 1.0
+    denom = math.expm1(c * LN2)
+    numer = math.expm1(min(0.0, max(c, w)) * LN2)
+    air_pt = min(1.0, max(0.0, numer / denom))
+    if rounding_half_ulp <= 0.0:
+        return round(air_pt, 6), "targetscan_expm1_inverted", 0.0
+    c_corners = (c - rounding_half_ulp, min(-1e-7, c + rounding_half_ulp))
+    w_corners = (w - rounding_half_ulp, min(0.0, w + rounding_half_ulp))
+    corner_airs: list[float] = []
+    for c_try in c_corners:
+        d_try = math.expm1(c_try * LN2)
+        if d_try >= -1e-12:
+            corner_airs.extend([0.0, 1.0])
+            continue
+        for w_try in w_corners:
+            w_clamped = min(0.0, max(c_try, w_try))
+            corner_airs.append(min(1.0, max(0.0, math.expm1(w_clamped * LN2) / d_try)))
+    ci_width = round(max(corner_airs) - min(corner_airs), 6) if corner_airs else 1.0
+    src = "targetscan_expm1_low_precision_small_cs" if ci_width > 0.25 else "targetscan_expm1_inverted"
+    return round(air_pt, 6), src, ci_width
+
+
+def compute_agarwal_cwcs(site_cs_and_air: list[tuple[int, float, float]]) -> float:
+    """Agarwal et al. (eLife 2015) isoform-partitioned cumulative weighted context++ score along a 3'UTR."""
+    if not site_cs_and_air:
+        return 0.0
+    ordered = sorted(site_cs_and_air, key=lambda item: (item[0], -item[2]))
+    mono_airs: list[float] = []
+    running_min = 1.0
+    for _end_pos, _cs, air_v in ordered:
+        running_min = min(running_min, max(0.0, min(1.0, float(air_v))))
+        mono_airs.append(running_min)
+    surv_total = 1.0 - mono_airs[0]
+    cum_cs = 0.0
+    for idx, (_end_pos, cs_v, _air_raw) in enumerate(ordered):
+        cum_cs += min(0.0, float(cs_v))
+        next_air = mono_airs[idx + 1] if (idx + 1) < len(ordered) else 0.0
+        share_k = max(0.0, mono_airs[idx] - next_air)
+        if share_k > 0.0:
+            surv_total += share_k * math.pow(2.0, max(-30.0, cum_cs))
+    if surv_total <= 1e-12:
+        return max(-30.0, cum_cs)
+    return round(math.log2(min(1.0, surv_total)), 6)
+
+
+def _load_direct_air_overrides(direct_air_tsv: Path | None) -> dict[tuple[str, str, int], float]:
+    """Optional direct 3P-seq / APA site-AIR table keyed by (gene_symbol, transcript_base, utr_end) or (gene_symbol, '', utr_end)."""
+    if direct_air_tsv is None or not direct_air_tsv.exists():
+        return {}
+    out: dict[tuple[str, str, int], float] = {}
+    with open_text_file(direct_air_tsv) as fh:
+        reader = csv.DictReader(fh, delimiter="\t")
+        if not reader.fieldnames:
+            return out
+        g_col = find_column(reader.fieldnames, ["gene_symbol", "Gene_Symbol", "Gene Symbol"], ["gene"])
+        e_col = find_column(reader.fieldnames, ["utr_end", "UTR end", "UTR_end", "end"], ["end"])
+        a_col = find_column(reader.fieldnames, ["air", "AIR", "site_air", "affected_isoform_ratio"], ["air"])
+        tx_col: str | None = None
+        try:
+            tx_col = find_column(reader.fieldnames, ["transcript_id", "Transcript ID"], ["transcript"])
+        except ValueError:
+            tx_col = None
+        for r in reader:
+            gn = (r.get(g_col) or "").strip()
+            ue_s = (r.get(e_col) or "").strip()
+            av = as_float(r.get(a_col, ""))
+            if gn and ue_s.isdigit() and av is not None:
+                tx_b = (r.get(tx_col) or "").strip().split(".", 1)[0] if tx_col else ""
+                air_clamped = round(max(0.0, min(1.0, av)), 6)
+                out[(gn, tx_b, int(ue_s))] = air_clamped
+                if (gn, "", int(ue_s)) not in out:
+                    out[(gn, "", int(ue_s))] = air_clamped
+    return out
+
+
+def import_targetscan_predictions(
+    conn: sqlite3.Connection,
+    download_dir: Path,
+    force: bool,
+    *,
+    direct_air_tsv: Path | None = None,
+) -> None:
+    """Import human TargetScan predictions into a two-layer physical-site + guide-specific affinity schema."""
     path = download(TARGETSCAN_CONTEXT_SCORES, download_dir / "targetscan_context_scores.txt.zip", force)
+    direct_air_map = _load_direct_air_overrides(direct_air_tsv)
     processed = 0
-    inserted = 0
     unmapped_mirnas: set[str] = set()
+    canonical_cache: dict[str, str | None] = {}
+    family_cache: dict[str, list[str]] = {}
+    SITE_TYPE_LABELS = {"3": "8mer", "2": "7mer-m8", "1": "7mer-A1", "4": "6mer"}
+    per_transcript_sites: dict[tuple[str, str, str], dict[str, object]] = {}
+    physical_sites: dict[tuple[str, str, int, int], tuple[float, float, str, float]] = {}
+    raw_guide_sites: list[tuple[str, list[str], str, str, int, int, str, float, float, float | None]] = []
+
     with open_text_file(path) as handle:
         reader = csv.DictReader(handle, delimiter="\t")
         if reader.fieldnames is None:
@@ -406,6 +522,28 @@ def import_targetscan_predictions(conn: sqlite3.Connection, download_dir: Path, 
             ["mir"],
         )
         gene_col = find_column(reader.fieldnames, ["Gene Symbol", "Gene_Symbol", "gene_symbol"], ["gene", "symbol"])
+        transcript_col: str | None = None
+        try:
+            transcript_col = find_column(
+                reader.fieldnames,
+                ["Transcript ID", "Transcript_ID", "transcript_id"],
+                ["transcript"],
+            )
+        except ValueError:
+            transcript_col = None
+        site_type_col: str | None = None
+        try:
+            site_type_col = find_column(reader.fieldnames, ["Site Type", "Site_Type", "site_type"], ["site", "type"])
+        except ValueError:
+            site_type_col = None
+        utr_start_col: str | None = None
+        utr_end_col: str | None = None
+        try:
+            utr_start_col = find_column(reader.fieldnames, ["UTR_start", "UTR start", "utr_start"], ["utr", "start"])
+            utr_end_col = find_column(reader.fieldnames, ["UTR end", "UTR_end", "utr_end"], ["utr", "end"])
+        except ValueError:
+            utr_start_col = None
+            utr_end_col = None
         species_col = find_column(
             reader.fieldnames,
             ["Gene Tax ID", "Gene_Tax_ID", "Species ID", "Species_ID", "species_id", "Tax ID"],
@@ -427,32 +565,16 @@ def import_targetscan_predictions(conn: sqlite3.Connection, download_dir: Path, 
             ["weighted context++ score percentile", "Weighted context++ score percentile"],
             ["weighted", "percentile"],
         )
-        sql = """
-        INSERT INTO target_prediction (
-          targetscan_family, gene_symbol, context_score, context_score_percentile,
-          weighted_context_score, weighted_context_score_percentile, site_count, source
-        )
-        VALUES (?, ?, ?, ?, ?, ?, 1, 'TargetScanHuman 8.0')
-        ON CONFLICT(targetscan_family, gene_symbol) DO UPDATE SET
-          site_count = target_prediction.site_count + 1,
-          context_score = CASE
-            WHEN COALESCE(excluded.weighted_context_score, excluded.context_score, 999) <
-                 COALESCE(target_prediction.weighted_context_score, target_prediction.context_score, 999)
-            THEN excluded.context_score ELSE target_prediction.context_score END,
-          context_score_percentile = CASE
-            WHEN COALESCE(excluded.weighted_context_score, excluded.context_score, 999) <
-                 COALESCE(target_prediction.weighted_context_score, target_prediction.context_score, 999)
-            THEN excluded.context_score_percentile ELSE target_prediction.context_score_percentile END,
-          weighted_context_score = CASE
-            WHEN COALESCE(excluded.weighted_context_score, excluded.context_score, 999) <
-                 COALESCE(target_prediction.weighted_context_score, target_prediction.context_score, 999)
-            THEN excluded.weighted_context_score ELSE target_prediction.weighted_context_score END,
-          weighted_context_score_percentile = CASE
-            WHEN COALESCE(excluded.weighted_context_score, excluded.context_score, 999) <
-                 COALESCE(target_prediction.weighted_context_score, target_prediction.context_score, 999)
-            THEN excluded.weighted_context_score_percentile
-            ELSE target_prediction.weighted_context_score_percentile END
-        """
+        rel_kd_col: str | None = None
+        try:
+            rel_kd_col = find_column(
+                reader.fieldnames,
+                ["Predicted relative KD", "predicted_relative_kd", "relative_kd"],
+                ["relative", "kd"],
+            )
+        except ValueError:
+            rel_kd_col = None
+
         for row in reader:
             if row.get(species_col, "").strip() != "9606":
                 continue
@@ -460,40 +582,423 @@ def import_targetscan_predictions(conn: sqlite3.Connection, download_dir: Path, 
             gene = row.get(gene_col, "").strip()
             if not mirna or not gene:
                 continue
-            families = targetscan_families_for_alias(conn, mirna)
-            if not families:
+            if mirna not in canonical_cache:
+                canonical_cache[mirna] = canonical_for_alias(conn, mirna)
+                family_cache[mirna] = targetscan_families_for_alias(conn, mirna)
+            can_mir = canonical_cache[mirna]
+            fams_mir = family_cache[mirna]
+            if not can_mir or not fams_mir:
                 unmapped_mirnas.add(mirna)
                 continue
-            for family in families:
-                conn.execute(
-                    sql,
-                    (
-                        family,
-                        gene,
-                        as_float(row.get(context_col, "")),
-                        as_float(row.get(context_pct_col, "")),
-                        as_float(row.get(weighted_col, "")),
-                        as_float(row.get(weighted_pct_col, "")),
-                    ),
+            if can_mir not in family_cache:
+                family_cache[can_mir] = fams_mir
+            transcript = row.get(transcript_col, "").strip() if transcript_col else ""
+            raw_st = row.get(site_type_col, "").strip() if site_type_col else ""
+            st_label = SITE_TYPE_LABELS.get(raw_st, raw_st) if raw_st else ""
+            u_start = row.get(utr_start_col, "").strip() if utr_start_col else ""
+            u_end = row.get(utr_end_col, "").strip() if utr_end_col else ""
+            ctx = as_float(row.get(context_col, ""))
+            ctx_pct = as_float(row.get(context_pct_col, ""))
+            weighted = as_float(row.get(weighted_col, ""))
+            weighted_pct = as_float(row.get(weighted_pct_col, ""))
+            rel_kd = as_float(row.get(rel_kd_col, "")) if rel_kd_col else None
+            row_site_air = 1.0
+            if u_start.isdigit() and u_end.isdigit() and ctx is not None:
+                us_int = int(u_start)
+                ue_int = int(u_end)
+                eff_w_site = weighted if weighted is not None else ctx
+                tx_b = transcript.split(".", 1)[0] if transcript else ""
+                direct_override = direct_air_map.get((gene, tx_b, ue_int), direct_air_map.get((gene, "", ue_int)))
+                if direct_override is not None:
+                    s_air, s_src, s_unc = direct_override, "direct_3p_seq_air", 0.0
+                    abs_c_rank = 1e9
+                else:
+                    s_air, s_src, s_unc = compute_site_air_from_targetscan_scores(ctx, eff_w_site)
+                    abs_c_rank = abs(ctx)
+                row_site_air = s_air
+                pkey = (gene, transcript, us_int, ue_int)
+                prev_phys = physical_sites.get(pkey)
+                if prev_phys is None or abs_c_rank > prev_phys[0]:
+                    physical_sites[pkey] = (abs_c_rank, s_air, s_src, s_unc)
+                raw_guide_sites.append(
+                    (can_mir, fams_mir, gene, transcript, us_int, ue_int, st_label, ctx, eff_w_site, rel_kd)
                 )
-                inserted += 1
+            elif ctx is not None:
+                eff_w_site = weighted if weighted is not None else ctx
+                row_site_air, _, _ = compute_site_air_from_targetscan_scores(ctx, eff_w_site)
+
+            key = (can_mir, transcript, gene)
+            acc = per_transcript_sites.get(key)
+            if acc is None:
+                acc = {
+                    "count": 0,
+                    "has_ctx": False,
+                    "ctx_sum": 0.0,
+                    "max_ctx_pct": 0.0,
+                    "has_w": False,
+                    "w_sum": 0.0,
+                    "max_w_pct": 0.0,
+                    "site_types": {},
+                    "spans": [],
+                    "site_cs_air": [],
+                }
+                per_transcript_sites[key] = acc
+            acc["count"] = int(acc["count"]) + 1  # type: ignore[arg-type]
+            if ctx is not None:
+                acc["has_ctx"] = True
+                acc["ctx_sum"] = float(acc["ctx_sum"]) + ctx  # type: ignore[arg-type]
+                ue_for_cwcs = int(u_end) if u_end.isdigit() else int(acc["count"])  # type: ignore[arg-type]
+                acc["site_cs_air"].append((ue_for_cwcs, ctx, row_site_air))  # type: ignore[attr-defined]
+            if ctx_pct is not None and ctx_pct > float(acc["max_ctx_pct"]):  # type: ignore[arg-type]
+                acc["max_ctx_pct"] = ctx_pct
+            effective_w = weighted if weighted is not None else ctx
+            if effective_w is not None:
+                acc["has_w"] = True
+                acc["w_sum"] = float(acc["w_sum"]) + effective_w  # type: ignore[arg-type]
+            if weighted_pct is not None and weighted_pct > float(acc["max_w_pct"]):  # type: ignore[arg-type]
+                acc["max_w_pct"] = weighted_pct
+            if st_label:
+                st_map = acc["site_types"]  # type: ignore[assignment]
+                st_map[st_label] = int(st_map.get(st_label, 0)) + 1  # type: ignore[index]
+            if u_start and u_end:
+                spans_list = acc["spans"]  # type: ignore[assignment]
+                span_str = f"{u_start}-{u_end}"
+                if len(spans_list) < 6 and span_str not in spans_list:  # type: ignore[arg-type]
+                    spans_list.append(span_str)  # type: ignore[attr-defined]
+
             processed += 1
             if processed % 100000 == 0:
                 print(f"  processed {processed} human TargetScan rows")
+
     if unmapped_mirnas:
         examples = ", ".join(sorted(unmapped_mirnas)[:20])
         raise ValueError(
             f"{len(unmapped_mirnas)} human TargetScan miRBase IDs had no direct family mapping: {examples}"
         )
+
+    best_by_family_site: dict[
+        tuple[str, str, str, int, int],
+        tuple[tuple[float, float], tuple[object, ...]],
+    ] = {}
+    best_by_guide_site: dict[
+        tuple[str, str, str, int, int],
+        tuple[tuple[float, float], tuple[object, ...]],
+    ] = {}
+    for can_mir, fams_mir, gene, transcript, us_int, ue_int, st_label, ctx, eff_w_site, rel_kd in raw_guide_sites:
+        _abs_c, phys_air, phys_air_src, phys_air_unc = physical_sites[(gene, transcript, us_int, ue_int)]
+        aff_src = "targetscan_kd_biochemical" if rel_kd is not None else "targetscan_context_score_fallback"
+        rk_site = (rel_kd if rel_kd is not None else 999.0, eff_w_site)
+        g_key = (can_mir, gene, transcript, us_int, ue_int)
+        cur_g = best_by_guide_site.get(g_key)
+        if cur_g is None or rk_site < cur_g[0]:
+            best_by_guide_site[g_key] = (
+                rk_site,
+                (
+                    can_mir,
+                    fams_mir[0],
+                    gene,
+                    transcript,
+                    us_int,
+                    ue_int,
+                    st_label,
+                    ctx,
+                    eff_w_site,
+                    phys_air,
+                    phys_air_src,
+                    phys_air_unc,
+                    rel_kd,
+                    aff_src,
+                ),
+            )
+        for fam_s in fams_mir:
+            s_key = (fam_s, gene, transcript, us_int, ue_int)
+            cur_s = best_by_family_site.get(s_key)
+            fam_rk = (eff_w_site, rel_kd if rel_kd is not None else 999.0)
+            if cur_s is None or fam_rk < cur_s[0]:
+                best_by_family_site[s_key] = (
+                    fam_rk,
+                    (
+                        fam_s,
+                        gene,
+                        transcript,
+                        us_int,
+                        ue_int,
+                        st_label,
+                        ctx,
+                        eff_w_site,
+                        phys_air,
+                        phys_air_src,
+                        phys_air_unc,
+                        rel_kd,
+                    ),
+                )
+
+    best_by_family_gene: dict[
+        tuple[str, str],
+        tuple[tuple[float, float, float, int], tuple[object, ...]],
+    ] = {}
+    best_by_family_tx_gene: dict[
+        tuple[str, str, str],
+        tuple[tuple[float, float, float, int], tuple[object, ...]],
+    ] = {}
+    applied = 0
+    for (can_mir, transcript, gene), acc in per_transcript_sites.items():
+        site_count = int(acc["count"])  # type: ignore[arg-type]
+        ctx_sum = round(float(acc["ctx_sum"]), 6) if acc["has_ctx"] else None  # type: ignore[arg-type]
+        ctx_pct = float(acc["max_ctx_pct"]) if float(acc["max_ctx_pct"]) > 0 else None  # type: ignore[arg-type]
+        w_sum = round(float(acc["w_sum"]), 6) if acc["has_w"] else None  # type: ignore[arg-type]
+        w_pct = float(acc["max_w_pct"]) if float(acc["max_w_pct"]) > 0 else None  # type: ignore[arg-type]
+        st_map = acc["site_types"]  # type: ignore[assignment]
+        st_summary = ";".join(
+            f"{k}:{st_map[k]}"
+            for k in sorted(st_map, key=lambda x: (0 if x == "8mer" else (1 if x == "7mer-m8" else 2), x))
+        )
+        utr_span = ";".join(acc["spans"])  # type: ignore[arg-type]
+        site_cs_air_list: list[tuple[int, float, float]] = acc["site_cs_air"]  # type: ignore[assignment]
+        if site_cs_air_list:
+            iso_ratio = round(sum(x[2] for x in site_cs_air_list) / len(site_cs_air_list), 4)
+            ag_cwcs: float | None = compute_agarwal_cwcs(site_cs_air_list)
+        else:
+            iso_ratio = 1.0
+            ag_cwcs = w_sum
+        rank_key = (
+            w_sum if w_sum is not None else (ctx_sum if ctx_sum is not None else 999.0),
+            ctx_sum if ctx_sum is not None else 999.0,
+            -(w_pct if w_pct is not None else (ctx_pct or 0.0)),
+            -site_count,
+        )
+        for family in family_cache[can_mir]:
+            fg_key = (family, gene)
+            applied += 1
+            current = best_by_family_gene.get(fg_key)
+            if current is None or rank_key < current[0]:
+                best_by_family_gene[fg_key] = (
+                    rank_key,
+                    (
+                        family,
+                        gene,
+                        ctx_sum,
+                        ctx_pct,
+                        w_sum,
+                        w_pct,
+                        ag_cwcs,
+                        site_count,
+                        transcript,
+                        st_summary,
+                        utr_span,
+                        iso_ratio,
+                    ),
+                )
+            if transcript:
+                ftg_key = (family, transcript, gene)
+                cur_tx = best_by_family_tx_gene.get(ftg_key)
+                if cur_tx is None or rank_key < cur_tx[0]:
+                    best_by_family_tx_gene[ftg_key] = (
+                        rank_key,
+                        (family, transcript, gene, ctx_sum, w_sum, ag_cwcs, site_count, st_summary, utr_span, iso_ratio),
+                    )
+
+    existing_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(target_prediction)").fetchall()}
+    for col_name, col_def in [
+        ("agarwal_cwcs", "REAL"),
+        ("representative_transcript_id", "TEXT NOT NULL DEFAULT ''"),
+        ("site_type_summary", "TEXT NOT NULL DEFAULT ''"),
+        ("utr_span", "TEXT NOT NULL DEFAULT ''"),
+        ("mean_isoform_ratio", "REAL NOT NULL DEFAULT 1.0"),
+    ]:
+        if col_name not in existing_cols:
+            conn.execute(f"ALTER TABLE target_prediction ADD COLUMN {col_name} {col_def}")
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS target_transcript_prediction (
+          targetscan_family TEXT NOT NULL,
+          transcript_id TEXT NOT NULL,
+          gene_symbol TEXT NOT NULL,
+          context_score REAL,
+          weighted_context_score REAL,
+          agarwal_cwcs REAL,
+          site_count INTEGER NOT NULL DEFAULT 1,
+          site_type_summary TEXT NOT NULL DEFAULT '',
+          utr_span TEXT NOT NULL DEFAULT '',
+          mean_isoform_ratio REAL NOT NULL DEFAULT 1.0,
+          source TEXT NOT NULL DEFAULT 'TargetScanHuman 8.0',
+          PRIMARY KEY (targetscan_family, transcript_id, gene_symbol)
+        )
+        """
+    )
+    tx_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(target_transcript_prediction)").fetchall()}
+    if "agarwal_cwcs" not in tx_cols:
+        conn.execute("ALTER TABLE target_transcript_prediction ADD COLUMN agarwal_cwcs REAL")
+
+    conn.executemany(
+        """
+        INSERT INTO target_prediction (
+          targetscan_family, gene_symbol, context_score, context_score_percentile,
+          weighted_context_score, weighted_context_score_percentile, agarwal_cwcs, site_count,
+          representative_transcript_id, site_type_summary, utr_span, mean_isoform_ratio, source
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'TargetScanHuman 8.0')
+        ON CONFLICT(targetscan_family, gene_symbol) DO UPDATE SET
+          context_score = excluded.context_score,
+          context_score_percentile = excluded.context_score_percentile,
+          weighted_context_score = excluded.weighted_context_score,
+          weighted_context_score_percentile = excluded.weighted_context_score_percentile,
+          agarwal_cwcs = excluded.agarwal_cwcs,
+          site_count = excluded.site_count,
+          representative_transcript_id = excluded.representative_transcript_id,
+          site_type_summary = excluded.site_type_summary,
+          utr_span = excluded.utr_span,
+          mean_isoform_ratio = excluded.mean_isoform_ratio,
+          source = excluded.source
+        """,
+        [item[1] for item in best_by_family_gene.values()],
+    )
+    if best_by_family_tx_gene:
+        conn.executemany(
+            """
+            INSERT INTO target_transcript_prediction (
+              targetscan_family, transcript_id, gene_symbol, context_score,
+              weighted_context_score, agarwal_cwcs, site_count, site_type_summary, utr_span, mean_isoform_ratio, source
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'TargetScanHuman 8.0')
+            ON CONFLICT(targetscan_family, transcript_id, gene_symbol) DO UPDATE SET
+              context_score = excluded.context_score,
+              weighted_context_score = excluded.weighted_context_score,
+              agarwal_cwcs = excluded.agarwal_cwcs,
+              site_count = excluded.site_count,
+              site_type_summary = excluded.site_type_summary,
+              utr_span = excluded.utr_span,
+              mean_isoform_ratio = excluded.mean_isoform_ratio,
+              source = excluded.source
+            """,
+            [item[1] for item in best_by_family_tx_gene.values()],
+        )
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS target_physical_site (
+          gene_symbol TEXT NOT NULL,
+          transcript_id TEXT NOT NULL,
+          utr_start INTEGER NOT NULL,
+          utr_end INTEGER NOT NULL,
+          default_site_air REAL NOT NULL DEFAULT 1.0,
+          air_source TEXT NOT NULL DEFAULT 'targetscan_expm1_inverted',
+          air_rounding_uncertainty REAL NOT NULL DEFAULT 0.0,
+          source TEXT NOT NULL DEFAULT 'TargetScanHuman 8.0',
+          PRIMARY KEY (gene_symbol, transcript_id, utr_start, utr_end)
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_target_physical_site_gene ON target_physical_site(gene_symbol)")
+    if physical_sites:
+        conn.executemany(
+            """
+            INSERT OR REPLACE INTO target_physical_site (
+              gene_symbol, transcript_id, utr_start, utr_end,
+              default_site_air, air_source, air_rounding_uncertainty, source
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'TargetScanHuman 8.0')
+            """,
+            [
+                (g_p, tx_p, us_p, ue_p, vals_p[1], vals_p[2], vals_p[3])
+                for (g_p, tx_p, us_p, ue_p), vals_p in physical_sites.items()
+            ],
+        )
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS target_binding_site (
+          targetscan_family TEXT NOT NULL,
+          gene_symbol TEXT NOT NULL,
+          transcript_id TEXT NOT NULL,
+          utr_start INTEGER NOT NULL,
+          utr_end INTEGER NOT NULL,
+          site_type TEXT NOT NULL DEFAULT '',
+          context_score REAL NOT NULL,
+          weighted_context_score REAL NOT NULL,
+          default_site_air REAL NOT NULL DEFAULT 1.0,
+          air_source TEXT NOT NULL DEFAULT 'targetscan_expm1_inverted',
+          air_rounding_uncertainty REAL NOT NULL DEFAULT 0.0,
+          predicted_ln_kd REAL,
+          source TEXT NOT NULL DEFAULT 'TargetScanHuman 8.0',
+          PRIMARY KEY (targetscan_family, gene_symbol, transcript_id, utr_start, utr_end)
+        )
+        """
+    )
+    bs_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(target_binding_site)").fetchall()}
+    for col_name, col_def in [
+        ("air_source", "TEXT NOT NULL DEFAULT 'targetscan_expm1_inverted'"),
+        ("air_rounding_uncertainty", "REAL NOT NULL DEFAULT 0.0"),
+    ]:
+        if col_name not in bs_cols:
+            conn.execute(f"ALTER TABLE target_binding_site ADD COLUMN {col_name} {col_def}")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_target_binding_site_fam_gene ON target_binding_site(targetscan_family, gene_symbol)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_target_binding_site_gene_coord ON target_binding_site(gene_symbol, utr_start, utr_end)")
+    if best_by_family_site:
+        conn.executemany(
+            """
+            INSERT OR REPLACE INTO target_binding_site (
+              targetscan_family, gene_symbol, transcript_id, utr_start, utr_end,
+              site_type, context_score, weighted_context_score, default_site_air,
+              air_source, air_rounding_uncertainty, predicted_ln_kd, source
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'TargetScanHuman 8.0')
+            """,
+            [item[1] for item in best_by_family_site.values()],
+        )
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS target_guide_binding_site (
+          canonical_name TEXT NOT NULL,
+          targetscan_family TEXT NOT NULL,
+          gene_symbol TEXT NOT NULL,
+          transcript_id TEXT NOT NULL,
+          utr_start INTEGER NOT NULL,
+          utr_end INTEGER NOT NULL,
+          site_type TEXT NOT NULL DEFAULT '',
+          context_score REAL NOT NULL,
+          weighted_context_score REAL NOT NULL,
+          default_site_air REAL NOT NULL DEFAULT 1.0,
+          air_source TEXT NOT NULL DEFAULT 'targetscan_expm1_inverted',
+          air_rounding_uncertainty REAL NOT NULL DEFAULT 0.0,
+          predicted_ln_kd REAL,
+          affinity_source TEXT NOT NULL DEFAULT 'targetscan_kd_biochemical',
+          source TEXT NOT NULL DEFAULT 'TargetScanHuman 8.0',
+          PRIMARY KEY (canonical_name, gene_symbol, transcript_id, utr_start, utr_end)
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_target_guide_binding_site_mirna_gene ON target_guide_binding_site(canonical_name, gene_symbol)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_target_guide_binding_site_gene_coord ON target_guide_binding_site(gene_symbol, utr_start, utr_end)")
+    if best_by_guide_site:
+        conn.executemany(
+            """
+            INSERT OR REPLACE INTO target_guide_binding_site (
+              canonical_name, targetscan_family, gene_symbol, transcript_id, utr_start, utr_end,
+              site_type, context_score, weighted_context_score, default_site_air,
+              air_source, air_rounding_uncertainty, predicted_ln_kd, affinity_source, source
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'TargetScanHuman 8.0')
+            """,
+            [item[1] for item in best_by_guide_site.values()],
+        )
+
     pair_count = conn.execute("SELECT COUNT(*) FROM target_prediction").fetchone()[0]
     print(
         f"Processed {processed} human TargetScan prediction rows; "
-        f"applied {inserted} family mappings and stored {pair_count} unique family-gene pairs."
+        f"aggregated {applied} multi-site transcript records into {pair_count} unique family-gene pairs "
+        f"({len(physical_sites)} physical sites, {len(best_by_guide_site)} guide-specific site rows)."
     )
 
 
 def reset_mirna_reference(conn: sqlite3.Connection) -> None:
     """Replace the miRNA/TargetScan reference atomically while preserving mRNA profiles."""
+    tables = {str(r[0]) for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    for tbl in ("target_guide_binding_site", "target_physical_site", "target_binding_site", "target_transcript_prediction"):
+        if tbl in tables:
+            conn.execute(f"DELETE FROM {tbl}")
     conn.execute("DELETE FROM target_prediction")
     conn.execute("DELETE FROM targetscan_family_member")
     conn.execute("DELETE FROM mirna_legacy_name_map")
@@ -582,6 +1087,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--skip-targetscan", action="store_true")
     parser.add_argument("--verify-only", action="store_true")
     parser.add_argument(
+        "--direct-air-tsv",
+        type=Path,
+        default=None,
+        help="Optional TSV of direct 3P-seq / APA site AIR values (gene_symbol, transcript_id, utr_end, air).",
+    )
+    parser.add_argument(
         "--acknowledge-third-party-terms",
         action="store_true",
         help="Confirm review of TargetScan and MirGeneDB data terms/citation requirements.",
@@ -611,7 +1122,12 @@ def main() -> None:
         import_targetscan_families(conn, args.download_dir, args.force_download)
         if not args.skip_mirgenedb:
             import_mirgenedb_compatibility(conn, args.download_dir, args.force_download)
-        import_targetscan_predictions(conn, args.download_dir, args.force_download)
+        import_targetscan_predictions(
+            conn,
+            args.download_dir,
+            args.force_download,
+            direct_air_tsv=args.direct_air_tsv,
+        )
         verify_targetscan_reference(conn)
         conn.commit()
     except Exception:

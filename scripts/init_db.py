@@ -36,8 +36,44 @@ def largest_remainder_counts(weights: dict[str, float], total: int) -> dict[str,
     return counts
 
 
+LN2 = math.log(2.0)
+
+
+def compute_weighted_cs_from_air(context_score: float, site_air: float) -> float:
+    """TargetScan forward site formula: WCS = log2(1 + AIR * (2^CS - 1))."""
+    u = max(0.0, min(1.0, float(site_air)))
+    c = float(context_score)
+    if u <= 0.0 or c >= 0.0:
+        return 0.0 if u <= 0.0 else c * u
+    prod = u * math.expm1(c * LN2)
+    if prod <= -1.0 + 1e-15:
+        return c
+    return math.log1p(prod) / LN2
+
+
 def apply_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA.read_text(encoding="utf-8"))
+    existing_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(target_prediction)").fetchall()}
+    migrations = [
+        ("agarwal_cwcs", "REAL"),
+        ("representative_transcript_id", "TEXT NOT NULL DEFAULT ''"),
+        ("site_type_summary", "TEXT NOT NULL DEFAULT ''"),
+        ("utr_span", "TEXT NOT NULL DEFAULT ''"),
+        ("mean_isoform_ratio", "REAL NOT NULL DEFAULT 1.0"),
+    ]
+    for col_name, col_def in migrations:
+        if col_name not in existing_cols:
+            conn.execute(f"ALTER TABLE target_prediction ADD COLUMN {col_name} {col_def}")
+    tx_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(target_transcript_prediction)").fetchall()}
+    if tx_cols and "agarwal_cwcs" not in tx_cols:
+        conn.execute("ALTER TABLE target_transcript_prediction ADD COLUMN agarwal_cwcs REAL")
+    bs_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(target_binding_site)").fetchall()}
+    for col_name, col_def in [
+        ("air_source", "TEXT NOT NULL DEFAULT 'targetscan_expm1_inverted'"),
+        ("air_rounding_uncertainty", "REAL NOT NULL DEFAULT 0.0"),
+    ]:
+        if bs_cols and col_name not in bs_cols:
+            conn.execute(f"ALTER TABLE target_binding_site ADD COLUMN {col_name} {col_def}")
 
 
 def seed_tissues(conn: sqlite3.Connection) -> None:
@@ -112,16 +148,175 @@ def add_prediction(
     gene: str,
     weighted_context_score: float,
     percentile: float,
+    site_count: int = 1,
+    representative_transcript_id: str = "",
+    site_type_summary: str = "",
+    utr_span: str = "",
+    mean_isoform_ratio: float = 1.0,
 ) -> None:
     conn.execute(
         """
         INSERT OR REPLACE INTO target_prediction (
           targetscan_family, gene_symbol, context_score, context_score_percentile,
-          weighted_context_score, weighted_context_score_percentile, site_count, source
+          weighted_context_score, weighted_context_score_percentile, site_count,
+          representative_transcript_id, site_type_summary, utr_span, mean_isoform_ratio, source
         )
-        VALUES (?, ?, ?, ?, ?, ?, 1, 'demo')
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'demo')
         """,
-        (family, gene, weighted_context_score, percentile, weighted_context_score, percentile),
+        (
+            family,
+            gene,
+            weighted_context_score,
+            percentile,
+            weighted_context_score,
+            percentile,
+            site_count,
+            representative_transcript_id,
+            site_type_summary,
+            utr_span,
+            mean_isoform_ratio,
+        ),
+    )
+
+
+def add_binding_site(
+    conn: sqlite3.Connection,
+    family: str,
+    gene: str,
+    transcript_id: str,
+    utr_start: int,
+    utr_end: int,
+    site_type: str,
+    context_score: float,
+    weighted_context_score: float | None = None,
+    default_site_air: float = 1.0,
+    predicted_ln_kd: float | None = None,
+    air_source: str = "explicit_or_demo",
+    air_rounding_uncertainty: float = 0.0,
+) -> None:
+    eff_w = (
+        weighted_context_score
+        if weighted_context_score is not None
+        else round(compute_weighted_cs_from_air(context_score, default_site_air), 6)
+    )
+    bs_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(target_binding_site)").fetchall()}
+    if "air_source" in bs_cols:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO target_binding_site (
+              targetscan_family, gene_symbol, transcript_id, utr_start, utr_end,
+              site_type, context_score, weighted_context_score, default_site_air,
+              air_source, air_rounding_uncertainty, predicted_ln_kd, source
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'demo')
+            """,
+            (
+                family,
+                gene,
+                transcript_id,
+                int(utr_start),
+                int(utr_end),
+                site_type,
+                float(context_score),
+                float(eff_w),
+                float(default_site_air),
+                str(air_source),
+                float(air_rounding_uncertainty),
+                float(predicted_ln_kd) if predicted_ln_kd is not None else None,
+            ),
+        )
+    else:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO target_binding_site (
+              targetscan_family, gene_symbol, transcript_id, utr_start, utr_end,
+              site_type, context_score, weighted_context_score, default_site_air, predicted_ln_kd, source
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'demo')
+            """,
+            (
+                family,
+                gene,
+                transcript_id,
+                int(utr_start),
+                int(utr_end),
+                site_type,
+                float(context_score),
+                float(eff_w),
+                float(default_site_air),
+                float(predicted_ln_kd) if predicted_ln_kd is not None else None,
+            ),
+        )
+
+
+def add_guide_binding_site(
+    conn: sqlite3.Connection,
+    canonical_name: str,
+    family: str,
+    gene: str,
+    transcript_id: str,
+    utr_start: int,
+    utr_end: int,
+    site_type: str,
+    context_score: float,
+    weighted_context_score: float | None = None,
+    default_site_air: float = 1.0,
+    predicted_ln_kd: float | None = None,
+    air_source: str = "explicit_or_demo",
+    air_rounding_uncertainty: float = 0.0,
+    affinity_source: str | None = None,
+) -> None:
+    eff_w = (
+        weighted_context_score
+        if weighted_context_score is not None
+        else round(compute_weighted_cs_from_air(context_score, default_site_air), 6)
+    )
+    aff_src = affinity_source or (
+        "targetscan_kd_biochemical" if predicted_ln_kd is not None else "targetscan_context_score_fallback"
+    )
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO target_guide_binding_site (
+          canonical_name, targetscan_family, gene_symbol, transcript_id, utr_start, utr_end,
+          site_type, context_score, weighted_context_score, default_site_air,
+          air_source, air_rounding_uncertainty, predicted_ln_kd, affinity_source, source
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'demo')
+        """,
+        (
+            canonical_name,
+            family,
+            gene,
+            transcript_id,
+            int(utr_start),
+            int(utr_end),
+            site_type,
+            float(context_score),
+            float(eff_w),
+            float(default_site_air),
+            str(air_source),
+            float(air_rounding_uncertainty),
+            float(predicted_ln_kd) if predicted_ln_kd is not None else None,
+            str(aff_src),
+        ),
+    )
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO target_physical_site (
+          gene_symbol, transcript_id, utr_start, utr_end,
+          default_site_air, air_source, air_rounding_uncertainty, source
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'demo')
+        """,
+        (
+            gene,
+            transcript_id,
+            int(utr_start),
+            int(utr_end),
+            float(default_site_air),
+            str(air_source),
+            float(air_rounding_uncertainty),
+        ),
     )
 
 
@@ -176,33 +371,41 @@ def seed_demo_data(conn: sqlite3.Connection) -> None:
         "hsa-miR-demo-b-5p": ("UGCAUGCAUGCAUGCAUGCAUG", ["miR-demo-b-5p"]),
         "hsa-miR-demo-c-3p": ("AACCGGUUAACCGGUUAACCGG", ["miR-demo-c-3p"]),
         "hsa-miR-demo-d-5p": ("UUGGAACCUUGGAACCUUGGAA", ["miR-demo-d-5p"]),
+        "hsa-miR-demo-iso-3p.1": ("UGUAGUGUUUCCUACUUUAUGGA", ["miR-demo-iso-3p.1"]),
+        "hsa-miR-demo-iso-3p.2": ("GUAGUGUUUCCUACUUUAUGGA", ["miR-demo-iso-3p.2"]),
     }
     families = {
         "hsa-miR-demo-a-5p": "demo-family-a",
         "hsa-miR-demo-b-5p": "demo-family-b",
         "hsa-miR-demo-c-3p": "demo-family-c",
         "hsa-miR-demo-d-5p": "demo-family-d",
+        "hsa-miR-demo-iso-3p.1": "demo-family-iso-1",
+        "hsa-miR-demo-iso-3p.2": "demo-family-iso-2",
     }
     for canonical, (sequence, aliases) in demo_mirnas.items():
         add_mirna(conn, canonical, sequence, aliases)
         add_family(conn, canonical, families[canonical])
 
     predictions = [
-        ("demo-family-a", "DEMO_GENE_01", -0.48, 99),
-        ("demo-family-a", "DEMO_GENE_02", -0.31, 95),
-        ("demo-family-a", "DEMO_GENE_03", -0.27, 92),
-        ("demo-family-a", "DEMO_GENE_04", -0.42, 98),
-        ("demo-family-b", "DEMO_GENE_05", -0.34, 96),
-        ("demo-family-b", "DEMO_GENE_06", -0.29, 91),
-        ("demo-family-b", "DEMO_GENE_02", -0.24, 88),
-        ("demo-family-c", "DEMO_GENE_07", -0.32, 94),
-        ("demo-family-c", "DEMO_GENE_05", -0.23, 84),
-        ("demo-family-d", "DEMO_GENE_08", -0.39, 98),
-        ("demo-family-d", "DEMO_GENE_09", -0.25, 90),
-        ("demo-family-d", "DEMO_GENE_10", -0.21, 82),
+        ("demo-family-a", "DEMO_GENE_01", -0.92, 99, 3),
+        ("demo-family-a", "DEMO_GENE_02", -0.31, 95, 1),
+        ("demo-family-a", "DEMO_GENE_03", -0.27, 92, 1),
+        ("demo-family-a", "DEMO_GENE_04", -0.68, 98, 2),
+        ("demo-family-b", "DEMO_GENE_05", -0.58, 96, 2),
+        ("demo-family-b", "DEMO_GENE_06", -0.29, 91, 1),
+        ("demo-family-b", "DEMO_GENE_02", -0.24, 88, 1),
+        ("demo-family-c", "DEMO_GENE_07", -0.52, 94, 2),
+        ("demo-family-c", "DEMO_GENE_05", -0.23, 84, 1),
+        ("demo-family-d", "DEMO_GENE_08", -0.64, 98, 2),
+        ("demo-family-d", "DEMO_GENE_09", -0.25, 90, 1),
+        ("demo-family-d", "DEMO_GENE_10", -0.21, 82, 1),
+        ("demo-family-iso-1", "DEMO_GENE_01", -0.74, 98, 2),
+        ("demo-family-iso-1", "DEMO_GENE_03", -0.41, 93, 1),
+        ("demo-family-iso-2", "DEMO_GENE_06", -0.78, 98, 2),
+        ("demo-family-iso-2", "DEMO_GENE_07", -0.46, 94, 1),
     ]
-    for family, gene, score, percentile in predictions:
-        add_prediction(conn, family, gene, score, percentile)
+    for family, gene, score, percentile, site_count in predictions:
+        add_prediction(conn, family, gene, score, percentile, site_count)
 
     normal_liver = {
         "DEMO_GENE_11": 9000,
