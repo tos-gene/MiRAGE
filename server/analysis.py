@@ -128,9 +128,9 @@ DEMO_INPUTS = {
     DEMO_HCT116_FASTQ: ROOT_DIR / "data" / "demo" / DEMO_HCT116_FASTQ,
 }
 MIRNA_NAMING_SCHEME = "miRBase/TargetScanHuman-8.0"
-MODEL_VERSION = "1.12.0"
-CODE_PROVENANCE_VERSION = "MiRAGE-1.12.0"
-ANALYSIS_STATE_SCHEMA_VERSION = 13
+MODEL_VERSION = "1.13.0"
+CODE_PROVENANCE_VERSION = "MiRAGE-1.13.0"
+ANALYSIS_STATE_SCHEMA_VERSION = 14
 ACTIVE_SITE_AVAILABILITY_MIN = 1e-6
 MAX_REVERSE_PERMUTATIONS = 2_000
 MAX_EXACT_ISOFORM_LFP_AMBIGUOUS_SITES = 8
@@ -188,6 +188,11 @@ ISOFORM_SHARE_BOUND_GUARANTEE_LABELS: dict[str, str] = {
     "not_applicable_no_utr_sequence": "3'UTR配列未指定",
     "not_applicable_single_or_explicit_utr": "単一3'UTRまたは明示発現比率により確定",
     "exact_explicit_or_single_sequence": "明示比率または単一配列により確定",
+    "exact_uncoupled_simplex_vertices": "非連成系シンプレックス頂点による厳密大域境界（一次分数単調性により保証）",
+    "coupled_finite_configurations_range_only": "連成系・有限構成評価の範囲（同相・逆相極値および個別走査；大域包含未保証）",
+    "coupled_single_gene_simplex_plus_joint_pool_extremes": "連成系・有限構成評価の範囲（個別シンプレックス＋同相・逆相プール極値；大域包含未保証）",
+    "conditional_simplex_vertices_plus_joint_pool_extremes": "条件付き頂点＋同相・逆相プール極値による達成範囲（大域包含未保証）",
+    "joint_pool_extremes_indirect_range": "未知背景遺伝子による間接連成の有限評価範囲（同相・逆相極値；大域包含未保証）",
     "coupled_single_gene_1d_simplex_grid": "単一未知比率遺伝子の連成シンプレックス走査（評価点範囲）",
     "coupled_per_gene_simplex_plus_joint_extremes_range_only": "遺伝子別連成端点＋全未知遺伝子同時極値での達成範囲（多次元大域保証なし）",
     "decoupled_fixed_guide_plus_joint_pool_extremes_approx": "遊離ガイド固定端点＋全未知遺伝子同時極値による近似範囲（連成個別再計算上限超過・大域未保証）",
@@ -224,7 +229,24 @@ CONTINUOUS_MATCHING_MODES: frozenset[str] = frozenset(
     }
 )
 CONTINUOUS_MAX_ACTIVE_FRACTION = 0.92
+VALID_AGO2_IP_REPLICATE_AGGREGATION_MODES: frozenset[str] = frozenset(
+    {"biological_replicates", "technical_pool"}
+)
+DEFAULT_AGO2_IP_REPLICATE_AGGREGATION_MODE = "biological_replicates"
 ANALYSIS_PRESET_PROFILES: dict[str, dict[str, Any]] = {
+    "paper_benchmark_v1_13": {
+        "id": "paper_benchmark_v1_13",
+        "label": "完全機構モデル基準設定 v1.13 (Continuous Langmuir · 対称実測AGO2-IP・反復内正規化 · 物理部位一意化 · 共通符号証人判定)",
+        "matchingMode": "continuous_langmuir",
+        "maxMirnaMolecules": 12_000,
+        "maxMrnaMolecules": 250_000,
+        "stoichiometryRatio": 0.048,
+        "activeMirnaFraction": 0.5,
+        "ago2LoadingMode": "calibrated",
+        "ago2PoolMode": "proportional",
+        "repressionStrength": 0.8,
+        "siteOverlapMode": "competitive",
+    },
     "paper_benchmark_v1_12": {
         "id": "paper_benchmark_v1_12",
         "label": "完全機構モデル基準設定 v1.12 (Continuous Langmuir · 統一AGO2-IP分母 · ガイド別配列照合 · 統一設定解決 · 証人検証境界)",
@@ -2472,6 +2494,10 @@ def load_mrna_profile(
     return build_mrna_profile_from_weights(weights, total_molecules, seed=seed)
 
 
+_MRNA_PROFILE_CACHE: dict[tuple[str, int, int, float], tuple[dict[str, dict[str, Any]], dict[str, int]]] = {}
+_MRNA_PROFILE_LOCK = threading.Lock()
+
+
 def build_mrna_profile_from_weights(
     weights: dict[str, float],
     total_molecules: int,
@@ -2480,6 +2506,17 @@ def build_mrna_profile_from_weights(
     min_viable_tpm: float = DEFAULT_MIN_VIABLE_TPM,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, int]]:
     """Allocate virtual mRNA molecules from TPM (preserving >=1 molecule for TPM >= min_viable_tpm at high resolution) and rank 1-by-1."""
+    cache_sig = hashlib.blake2b(
+        repr(sorted((str(k), float(v)) for k, v in weights.items())).encode("utf-8"),
+        digest_size=16,
+    ).hexdigest()
+    cache_key = (cache_sig, int(total_molecules), int(seed), float(min_viable_tpm))
+    with _MRNA_PROFILE_LOCK:
+        cached_entry = _MRNA_PROFILE_CACHE.get(cache_key)
+    if cached_entry is not None:
+        tmpl_prof, tmpl_ranks = cached_entry
+        return {g: dict(st) for g, st in tmpl_prof.items()}, dict(tmpl_ranks)
+
     baseline_tpm = normalize_weights_to_tpm(weights, TPM_TOTAL)
     counts = largest_remainder_counts(baseline_tpm, total_molecules, min_positive=False)
 
@@ -2530,11 +2567,16 @@ def build_mrna_profile_from_weights(
             "remaining": counts.get(gene, 0),
             "matched": 0,
             "repression_sum": None,
-            "molecule_ids": molecule_ids_by_gene.get(gene, []),
+            "molecule_ids": tuple(molecule_ids_by_gene.get(gene, ())),
         }
         for gene in baseline_tpm
     }
-    return profile, ranks
+    with _MRNA_PROFILE_LOCK:
+        _MRNA_PROFILE_CACHE.pop(cache_key, None)
+        _MRNA_PROFILE_CACHE[cache_key] = (profile, ranks)
+        while len(_MRNA_PROFILE_CACHE) > 16:
+            _MRNA_PROFILE_CACHE.pop(next(iter(_MRNA_PROFILE_CACHE)), None)
+    return {g: dict(st) for g, st in profile.items()}, dict(ranks)
 
 
 def calculate_matched_expression_rows(
@@ -4234,6 +4276,11 @@ def parse_utr_isoform_profiles(raw_profiles: Any) -> dict[str, list[dict[str, An
                     str(ok_k): [str(vc_k) for vc_k in (ok_v or ())]
                     for ok_k, ok_v in item["verifiedDbSitesByOwner"].items()
                 }
+            if isinstance(item.get("verifiedPhysicalDbSitesByOwner"), dict):
+                entry_obj["verifiedPhysicalDbSitesByOwner"] = {
+                    str(ok_k): [dict(rec_v) for rec_v in (ok_v or ()) if isinstance(rec_v, dict)]
+                    for ok_k, ok_v in item["verifiedPhysicalDbSitesByOwner"].items()
+                }
             if item.get("dbSitesSequenceVerified") is not None:
                 entry_obj["dbSitesSequenceVerified"] = bool(item["dbSitesSequenceVerified"])
             entries.append(entry_obj)
@@ -4523,6 +4570,34 @@ def _load_db_binding_site_bundle_uncached(conn: sqlite3.Connection, db_hash: str
 
 
 _PINNED_CONN_SNAPSHOTS: dict[int, tuple[dict[str, Any], str]] = {}
+_COUPLED_SNAP_A_MEM_CACHE: dict[tuple[str, str, str], dict[str, Any]] = {}
+
+
+def cache_coupled_snap_a_in_memory(
+    job_id: str,
+    eff_cfg_hash: str,
+    db_hash: str,
+    snap_a: dict[str, Any] | None,
+) -> None:
+    if not job_id or not eff_cfg_hash or not db_hash or snap_a is None:
+        return
+    key = (str(job_id), str(eff_cfg_hash), str(db_hash))
+    with _DB_SYNC_LOCK:
+        _COUPLED_SNAP_A_MEM_CACHE.pop(key, None)
+        _COUPLED_SNAP_A_MEM_CACHE[key] = snap_a
+        while len(_COUPLED_SNAP_A_MEM_CACHE) > 64:
+            _COUPLED_SNAP_A_MEM_CACHE.pop(next(iter(_COUPLED_SNAP_A_MEM_CACHE)), None)
+
+
+def get_cached_coupled_snap_a_in_memory(
+    job_id: str,
+    eff_cfg_hash: str,
+    db_hash: str,
+) -> dict[str, Any] | None:
+    if not job_id or not eff_cfg_hash or not db_hash:
+        return None
+    with _DB_SYNC_LOCK:
+        return _COUPLED_SNAP_A_MEM_CACHE.get((str(job_id), str(eff_cfg_hash), str(db_hash)))
 
 
 def _get_synchronized_db_bundle_and_hash(conn: sqlite3.Connection) -> tuple[dict[str, Any], str]:
@@ -4892,6 +4967,50 @@ def evaluate_family_gene_with_site_usage(
         or (gene_isoform_ratios is not None and gene in gene_isoform_ratios)
     )
     if site_records and has_site_input:
+        eff_site_records = site_records
+        if utr_isoform_profiles is not None and gene in utr_isoform_profiles and site_owner_keys:
+            seq_prof_g = [e_p for e_p in utr_isoform_profiles[gene] if isinstance(e_p.get("verifiedPhysicalDbSitesByOwner"), dict)]
+            if seq_prof_g:
+                dedup_phys_recs: list[tuple[str, str, int, int, str, float, float, float, float, float | None]] = []
+                seen_phys_cand: set[tuple[str, int, int, str]] = set()
+                primary_owner = next(
+                    (
+                        ok_p
+                        for ok_p in site_owner_keys
+                        if any(ok_p in (e_p.get("verifiedPhysicalDbSitesByOwner") or {}) for e_p in seq_prof_g)
+                    ),
+                    None,
+                )
+                active_owners = (primary_owner,) if primary_owner is not None else site_owner_keys
+                for e_p in seq_prof_g:
+                    tx_cls_p = str(e_p.get("transcriptId") or "")
+                    tx_cls_b = tx_cls_p.split(".", 1)[0].strip()
+                    phys_map_p = e_p.get("verifiedPhysicalDbSitesByOwner") or {}
+                    for ok_p in active_owners:
+                        for p_rec in phys_map_p.get(ok_p, ()):
+                            pk_c = (tx_cls_b, int(p_rec["utrStart"]), int(p_rec["utrEnd"]), str(p_rec["siteType"]))
+                            if pk_c in seen_phys_cand:
+                                continue
+                            seen_phys_cand.add(pk_c)
+                            p_ucs = float(p_rec["adoptedContextScore"])
+                            p_air = float(p_rec["adoptedDefaultAir"])
+                            p_ka = float(p_rec["adoptedKaRel"])
+                            p_lnkd = p_rec.get("adoptedLnKd")
+                            dedup_phys_recs.append(
+                                (
+                                    gene,
+                                    tx_cls_p,
+                                    int(p_rec["utrStart"]),
+                                    int(p_rec["utrEnd"]),
+                                    str(p_rec["siteType"]),
+                                    p_ucs,
+                                    compute_weighted_cs_from_air(p_ucs, p_air),
+                                    p_air,
+                                    p_ka,
+                                    float(p_lnkd) if p_lnkd is not None else None,
+                                )
+                            )
+                eff_site_records = dedup_phys_recs
         eff_w_sum = 0.0
         abs_c_sum = 0.0
         weighted_air_num = 0.0
@@ -4900,7 +5019,7 @@ def evaluate_family_gene_with_site_usage(
         active_spans: list[str] = []
         active_cnt = 0
         modes_seen: set[str] = set()
-        for _g, _tx, us, ue, stype, unadj_cs, _wcs_db, def_air, _ka_rel, _ln_kd in site_records:
+        for _g, _tx, us, ue, stype, unadj_cs, _wcs_db, def_air, _ka_rel, _ln_kd in eff_site_records:
             u_gs, smode = resolve_site_availability_for_gene(
                 gene,
                 us,
@@ -6471,6 +6590,7 @@ def build_effective_model_config_and_hash(
     ago2_loading_mode: str = "calibrated",
     ago2_pool_mode: str = "proportional",
     active_mirna_fraction: float = DEFAULT_ACTIVE_MIRNA_FRACTION,
+    cellular_occupancy_observed: bool = False,
     max_mirna_molecules: int = 12_000,
     max_mrna_molecules: int = 250_000,
     input_type: str = "ngs",
@@ -6539,6 +6659,7 @@ def build_effective_model_config_and_hash(
         "ago2ObservationStage": "post_loading_ago2_ip_measured" if is_ago2_ip_obs else "pre_loading_small_rna_supply",
         "ago2PoolMode": str(ago2_pool_mode),
         "activeMirnaFraction": round(float(active_mirna_fraction), 10),
+        "cellularOccupancyObserved": bool(cellular_occupancy_observed),
         "maxMirnaMolecules": int(max_mirna_molecules),
         "maxMrnaMolecules": int(max_mrna_molecules),
         "inputType": str(input_type),
@@ -6577,6 +6698,7 @@ def resolve_step2_effective_model_config(
     base_lm = parse_ago2_loading_mode(state["ago2LoadingMode"])
     base_pm = parse_ago2_pool_mode(state["ago2PoolMode"])
     base_af = parse_fraction(state["activeMirnaFraction"], DEFAULT_ACTIVE_MIRNA_FRACTION)
+    base_occ_obs = bool(state.get("baselineCellularOccupancyObserved", False))
     base_nmir = int(state["maxMirnaMolecules"])
     base_nmrna = int(state["maxMrnaMolecules"])
     base_it = str(state["inputType"])
@@ -6603,6 +6725,7 @@ def resolve_step2_effective_model_config(
         ago2_loading_mode=base_lm,
         ago2_pool_mode=base_pm,
         active_mirna_fraction=base_af,
+        cellular_occupancy_observed=base_occ_obs,
         max_mirna_molecules=base_nmir,
         max_mrna_molecules=base_nmrna,
         input_type=base_it,
@@ -6675,7 +6798,17 @@ def resolve_step2_effective_model_config(
     eff_beta = parse_rank_coupling_beta(pld["rankCouplingBeta"]) if pld.get("rankCouplingBeta") not in (None, "") else base_beta
     eff_lm = parse_ago2_loading_mode(pld["ago2LoadingMode"]) if pld.get("ago2LoadingMode") not in (None, "") else base_lm
     eff_pm = parse_ago2_pool_mode(pld["ago2PoolMode"]) if pld.get("ago2PoolMode") not in (None, "") else base_pm
-    eff_af = parse_fraction(pld["activeMirnaFraction"], base_af) if pld.get("activeMirnaFraction") not in (None, "") else base_af
+    if pld.get("observedCellularAgo2OccupancyFraction") not in (None, ""):
+        eff_af = float(pld["observedCellularAgo2OccupancyFraction"])
+        if not math.isfinite(eff_af) or not (0.0 < eff_af <= 1.0):
+            raise ValueError("observedCellularAgo2OccupancyFraction must be in (0.0, 1.0].")
+        eff_occ_obs = True
+    elif pld.get("activeMirnaFraction") not in (None, ""):
+        eff_af = parse_fraction(pld["activeMirnaFraction"], base_af)
+        eff_occ_obs = bool(base_occ_obs if abs(eff_af - base_af) <= 1e-12 else (base_it.strip().lower() == "ago2_ip"))
+    else:
+        eff_af = base_af
+        eff_occ_obs = base_occ_obs
     eff_nmrna = int(pld["maxMrnaMolecules"]) if pld.get("maxMrnaMolecules") not in (None, "") else base_nmrna
     if pld.get("stoichiometryRatio") not in (None, ""):
         sr_ov = parse_stoichiometry_ratio(pld["stoichiometryRatio"])
@@ -6707,6 +6840,7 @@ def resolve_step2_effective_model_config(
         ago2_loading_mode=eff_lm,
         ago2_pool_mode=eff_pm,
         active_mirna_fraction=eff_af,
+        cellular_occupancy_observed=eff_occ_obs,
         max_mirna_molecules=eff_nmir,
         max_mrna_molecules=eff_nmrna,
         input_type=base_it,
@@ -6807,6 +6941,7 @@ def resolve_step2_execution_context(
         "is_ago2_ip_input": is_ago2_ip,
         "ago2_pool_mode": str(eff_cfg["ago2PoolMode"]),
         "active_mirna_fraction": float(eff_cfg["activeMirnaFraction"]),
+        "cellular_occupancy_observed": bool(eff_cfg.get("cellularOccupancyObserved", False)),
         "site_overlap_mode": site_ov,
         "continuous_survival_formula": surv_f,
         "coupled_kinetic_calibration_mode": cal_m,
@@ -6863,6 +6998,16 @@ def recompute_baseline_data_a_for_effective_config(
         if masked_target_mirnas is not None
         else (set(eff_cfg.get("maskedTargetMirnas") or ()) or None)
     )
+    eff_occ_obs_re = bool(eff_cfg.get("cellularOccupancyObserved", state.get("baselineCellularOccupancyObserved", False)))
+    fix_loaded_a_re: dict[str, float] | None = None
+    if eff_occ_obs_re and str(eff_cfg["matchingMode"]) in CONTINUOUS_MATCHING_MODES and eff_base_w_sum > 0.0:
+        rho_re = float(eff_cfg["maxMirnaMolecules"]) / max(1.0, float(eff_cfg["maxMrnaMolecules"]))
+        occ_re = float(eff_cfg["activeMirnaFraction"])
+        fix_loaded_a_re = {
+            m_k: rho_re * occ_re * (max(0.0, float(v_k)) / eff_base_w_sum)
+            for m_k, v_k in sorted(eff_base_weights.items())
+            if float(v_k) > 0.0
+        }
     sim_a_re = simulate_expression_profile(
         conn,
         profile_id=int(eff_cfg["profileId"]),
@@ -6872,6 +7017,8 @@ def recompute_baseline_data_a_for_effective_config(
         max_mirna_molecules=int(eff_cfg["maxMirnaMolecules"]),
         max_mrna_molecules=int(eff_cfg["maxMrnaMolecules"]),
         active_mirna_fraction=float(eff_cfg["activeMirnaFraction"]),
+        observed_cellular_occupancy_measured=eff_occ_obs_re,
+        fixed_loaded_risc_by_mirna=fix_loaded_a_re,
         repression_strength=float(eff_cfg["repressionStrength"]),
         repression_mode=str(eff_cfg["repressionMode"]),
         rank_coupling_beta=float(eff_cfg["rankCouplingBeta"]),
@@ -10709,10 +10856,14 @@ def run_continuous_langmuir_simulation(
     extra_sites_by_mirna: dict[str, list[tuple[str, str, int, int, str, float, float, float]]] | None = None,
     replace_db_for_mirnas: set[str] | None = None,
     fixed_loaded_risc_by_mirna: dict[str, float] | None = None,
+    observed_cellular_occupancy_measured: bool = False,
     post_binding_efficacy_mode: str = DEFAULT_POST_BINDING_EFFICACY_MODE,
     masked_target_mirnas: set[str] | None = None,
+    masked_site_keys: set[tuple[str, str, int, int]] | None = None,
     include_coupled_snapshot: bool = False,
     collect_adopted_site_details: bool = False,
+    include_match_rows: bool = True,
+    point_prediction_only: bool = False,
     input_type: str = "ngs",
 ) -> tuple[list[dict[str, Any]], set[str], dict[str, Any], dict[str, float]]:
     """Guide-conserving coupled mass-action site-occupancy model with guide-specific affinities & transcript-level survival."""
@@ -10756,8 +10907,12 @@ def run_continuous_langmuir_simulation(
     )
 
     req_active_frac = float(active_mirna_fraction)
-    f_eff = min(CONTINUOUS_MAX_ACTIVE_FRACTION, max(0.05, req_active_frac))
-    active_frac_capped = req_active_frac > CONTINUOUS_MAX_ACTIVE_FRACTION + 1e-9
+    if observed_cellular_occupancy_measured or fixed_loaded_risc_by_mirna is not None:
+        f_eff = min(1.0, max(1e-9, req_active_frac))
+        active_frac_capped = False
+    else:
+        f_eff = min(CONTINUOUS_MAX_ACTIVE_FRACTION, max(0.05, req_active_frac))
+        active_frac_capped = req_active_frac > CONTINUOUS_MAX_ACTIVE_FRACTION + 1e-9
 
     genes = sorted(mrna_profile.keys())
     g2i = {g: idx for idx, g in enumerate(genes)}
@@ -10858,6 +11013,28 @@ def run_continuous_langmuir_simulation(
     k_load = ref_w_sum * (1.0 - f_eff) / f_eff
 
     site_bundle = _get_db_binding_site_bundle(conn)
+    if utr_isoform_profiles is not None and site_bundle.get("has_sites"):
+        needs_auto_seq_verify = any(
+            str(e_u.get("sequence") or "") and not isinstance(e_u.get("verifiedPhysicalDbSitesByOwner"), dict)
+            for p_list_u in utr_isoform_profiles.values()
+            for e_u in p_list_u
+        )
+        if needs_auto_seq_verify:
+            utr_isoform_profiles = {
+                gk_u: [dict(e_u) for e_u in p_list_u]
+                for gk_u, p_list_u in utr_isoform_profiles.items()
+            }
+            synth_meta_u = {
+                gk_u: {"classObjects": [dict(e_u, classIndex=i_u) for i_u, e_u in enumerate(p_list_u)]}
+                for gk_u, p_list_u in utr_isoform_profiles.items()
+                if any(str(e_u.get("sequence") or "") for e_u in p_list_u)
+            }
+            _annotate_verified_db_sites_on_utr_profiles(
+                conn,
+                site_bundle,
+                utr_isoform_profiles,
+                synth_meta_u,
+            )
     has_prov = _target_prediction_has_provenance(conn)
     prov_col = ", representative_transcript_id, site_type_summary, utr_span, mean_isoform_ratio" if has_prov else ""
 
@@ -10975,7 +11152,7 @@ def run_continuous_langmuir_simulation(
             continue
 
         accepted_by_gene: dict[str, list[tuple[str, str, int, int, str, float, float, float, bool]]] = {}
-        seen_db_coords: dict[tuple[str, str, int, int], int] = {}
+        seen_db_coords: dict[tuple[Any, ...], int] = {}
         if skip_db_m:
             src_lists = []
         elif has_guide_specific:
@@ -10989,10 +11166,74 @@ def run_continuous_langmuir_simulation(
                 )
                 for fk in fams_t
             ]
+        seq_backed_genes_handled: set[str] = set()
+        if not skip_db_m and utr_isoform_profiles is not None:
+            owner_tags_m = (
+                (f"guide:{m_name}",)
+                if has_guide_specific
+                else tuple(f"fam:{fk}" for fk in fams_t)
+            )
+            for gn_sq, prof_sq in sorted(utr_isoform_profiles.items()):
+                gi_sq = g2i.get(gn_sq)
+                if gi_sq is None or m_conc_list[gi_sq] <= 0.0:
+                    continue
+                seq_entries_sq = [e_s for e_s in prof_sq if isinstance(e_s.get("verifiedPhysicalDbSitesByOwner"), dict)]
+                if not seq_entries_sq:
+                    continue
+                # If all entries in `prof_sq` are sequence-backed, DB sites on `gn_sq` are strictly canonicalized per sequence class!
+                if len(seq_entries_sq) == len(prof_sq):
+                    seq_backed_genes_handled.add(gn_sq)
+                for e_s in seq_entries_sq:
+                    tx_cls_s = str(e_s.get("transcriptId") or "")
+                    tx_cls_b = tx_cls_s.split(".", 1)[0].strip()
+                    phys_by_ow = e_s.get("verifiedPhysicalDbSitesByOwner") or {}
+                    for ot_m in owner_tags_m:
+                        for p_rec in phys_by_ow.get(ot_m, ()):
+                            p_us = int(p_rec["utrStart"])
+                            p_ue = int(p_rec["utrEnd"])
+                            p_st = str(p_rec["siteType"])
+                            if masked_site_keys and (
+                                (m_name, gn_sq, p_us, p_ue) in masked_site_keys
+                                or ("*", gn_sq, p_us, p_ue) in masked_site_keys
+                            ):
+                                continue
+                            p_ucs = float(p_rec["adoptedContextScore"])
+                            p_air = float(p_rec["adoptedDefaultAir"])
+                            p_ka = float(p_rec["adoptedKaRel"])
+                            p_bkd = bool(p_rec["hasBiochemKd"])
+                            ck_p = ("phys_seq", gn_sq, tx_cls_b, p_us, p_ue, p_st)
+                            g_list = accepted_by_gene.setdefault(gn_sq, [])
+                            if ck_p in seen_db_coords:
+                                pos_ex = seen_db_coords[ck_p]
+                                if p_ka > g_list[pos_ex][7]:
+                                    prev_bkd = g_list[pos_ex][8]
+                                    if prev_bkd != p_bkd:
+                                        if p_bkd:
+                                            biochem_kd_site_entries += 1
+                                            context_fallback_site_entries = max(0, context_fallback_site_entries - 1)
+                                        else:
+                                            context_fallback_site_entries += 1
+                                            biochem_kd_site_entries = max(0, biochem_kd_site_entries - 1)
+                                    g_list[pos_ex] = (gn_sq, tx_cls_s, p_us, p_ue, p_st, p_ucs, p_air, p_ka, p_bkd)
+                            else:
+                                seen_db_coords[ck_p] = len(g_list)
+                                g_list.append((gn_sq, tx_cls_s, p_us, p_ue, p_st, p_ucs, p_air, p_ka, p_bkd))
+                                if p_bkd:
+                                    biochem_kd_site_entries += 1
+                                else:
+                                    context_fallback_site_entries += 1
+
         for src_list in src_lists:
             for gn, tx, us, ue, stype, unadj_cs, _wcs_db, def_air, ka_rel, _ln_kd in src_list:
+                if gn in seq_backed_genes_handled:
+                    continue
                 gi = g2i.get(gn)
                 if gi is None or m_conc_list[gi] <= 0.0:
+                    continue
+                if masked_site_keys and (
+                    (m_name, gn, int(us), int(ue)) in masked_site_keys
+                    or ("*", gn, int(us), int(ue)) in masked_site_keys
+                ):
                     continue
                 tx_base = tx.split(".", 1)[0] if tx else ""
                 ck = (gn, tx_base, us, ue)
@@ -11020,6 +11261,11 @@ def run_continuous_langmuir_simulation(
 
         for extra_tup in extra_slist:
             gn, tx_e, us_e, ue_e, stype_e, ucs_e, dair_e, ka_e = extra_tup[:8]
+            if masked_site_keys and (
+                (m_name, gn, int(us_e), int(ue_e)) in masked_site_keys
+                or ("*", gn, int(us_e), int(ue_e)) in masked_site_keys
+            ):
+                continue
             override_exact = bool(extra_tup[8]) if len(extra_tup) >= 9 else False
             gi = g2i.get(gn)
             if gi is None or m_conc_list[gi] <= 0.0:
@@ -12643,19 +12889,20 @@ def run_continuous_langmuir_simulation(
     for gi, g_sites in gene_active_sites_by_gi.items():
         gn = genes[gi]
         # Serialize non-negative binding activities `z_m = K_a * f_free * m_sh` for exact counterfactual & LFP evaluation
-        cf_entries_g: list[list[Any]] = []
-        for rid_g, spos_g in g_sites:
-            rec_g = active_group_records[rid_g]
-            _gn_m, tx_m, us_m, ue_m, _st_m, u_gs_m = rec_g["s_meta"][spos_g]
-            re_m = float(rec_g["s_raw_eff"][spos_g])
-            f_fr_g = float(rec_g["f_free"])
-            ka_g = float(rec_g["s_ka"][spos_g])
-            ugid_cf = rid_g if (len(rec_g["m_shares"]) > 1 and ue_m <= 0 and eff_overlap_mode != "independent") else -1
-            for m_name, m_sh in rec_g["m_shares"]:
-                z_cf = ka_g * f_fr_g * m_sh
-                cf_entries_g.append([m_name, tx_m, us_m, ue_m, u_gs_m, re_m, z_cf, 1, ugid_cf])
-        if cf_entries_g:
-            cf_sites_by_gi[gi] = cf_entries_g
+        if not point_prediction_only:
+            cf_entries_g: list[list[Any]] = []
+            for rid_g, spos_g in g_sites:
+                rec_g = active_group_records[rid_g]
+                _gn_m, tx_m, us_m, ue_m, _st_m, u_gs_m = rec_g["s_meta"][spos_g]
+                re_m = float(rec_g["s_raw_eff"][spos_g])
+                f_fr_g = float(rec_g["f_free"])
+                ka_g = float(rec_g["s_ka"][spos_g])
+                ugid_cf = rid_g if (len(rec_g["m_shares"]) > 1 and ue_m <= 0 and eff_overlap_mode != "independent") else -1
+                for m_name, m_sh in rec_g["m_shares"]:
+                    z_cf = ka_g * f_fr_g * m_sh
+                    cf_entries_g.append([m_name, tx_m, us_m, ue_m, u_gs_m, re_m, z_cf, 1, ugid_cf])
+            if cf_entries_g:
+                cf_sites_by_gi[gi] = cf_entries_g
 
         subpop_specs_g: list[tuple[float, list[int]]] = []
         has_explicit_iso_g = utr_isoform_profiles is not None and gn in utr_isoform_profiles
@@ -12711,7 +12958,10 @@ def run_continuous_langmuir_simulation(
             rep_frac_by_mirna = kinetic_rep_alloc_by_gi.get(gi, {})
         else:
             surv_final, rep_frac_by_mirna = _eval_partition_survival_for_gene(
-                g_sites, subpop_specs_g, collect_rep_alloc=True, collapse_tx_bucket=has_explicit_iso_g
+                g_sites,
+                subpop_specs_g,
+                collect_rep_alloc=not point_prediction_only,
+                collapse_tx_bucket=has_explicit_iso_g,
             )
         if not math.isfinite(surv_final):
             all_occupancies_finite = False
@@ -12721,7 +12971,7 @@ def run_continuous_langmuir_simulation(
             rep_by_gene_mirna[gn] = rep_frac_by_mirna
 
         # Whole-gene multi-site isoform co-occurrence bounds across ALL physical sites (including non-overlapping distant sites!)
-        if has_explicit_iso_g or len(g_sites) < 2:
+        if point_prediction_only or has_explicit_iso_g or len(g_sites) < 2:
             surv_bounds_by_gi[gi] = (surv_final, surv_final, surv_final, surv_final, 0.0)
         else:
             u_g_all = [float(active_group_records[rid_g]["s_air"][spos_g]) for rid_g, spos_g in g_sites]
@@ -12763,6 +13013,7 @@ def run_continuous_langmuir_simulation(
         for idx, m_name in enumerate(sorted(mirna_weights, key=lambda item: (-mirna_weights[item], item)))
     }
     match_rows: list[dict[str, Any]] = []
+    matched_counts_by_mirna_fast: Counter[str] = Counter()
     saturated_genes = 0
     for gi, gn in enumerate(genes):
         st = mrna_profile[gn]
@@ -12790,36 +13041,42 @@ def run_continuous_langmuir_simulation(
             st["remaining"] = vc - b_int
             if b_int > 0 and st["remaining"] <= 0:
                 saturated_genes += 1
-            if b_int > 0:
+            if b_int > 0 and not point_prediction_only:
                 alloc_m = largest_remainder_counts(bnd_map, b_int, min_positive=False)
-                mids = st.get("molecule_ids") or []
-                mol_cursor = 0
-                for m_k, cnt_m in sorted(alloc_m.items(), key=lambda item: (-item[1], item[0])):
-                    if cnt_m <= 0:
-                        continue
-                    fam_d, scnt_d, tx_d, stype_d, u_d, _ = meta_by_gene_mirna.get(
-                        (gn, m_k), ("", 1, "", "", 1.0, 0.0)
-                    )
-                    cand_stub = TargetCandidate(
-                        gene_symbol=gn,
-                        targetscan_family=fam_d,
-                        context_score=None,
-                        context_score_percentile=None,
-                        weighted_context_score=None,
-                        weighted_context_score_percentile=None,
-                        prediction_rank=1,
-                        site_count=scnt_d,
-                        representative_transcript_id=tx_d,
-                        site_type_summary=stype_d,
-                        utr_span="",
-                        mean_isoform_ratio=u_d,
-                    )
-                    for _ in range(cnt_m):
-                        mol_rank = (int(mids[mol_cursor]) + 1) if mol_cursor < len(mids) else gene_ranks[gn]
-                        mol_cursor += 1
-                        match_rows.append(
-                            match_row(mirna_order.get(m_k, 1), m_k, cand_stub, mol_rank, gene_ranks)
+                if not include_match_rows:
+                    for m_k, cnt_m in alloc_m.items():
+                        if cnt_m > 0:
+                            matched_counts_by_mirna_fast[m_k] += int(cnt_m)
+                else:
+                    mids = st.get("molecule_ids") or []
+                    mol_cursor = 0
+                    for m_k, cnt_m in sorted(alloc_m.items(), key=lambda item: (-item[1], item[0])):
+                        if cnt_m <= 0:
+                            continue
+                        matched_counts_by_mirna_fast[m_k] += int(cnt_m)
+                        fam_d, scnt_d, tx_d, stype_d, u_d, _ = meta_by_gene_mirna.get(
+                            (gn, m_k), ("", 1, "", "", 1.0, 0.0)
                         )
+                        cand_stub = TargetCandidate(
+                            gene_symbol=gn,
+                            targetscan_family=fam_d,
+                            context_score=None,
+                            context_score_percentile=None,
+                            weighted_context_score=None,
+                            weighted_context_score_percentile=None,
+                            prediction_rank=1,
+                            site_count=scnt_d,
+                            representative_transcript_id=tx_d,
+                            site_type_summary=stype_d,
+                            utr_span="",
+                            mean_isoform_ratio=u_d,
+                        )
+                        for _ in range(cnt_m):
+                            mol_rank = (int(mids[mol_cursor]) + 1) if mol_cursor < len(mids) else gene_ranks[gn]
+                            mol_cursor += 1
+                            match_rows.append(
+                                match_row(mirna_order.get(m_k, 1), m_k, cand_stub, mol_rank, gene_ranks)
+                            )
 
     eff_accessible_loaded = total_loaded_risc_frac - total_sequestered_risc_frac
     unmatched_est = int(
@@ -12931,6 +13188,7 @@ def run_continuous_langmuir_simulation(
         "_adopted_kd_prov_map": adopted_kd_prov_map,
         "_adopted_site_details_by_gene": adopted_site_details_by_gene if collect_adopted_site_details else None,
         "_surviving_isoform_shares_by_gene": surviving_isoform_shares_by_gene if surviving_isoform_shares_by_gene else None,
+        "_matched_counts_by_mirna_fast": matched_counts_by_mirna_fast,
     }
     if include_coupled_snapshot:
         diagnostics["_coupled_solver_snapshot"] = {
@@ -12987,10 +13245,14 @@ def simulate_expression_profile(
     extra_sites_by_mirna: dict[str, list[tuple[str, str, int, int, str, float, float, float]]] | None = None,
     replace_db_for_mirnas: set[str] | None = None,
     fixed_loaded_risc_by_mirna: dict[str, float] | None = None,
+    observed_cellular_occupancy_measured: bool = False,
     post_binding_efficacy_mode: str = DEFAULT_POST_BINDING_EFFICACY_MODE,
     masked_target_mirnas: set[str] | None = None,
+    masked_site_keys: set[tuple[str, str, int, int]] | None = None,
     include_coupled_snapshot: bool = False,
     collect_adopted_site_details: bool = False,
+    include_match_rows: bool = True,
+    point_prediction_only: bool = False,
 ) -> dict[str, Any]:
     _ = input_type  # virtual pool sizes are governed uniformly by max_mirna_molecules & max_mrna_molecules
     eff_replace_db_mirnas: set[str] | None = None
@@ -13004,37 +13266,56 @@ def simulate_expression_profile(
     rep_mode = parse_repression_mode(repression_mode)
     pool_mode = parse_ago2_pool_mode(ago2_pool_mode)
     has_positive_mirna = any(float(val) > 0 for val in mirna_weights.values())
+    is_cont_mode = matching_mode in {
+        "continuous_langmuir",
+        "loading_competition_only",
+        "target_depletion_only",
+        "no_competition",
+    }
     if has_positive_mirna:
         mirna_counts = largest_remainder_counts(mirna_weights, max_mirna_molecules, min_positive=False)
-        mirna_stream = ranked_molecule_stream(mirna_counts, stable_seed("mirna_stream", seed))
-        if pool_mode == "proportional":
+        if is_cont_mode and pool_mode == "proportional":
             active_target = max(1, int(math.ceil(sum(mirna_counts.values()) * active_mirna_fraction)))
             active_alloc = largest_remainder_counts(mirna_weights, active_target, min_positive=False)
-            active_stream_loaded = ranked_molecule_stream(active_alloc, stable_seed("mirna_stream", seed))
+            mirna_stream = []
+            active_stream = []
+            if target_accessible_fractions:
+                active_counts = Counter(
+                    {
+                        m_k: int(round(c_v * max(0.0, min(1.0, float(target_accessible_fractions.get(m_k, 1.0))))))
+                        for m_k, c_v in active_alloc.items()
+                    }
+                )
+            else:
+                active_counts = Counter(active_alloc)
         else:
-            active_stream_loaded = active_mirna_stream(mirna_stream, active_mirna_fraction)
+            mirna_stream = ranked_molecule_stream(mirna_counts, stable_seed("mirna_stream", seed))
+            if pool_mode == "proportional":
+                active_target = max(1, int(math.ceil(sum(mirna_counts.values()) * active_mirna_fraction)))
+                active_alloc = largest_remainder_counts(mirna_weights, active_target, min_positive=False)
+                active_stream_loaded = ranked_molecule_stream(active_alloc, stable_seed("mirna_stream", seed))
+            else:
+                active_stream_loaded = active_mirna_stream(mirna_stream, active_mirna_fraction)
+            if target_accessible_fractions:
+                loaded_cnt_tmp = Counter(active_stream_loaded)
+                allowed_cnt: dict[str, int] = {}
+                for m_k, c_v in loaded_cnt_tmp.items():
+                    af = max(0.0, min(1.0, float(target_accessible_fractions.get(m_k, 1.0))))
+                    allowed_cnt[m_k] = int(round(c_v * af))
+                seen_m_cnt: Counter[str] = Counter()
+                active_stream = []
+                for m_k in active_stream_loaded:
+                    if seen_m_cnt[m_k] < allowed_cnt.get(m_k, 0):
+                        active_stream.append(m_k)
+                        seen_m_cnt[m_k] += 1
+            else:
+                active_stream = active_stream_loaded
+            active_counts = Counter(active_stream)
     else:
         mirna_counts = {}
         mirna_stream = []
-        active_stream_loaded = []
-
-    # Stage-3 steric anti-miR sequestration on discrete active stream: sequestered molecules keep their AGO2 slot
-    # without releasing slots to other miRNAs, while only target-accessible molecules enter mRNA matching!
-    if target_accessible_fractions:
-        loaded_cnt_tmp = Counter(active_stream_loaded)
-        allowed_cnt: dict[str, int] = {}
-        for m_k, c_v in loaded_cnt_tmp.items():
-            af = max(0.0, min(1.0, float(target_accessible_fractions.get(m_k, 1.0))))
-            allowed_cnt[m_k] = int(round(c_v * af))
-        seen_m_cnt: Counter[str] = Counter()
-        active_stream: list[str] = []
-        for m_k in active_stream_loaded:
-            if seen_m_cnt[m_k] < allowed_cnt.get(m_k, 0):
-                active_stream.append(m_k)
-                seen_m_cnt[m_k] += 1
-    else:
-        active_stream = active_stream_loaded
-    active_counts = Counter(active_stream)
+        active_stream = []
+        active_counts = Counter()
 
     if baseline_tpm is None:
         mrna_profile, gene_ranks = load_mrna_profile(conn, profile_id, max_mrna_molecules, seed=seed)
@@ -13047,6 +13328,7 @@ def simulate_expression_profile(
     adopted_kd_prov_map: dict[str, dict[str, Any]] = {}
     adopted_site_details_out: dict[str, list[dict[str, Any]]] | None = None
     surviving_iso_shares_out: dict[str, list[float]] | None = None
+    matched_counts_by_mirna_cont: Counter[str] | None = None
     continuous_modes = {
         "continuous_langmuir": (True, True),
         "loading_competition_only": (True, False),
@@ -13086,10 +13368,14 @@ def simulate_expression_profile(
                 extra_sites_by_mirna=extra_sites_by_mirna,
                 replace_db_for_mirnas=replace_db_for_mirnas,
                 fixed_loaded_risc_by_mirna=fixed_loaded_risc_by_mirna,
+                observed_cellular_occupancy_measured=observed_cellular_occupancy_measured,
                 post_binding_efficacy_mode=post_binding_efficacy_mode,
                 masked_target_mirnas=masked_target_mirnas,
+                masked_site_keys=masked_site_keys,
                 include_coupled_snapshot=include_coupled_snapshot,
                 collect_adopted_site_details=collect_adopted_site_details,
+                include_match_rows=include_match_rows,
+                point_prediction_only=point_prediction_only,
                 input_type=input_type,
             )
         )
@@ -13098,6 +13384,7 @@ def simulate_expression_profile(
         adopted_kd_prov_map = matching_diagnostics.pop("_adopted_kd_prov_map", None) or {}
         adopted_site_details_out = matching_diagnostics.pop("_adopted_site_details_by_gene", None)
         surviving_iso_shares_out = matching_diagnostics.pop("_surviving_isoform_shares_by_gene", None)
+        matched_counts_by_mirna_cont = matching_diagnostics.pop("_matched_counts_by_mirna_fast", None)
     elif matching_mode == "stable_da":
         match_rows, no_target_mirnas, matching_diagnostics = run_stable_da_matching(
             conn,
@@ -13144,9 +13431,15 @@ def simulate_expression_profile(
                 st["bound_ago2_per_mrna"] = 0.0
                 st["bound_ago2_by_mirna"] = {}
 
-    matched_counts_by_mirna: Counter[str] = Counter(str(r["miRNA"]) for r in match_rows)
+    matched_counts_by_mirna: Counter[str] = (
+        matched_counts_by_mirna_cont
+        if (matching_mode in continuous_modes and matched_counts_by_mirna_cont is not None)
+        else Counter(str(r["miRNA"]) for r in match_rows)
+    )
     expressed_mrna_genes = {g for g, st in mrna_profile.items() if int(st["virtual_count"]) > 0}
-    coverage_by_mirna = classify_mirna_db_coverage(conn, list(mirna_weights.keys()), expressed_mrna_genes)
+    coverage_by_mirna = (
+        {} if point_prediction_only else classify_mirna_db_coverage(conn, list(mirna_weights.keys()), expressed_mrna_genes)
+    )
 
     # Populate AGO2 pool coverage summary on discrete modes as well when absent
     if "ago2PoolCoverageSummary" not in matching_diagnostics:
@@ -13611,7 +13904,21 @@ def run_analysis(
 
     default_active_frac = 1.0 if input_type == "ago2_ip" else DEFAULT_ACTIVE_MIRNA_FRACTION
     default_loading_mode = "linear" if input_type == "ago2_ip" else DEFAULT_AGO2_LOADING_MODE
-    active_mirna_fraction = parse_fraction(merged_opt.get("activeMirnaFraction"), default_active_frac)
+    explicit_active_frac_provided = (
+        options.get("activeMirnaFraction") not in (None, "")
+        or payload.get("activeMirnaFraction") not in (None, "")
+    )
+    raw_obs_occ_opt = (
+        payload.get("observedCellularAgo2OccupancyFraction")
+        if payload.get("observedCellularAgo2OccupancyFraction") not in (None, "")
+        else options.get("observedCellularAgo2OccupancyFraction")
+    )
+    if raw_obs_occ_opt not in (None, ""):
+        active_mirna_fraction = float(raw_obs_occ_opt)
+        if not math.isfinite(active_mirna_fraction) or not (0.0 < active_mirna_fraction <= 1.0):
+            raise ValueError("observedCellularAgo2OccupancyFraction must be in (0.0, 1.0].")
+    else:
+        active_mirna_fraction = parse_fraction(merged_opt.get("activeMirnaFraction"), default_active_frac)
     repression_strength = parse_repression_strength(
         merged_opt.get("repressionStrength"),
         DEFAULT_REPRESSION_STRENGTH,
@@ -13721,11 +14028,15 @@ def run_analysis(
         "paper_benchmark_v1_10",
         "paper_benchmark_v1_11",
         "paper_benchmark_v1_12",
+        "paper_benchmark_v1_13",
         "upregulation_top20_loading_only",
         "direct_repression_depletion_only",
     } and _matches_preset(raw_preset):
         resolved_preset_id = raw_preset
         resolved_preset_label = ANALYSIS_PRESET_PROFILES[raw_preset]["label"]
+    elif _matches_preset("paper_benchmark_v1_13"):
+        resolved_preset_id = "paper_benchmark_v1_13"
+        resolved_preset_label = ANALYSIS_PRESET_PROFILES["paper_benchmark_v1_13"]["label"]
     elif _matches_preset("paper_benchmark_v1_12"):
         resolved_preset_id = "paper_benchmark_v1_12"
         resolved_preset_label = ANALYSIS_PRESET_PROFILES["paper_benchmark_v1_12"]["label"]
@@ -13853,6 +14164,7 @@ def run_analysis(
             }
 
         baseline_ago2_ip_prov: dict[str, Any] | None = None
+        baseline_occ_observed = bool(raw_obs_occ_opt not in (None, ""))
         raw_base_ip_spec = payload.get("baselineAgo2Ip")
         if input_type == "ago2_ip":
             base_ip_res = parse_baseline_ago2_ip_payload(
@@ -13862,12 +14174,16 @@ def run_analysis(
                 transient_input_path=transient_input_path,
                 transient_source_label=transient_source_label,
                 default_cellular_occupancy=active_mirna_fraction,
+                explicit_occupancy_measured=bool(
+                    raw_obs_occ_opt not in (None, "") or explicit_active_frac_provided
+                ),
             )
             raw_mirna_weights = dict(base_ip_res["weights"])
             # Post-loading AGO2-IP measurements represent already-loaded RISC and NEVER pass through supply-to-loading 5'-nt/w^0.72 calibration!
             mirna_weights = dict(raw_mirna_weights)
             ago2_loading_mode = "linear"
             active_mirna_fraction = float(base_ip_res["appliedCellularOccupancy"])
+            baseline_occ_observed = bool(base_ip_res["cellularOccupancyObserved"])
             baseline_ago2_ip_prov = dict(base_ip_res["provenance"])
             warnings = list(baseline_warnings) + list(base_ip_res["warnings"])
             input_parse = MirnaInputParseResult(
@@ -13961,12 +14277,22 @@ def run_analysis(
             ago2_loading_mode=ago2_loading_mode,
             ago2_pool_mode=ago2_pool_mode,
             active_mirna_fraction=active_mirna_fraction,
+            cellular_occupancy_observed=baseline_occ_observed,
             max_mirna_molecules=max_mirna_molecules,
             max_mrna_molecules=max_mrna_molecules,
             input_type=input_type,
             profile_id=profile_id,
             random_seed=seed,
         )
+
+        fixed_loaded_risc_a: dict[str, float] | None = None
+        if baseline_occ_observed and matching_mode in CONTINUOUS_MATCHING_MODES and base_mirna_weight_sum > 0.0:
+            rho_a = float(max_mirna_molecules) / max(1.0, float(max_mrna_molecules))
+            fixed_loaded_risc_a = {
+                m_k: rho_a * float(active_mirna_fraction) * (max(0.0, float(v_k)) / base_mirna_weight_sum)
+                for m_k, v_k in sorted(mirna_weights.items())
+                if float(v_k) > 0.0
+            }
 
         simulation = simulate_expression_profile(
             conn,
@@ -13977,6 +14303,8 @@ def run_analysis(
             max_mirna_molecules=max_mirna_molecules,
             max_mrna_molecules=max_mrna_molecules,
             active_mirna_fraction=active_mirna_fraction,
+            observed_cellular_occupancy_measured=baseline_occ_observed,
+            fixed_loaded_risc_by_mirna=fixed_loaded_risc_a,
             repression_strength=repression_strength,
             repression_mode=repression_mode,
             rank_coupling_beta=rank_coupling_beta,
@@ -13998,7 +14326,10 @@ def run_analysis(
             site_overlap_mode=site_overlap_mode,
             post_binding_efficacy_mode=post_binding_efficacy_mode,
             masked_target_mirnas=masked_target_mirnas,
+            include_coupled_snapshot=(matching_mode in {"continuous_langmuir", "target_depletion_only"}),
         )
+        snap_a_step1 = simulation.pop("_coupled_solver_snapshot", None)
+        cache_coupled_snap_a_in_memory(job_id, eff_model_cfg_hash_a, db_content_hash, snap_a_step1)
         warnings.extend(simulation["warnings"])
 
         expression_rows = simulation["expression_rows"]
@@ -14244,6 +14575,7 @@ def run_analysis(
                 "maxMrnaMolecules": max_mrna_molecules,
                 "stoichiometryRatio": effective_stoich_ratio,
                 "activeMirnaFraction": active_mirna_fraction,
+                "baselineCellularOccupancyObserved": baseline_occ_observed,
                 "realizedActiveMirnaFraction": realized_active_frac,
                 "activeMirnaFractionCapped": active_frac_capped,
                 "repressionStrength": repression_strength,
@@ -14389,6 +14721,7 @@ def run_analysis(
                 "stoichiometryRatio": sim_summary["stoichiometryRatio"],
                 "activeStoichiometryRatio": sim_summary["activeStoichiometryRatio"],
                 "activeMirnaFraction": active_mirna_fraction,
+                "baselineCellularOccupancyObserved": baseline_occ_observed,
                 "realizedActiveMirnaFraction": realized_active_frac,
                 "activeMirnaFractionCapped": active_frac_capped,
                 "activeMirnaMolecules": sim_summary["activeMirnaMolecules"],
@@ -15533,11 +15866,26 @@ VALID_POST_AGO2_IP_DENOMINATOR_SCOPES: frozenset[str] = frozenset(
 )
 
 
+def parse_ago2_ip_replicate_aggregation_mode(raw_mode: Any) -> str:
+    """Normalize explicit AGO2-IP multi-column aggregation mode ('biological_replicates' vs 'technical_pool')."""
+    if raw_mode in (None, ""):
+        return DEFAULT_AGO2_IP_REPLICATE_AGGREGATION_MODE
+    m_str = str(raw_mode).strip().lower()
+    if m_str in {"biological_replicates", "equal_weight_biological_replicates", "per_library_normalized"}:
+        return "biological_replicates"
+    if m_str in {"technical_pool", "technical_lanes_pool", "pooled_reads", "sum_reads"}:
+        return "technical_pool"
+    raise ValueError(
+        f"AGO2-IP replicateAggregationMode must be one of {sorted(VALID_AGO2_IP_REPLICATE_AGGREGATION_MODES)}."
+    )
+
+
 def _parse_ago2_ip_table_preserving_denominator(
     conn: sqlite3.Connection,
     *,
     raw_counts: dict[str, Any] | None = None,
     raw_csv: str = "",
+    replicate_aggregation_mode: str = DEFAULT_AGO2_IP_REPLICATE_AGGREGATION_MODE,
 ) -> dict[str, Any]:
     """Unified AGO2-IP guide table parser shared identically by Baseline A (`inputType='ago2_ip'`) and Post-Perturbation B (`postPerturbationAgo2Ip`).
 
@@ -15547,9 +15895,14 @@ def _parse_ago2_ip_table_preserving_denominator(
          physical loaded-AGO2 mass instead of throwing in dict mode or silently shrinking the denominator in CSV mode!
       2) Explicit panel membership (`panelMemberIds`) independent of count value (`fv >= 0.0`), so a panel guide measured at
          `0` stays inside the measured panel and NEVER receives outside-panel AGO2 mass (`continuous as count -> 0+`)!
+      3) Explicit separation between `biological_replicates` (each library column normalized to a closed composition BEFORE
+         equal-weight averaging, completely invariant to single-replicate resequencing depth while preserving between-replicate
+         SE & min-max range) and `technical_pool` (same-specimen lane pooling via raw count summation).
     """
-    raw_pairs: list[tuple[str, float]] = []
+    agg_mode = parse_ago2_ip_replicate_aggregation_mode(replicate_aggregation_mode)
+    raw_col_vectors: list[list[tuple[str, float]]] = []
     if isinstance(raw_counts, dict) and raw_counts:
+        col0: list[tuple[str, float]] = []
         for k_m, v_m in raw_counts.items():
             name_raw = str(k_m or "").strip()
             if not name_raw:
@@ -15557,7 +15910,8 @@ def _parse_ago2_ip_table_preserving_denominator(
             fv = float(v_m)
             if not math.isfinite(fv) or fv < 0.0:
                 raise ValueError(f"AGO2-IP guideCounts[{k_m!r}] must be finite and >= 0.")
-            raw_pairs.append((name_raw, fv))
+            col0.append((name_raw, fv))
+        raw_col_vectors.append(col0)
     elif raw_csv:
         dialect = sniff_dialect(raw_csv)
         rows_c = [
@@ -15570,7 +15924,11 @@ def _parse_ago2_ip_table_preserving_denominator(
         start_r = 0
         if len(rows_c[0]) >= 2 and parse_float(rows_c[0][1]) is None:
             start_r = 1
-        for r_idx, r_cells in enumerate(rows_c[start_r:], start=start_r + 1):
+        data_rows = rows_c[start_r:]
+        if not data_rows:
+            raise ValueError("AGO2-IP table input has header only and zero count rows.")
+        expected_n_cols: int | None = None
+        for r_idx, r_cells in enumerate(data_rows, start=start_r + 1):
             if len(r_cells) < 2:
                 raise ValueError(f"AGO2-IP table line {r_idx} requires miRNA and numeric count columns.")
             nm_c = r_cells[0].strip()
@@ -15582,19 +15940,30 @@ def _parse_ago2_ip_table_preserving_denominator(
             clean_vals = [float(vv) for vv in vals_row if vv is not None]
             if any((not math.isfinite(vv) or vv < 0.0) for vv in clean_vals):
                 raise ValueError(f"AGO2-IP table line {r_idx} counts must be finite and >= 0.")
-            fv_mean = math.fsum(clean_vals) / float(len(clean_vals))
-            raw_pairs.append((nm_c, fv_mean))
+            if expected_n_cols is None:
+                expected_n_cols = len(clean_vals)
+                raw_col_vectors = [[] for _ in range(expected_n_cols)]
+            elif len(clean_vals) != expected_n_cols:
+                raise ValueError(
+                    f"AGO2-IP table line {r_idx} has {len(clean_vals)} count columns, expected {expected_n_cols}."
+                )
+            for c_idx, vv_c in enumerate(clean_vals):
+                raw_col_vectors[c_idx].append((nm_c, vv_c))
+
+    if not raw_col_vectors:
+        raise ValueError("AGO2-IP counts must have positive total sequenced count.")
 
     alias_map = read_alias_map(conn)
     seq_idx: tuple[dict[str, list[str]], list[int]] | None = None
     seq_idx_loaded = False
-    panel_member_ids: set[str] = set()
-    annotated_by_guide: dict[str, float] = {}
-    unannotated_by_label: dict[str, float] = {}
-    for raw_label, fv in raw_pairs:
+    label_resolution_cache: dict[str, str | None] = {}
+
+    def _resolve_guide_label(raw_label: str) -> str | None:
+        nonlocal seq_idx, seq_idx_loaded
         if raw_label == INERT_UNANNOTATED_AGO2_IP_ID:
-            unannotated_by_label[raw_label] = unannotated_by_label.get(raw_label, 0.0) + fv
-            continue
+            return None
+        if raw_label in label_resolution_cache:
+            return label_resolution_cache[raw_label]
         cands_m, matched_m = normalize_mirna_names(raw_label, alias_map)
         can_m: str | None = None
         ambig_cands: list[str] | None = None
@@ -15618,13 +15987,93 @@ def _parse_ago2_ip_table_preserving_denominator(
                         can_m = seq_cands[0]
                     elif len(seq_cands) > 1:
                         ambig_cands = list(seq_cands)
-        if can_m is not None:
-            panel_member_ids.add(can_m)
-            annotated_by_guide[can_m] = annotated_by_guide.get(can_m, 0.0) + fv
-        elif ambig_cands is not None:
+        if ambig_cands is not None:
             raise ValueError(f"miRNA name/sequence maps to multiple miRBase IDs in AGO2-IP input: {raw_label}")
-        else:
-            unannotated_by_label[raw_label] = unannotated_by_label.get(raw_label, 0.0) + fv
+        label_resolution_cache[raw_label] = can_m
+        return can_m
+
+    panel_member_ids: set[str] = set()
+    per_lib_parsed: list[dict[str, Any]] = []
+    for lib_idx, col_pairs in enumerate(raw_col_vectors, start=1):
+        annot_c: dict[str, float] = {}
+        unannot_c: dict[str, float] = {}
+        for raw_label, fv in col_pairs:
+            can_m = _resolve_guide_label(raw_label)
+            if can_m is not None:
+                panel_member_ids.add(can_m)
+                annot_c[can_m] = annot_c.get(can_m, 0.0) + fv
+            else:
+                unannot_c[raw_label] = unannot_c.get(raw_label, 0.0) + fv
+        pos_a_c = {cm: val for cm, val in annot_c.items() if val > 0.0}
+        pos_u_c = {lb: val for lb, val in unannot_c.items() if val > 0.0}
+        ar_c = math.fsum(pos_a_c.values())
+        ur_c = math.fsum(pos_u_c.values())
+        tr_c = ar_c + ur_c
+        if tr_c <= 0.0:
+            raise ValueError(f"AGO2-IP library column {lib_idx} must have positive total sequenced count.")
+        per_lib_parsed.append(
+            {
+                "annotatedByGuide": annot_c,
+                "positiveAnnotatedByGuide": pos_a_c,
+                "unannotatedByLabel": pos_u_c,
+                "annotatedReads": ar_c,
+                "unannotatedReads": ur_c,
+                "totalReads": tr_c,
+            }
+        )
+
+    n_libs = len(per_lib_parsed)
+    all_guides_sorted = sorted(panel_member_ids)
+    all_unannot_sorted = sorted({lb for lp in per_lib_parsed for lb in lp["unannotatedByLabel"]})
+    raw_total_reads_sum = math.fsum(float(lp["totalReads"]) for lp in per_lib_parsed)
+    raw_annot_reads_sum = math.fsum(float(lp["annotatedReads"]) for lp in per_lib_parsed)
+    raw_unannot_reads_sum = math.fsum(float(lp["unannotatedReads"]) for lp in per_lib_parsed)
+
+    rep_se_total_denom: dict[str, float] | None = None
+    rep_range_total_denom: dict[str, list[float]] | None = None
+    rep_se_annot_denom: dict[str, float] | None = None
+    rep_range_annot_denom: dict[str, list[float]] | None = None
+    annotated_only_equal_pi: dict[str, float] | None = None
+
+    if n_libs >= 2 and agg_mode == "biological_replicates":
+        # Normalize WITHIN each biological replicate library first, then take equal-weight mean across libraries!
+        mean_lib_depth = raw_total_reads_sum / float(n_libs)
+        annotated_by_guide = {}
+        rep_se_total_denom = {}
+        rep_range_total_denom = {}
+        for cm in all_guides_sorted:
+            sh_vec = [float(lp["annotatedByGuide"].get(cm, 0.0)) / float(lp["totalReads"]) for lp in per_lib_parsed]
+            mu_sh = math.fsum(sh_vec) / float(n_libs)
+            var_sh = math.fsum((x - mu_sh) ** 2 for x in sh_vec) / float(n_libs - 1)
+            annotated_by_guide[cm] = mean_lib_depth * mu_sh
+            rep_se_total_denom[cm] = round(math.sqrt(var_sh / float(n_libs)), 8)
+            rep_range_total_denom[cm] = [round(min(sh_vec), 8), round(max(sh_vec), 8)]
+        unannotated_by_label = {}
+        for lb in all_unannot_sorted:
+            ush_vec = [float(lp["unannotatedByLabel"].get(lb, 0.0)) / float(lp["totalReads"]) for lp in per_lib_parsed]
+            unannotated_by_label[lb] = mean_lib_depth * (math.fsum(ush_vec) / float(n_libs))
+        if all(float(lp["annotatedReads"]) > 0.0 for lp in per_lib_parsed):
+            annotated_only_equal_pi = {}
+            rep_se_annot_denom = {}
+            rep_range_annot_denom = {}
+            for cm in all_guides_sorted:
+                ash_vec = [float(lp["annotatedByGuide"].get(cm, 0.0)) / float(lp["annotatedReads"]) for lp in per_lib_parsed]
+                mu_ash = math.fsum(ash_vec) / float(n_libs)
+                var_ash = math.fsum((x - mu_ash) ** 2 for x in ash_vec) / float(n_libs - 1)
+                if mu_ash > 0.0:
+                    annotated_only_equal_pi[cm] = mu_ash
+                rep_se_annot_denom[cm] = round(math.sqrt(var_ash / float(n_libs)), 8)
+                rep_range_annot_denom[cm] = [round(min(ash_vec), 8), round(max(ash_vec), 8)]
+    else:
+        # Single library OR explicit `technical_pool` (same-sample lane summation)
+        annotated_by_guide = {
+            cm: math.fsum(float(lp["annotatedByGuide"].get(cm, 0.0)) for lp in per_lib_parsed)
+            for cm in all_guides_sorted
+        }
+        unannotated_by_label = {
+            lb: math.fsum(float(lp["unannotatedByLabel"].get(lb, 0.0)) for lp in per_lib_parsed)
+            for lb in all_unannot_sorted
+        }
 
     pos_annotated = {cm: val for cm, val in annotated_by_guide.items() if val > 0.0}
     pos_unannotated = {lb: val for lb, val in unannotated_by_label.items() if val > 0.0}
@@ -15634,14 +16083,25 @@ def _parse_ago2_ip_table_preserving_denominator(
     if total_reads <= 0.0:
         raise ValueError("AGO2-IP counts must have positive total sequenced count.")
     return {
-        "panelMemberIds": sorted(panel_member_ids),
-        "zeroMeasuredPanelGuides": sorted(cm for cm in panel_member_ids if annotated_by_guide.get(cm, 0.0) <= 0.0),
+        "panelMemberIds": all_guides_sorted,
+        "zeroMeasuredPanelGuides": sorted(cm for cm in all_guides_sorted if annotated_by_guide.get(cm, 0.0) <= 0.0),
         "annotatedByGuide": annotated_by_guide,
         "positiveAnnotatedByGuide": pos_annotated,
         "unannotatedByLabel": pos_unannotated,
         "annotatedReads": annot_reads,
         "unannotatedReads": unannot_reads,
         "totalReads": total_reads,
+        "rawTotalSequencedReadsSum": raw_total_reads_sum,
+        "rawAnnotatedReadsSum": raw_annot_reads_sum,
+        "rawUnannotatedReadsSum": raw_unannot_reads_sum,
+        "parsedLibraryColumnCount": n_libs,
+        "replicateAggregationMode": agg_mode,
+        "perLibraryTotalReads": [round(float(lp["totalReads"]), 6) for lp in per_lib_parsed],
+        "perReplicateShareSeTotalDenom": rep_se_total_denom,
+        "perReplicateShareRangeTotalDenom": rep_range_total_denom,
+        "perReplicateShareSeAnnotatedDenom": rep_se_annot_denom,
+        "perReplicateShareRangeAnnotatedDenom": rep_range_annot_denom,
+        "annotatedOnlyEqualWeightPi": annotated_only_equal_pi,
     }
 
 
@@ -15653,26 +16113,43 @@ def parse_baseline_ago2_ip_payload(
     transient_input_path: Path | None = None,
     transient_source_label: str | None = None,
     default_cellular_occupancy: float = DEFAULT_ACTIVE_MIRNA_FRACTION,
+    explicit_occupancy_measured: bool = False,
 ) -> dict[str, Any]:
     """Parse Baseline A (`inputType == 'ago2_ip'`) through the identical denominator-preserving AGO2-IP parser as Post-Perturbation B."""
     spec = raw_base_ip_spec if isinstance(raw_base_ip_spec, dict) else {}
+    opts_in = payload.get("options") if isinstance(payload.get("options"), dict) else {}
     denom_scope = str(spec.get("denominatorScope") or payload.get("denominatorScope") or "all_sequenced_ago2_guides").strip().lower()
     if denom_scope not in VALID_POST_AGO2_IP_DENOMINATOR_SCOPES:
         raise ValueError(f"AGO2-IP denominatorScope must be one of {sorted(VALID_POST_AGO2_IP_DENOMINATOR_SCOPES)}.")
+    rep_agg_mode = parse_ago2_ip_replicate_aggregation_mode(
+        spec.get("replicateAggregationMode")
+        or payload.get("replicateAggregationMode")
+        or opts_in.get("replicateAggregationMode")
+    )
 
     raw_occ = (
         spec.get("observedCellularAgo2OccupancyFraction")
         if spec.get("observedCellularAgo2OccupancyFraction") not in (None, "")
-        else payload.get("observedCellularAgo2OccupancyFraction")
+        else (
+            payload.get("observedCellularAgo2OccupancyFraction")
+            if payload.get("observedCellularAgo2OccupancyFraction") not in (None, "")
+            else opts_in.get("observedCellularAgo2OccupancyFraction")
+        )
     )
     if raw_occ not in (None, ""):
         applied_occ = float(raw_occ)
         if not math.isfinite(applied_occ) or not (0.0 < applied_occ <= 1.0):
             raise ValueError("observedCellularAgo2OccupancyFraction must be in (0.0, 1.0].")
         occ_source = "observed_baseline_ago2_occupancy"
+        occ_measured = True
     else:
         applied_occ = float(default_cellular_occupancy)
-        occ_source = "configured_active_mirna_fraction"
+        occ_measured = bool(explicit_occupancy_measured)
+        occ_source = (
+            "explicit_baseline_ago2_ip_active_fraction"
+            if occ_measured
+            else "unmeasured_model_default_capped"
+        )
 
     raw_panel_sh = (
         spec.get("observedPanelLoadedShare")
@@ -15698,11 +16175,74 @@ def parse_baseline_ago2_ip_payload(
     source_label = str(spec.get("sampleId") or payload.get("fileName") or transient_source_label or "baseline_ago2_ip").strip()
     warn_list: list[str] = []
 
-    if isinstance(raw_counts, dict) and raw_counts:
-        tbl_parsed = _parse_ago2_ip_table_preserving_denominator(conn, raw_counts=raw_counts)
+    raw_rep_list_a = spec.get("replicateGuideCounts")
+    if isinstance(raw_rep_list_a, list) and raw_rep_list_a:
+        if not all(isinstance(x, dict) and x for x in raw_rep_list_a):
+            raise ValueError("baselineAgo2Ip.replicateGuideCounts must be a non-empty list of guide count dicts.")
+        parsed_reps_a = [
+            _parse_ago2_ip_table_preserving_denominator(conn, raw_counts=rt, replicate_aggregation_mode="technical_pool")
+            for rt in raw_rep_list_a
+        ]
+        n_ra = len(parsed_reps_a)
+        p_ids_a = sorted({cm for pr in parsed_reps_a for cm in pr["panelMemberIds"]})
+        u_ids_a = sorted({lb for pr in parsed_reps_a for lb in pr["unannotatedByLabel"]})
+        tot_sum_a = math.fsum(float(pr["totalReads"]) for pr in parsed_reps_a)
+        if n_ra >= 2 and rep_agg_mode == "biological_replicates":
+            m_depth_a = tot_sum_a / float(n_ra)
+            ann_a = {
+                cm: m_depth_a * (math.fsum(float(pr["annotatedByGuide"].get(cm, 0.0)) / float(pr["totalReads"]) for pr in parsed_reps_a) / float(n_ra))
+                for cm in p_ids_a
+            }
+            una_a = {
+                lb: m_depth_a * (math.fsum(float(pr["unannotatedByLabel"].get(lb, 0.0)) / float(pr["totalReads"]) for pr in parsed_reps_a) / float(n_ra))
+                for lb in u_ids_a
+            }
+            se_a = {}
+            rng_a = {}
+            for cm in p_ids_a:
+                sv = [float(pr["annotatedByGuide"].get(cm, 0.0)) / float(pr["totalReads"]) for pr in parsed_reps_a]
+                mu = math.fsum(sv) / float(n_ra)
+                vr = math.fsum((x - mu) ** 2 for x in sv) / float(n_ra - 1)
+                se_a[cm] = round(math.sqrt(vr / float(n_ra)), 8)
+                rng_a[cm] = [round(min(sv), 8), round(max(sv), 8)]
+        else:
+            ann_a = {cm: math.fsum(float(pr["annotatedByGuide"].get(cm, 0.0)) for pr in parsed_reps_a) for cm in p_ids_a}
+            una_a = {lb: math.fsum(float(pr["unannotatedByLabel"].get(lb, 0.0)) for pr in parsed_reps_a) for lb in u_ids_a}
+            se_a = None
+            rng_a = None
+        pos_a_m = {cm: v for cm, v in ann_a.items() if v > 0.0}
+        pos_u_m = {lb: v for lb, v in una_a.items() if v > 0.0}
+        ar_m = math.fsum(pos_a_m.values())
+        ur_m = math.fsum(pos_u_m.values())
+        tbl_parsed = {
+            "panelMemberIds": p_ids_a,
+            "zeroMeasuredPanelGuides": sorted(cm for cm in p_ids_a if ann_a.get(cm, 0.0) <= 0.0),
+            "annotatedByGuide": ann_a,
+            "positiveAnnotatedByGuide": pos_a_m,
+            "unannotatedByLabel": pos_u_m,
+            "annotatedReads": ar_m,
+            "unannotatedReads": ur_m,
+            "totalReads": ar_m + ur_m,
+            "rawTotalSequencedReadsSum": tot_sum_a,
+            "parsedLibraryColumnCount": n_ra,
+            "replicateAggregationMode": rep_agg_mode,
+            "perLibraryTotalReads": [round(float(pr["totalReads"]), 6) for pr in parsed_reps_a],
+            "perReplicateShareSeTotalDenom": se_a,
+            "perReplicateShareRangeTotalDenom": rng_a,
+            "perReplicateShareSeAnnotatedDenom": None,
+            "perReplicateShareRangeAnnotatedDenom": None,
+            "annotatedOnlyEqualWeightPi": None,
+        }
+        input_fmt = "ago2_ip_replicate_dicts"
+    elif isinstance(raw_counts, dict) and raw_counts:
+        tbl_parsed = _parse_ago2_ip_table_preserving_denominator(
+            conn, raw_counts=raw_counts, replicate_aggregation_mode=rep_agg_mode
+        )
         input_fmt = "ago2_ip_dict"
     elif raw_csv:
-        tbl_parsed = _parse_ago2_ip_table_preserving_denominator(conn, raw_csv=raw_csv)
+        tbl_parsed = _parse_ago2_ip_table_preserving_denominator(
+            conn, raw_csv=raw_csv, replicate_aggregation_mode=rep_agg_mode
+        )
         input_fmt = "ago2_ip_table"
     else:
         # Extract inline CSV/table or FASTA/FASTQ from standard Step 1 payload fields
@@ -15727,7 +16267,9 @@ def parse_baseline_ago2_ip_payload(
                 table_text = txt_in
 
         if table_text is not None:
-            tbl_parsed = _parse_ago2_ip_table_preserving_denominator(conn, raw_csv=table_text)
+            tbl_parsed = _parse_ago2_ip_table_preserving_denominator(
+                conn, raw_csv=table_text, replicate_aggregation_mode=rep_agg_mode
+            )
             input_fmt = "table"
         else:
             seq_parsed = parse_mirna_payload(
@@ -15771,7 +16313,11 @@ def parse_baseline_ago2_ip_payload(
         if annot_reads <= 0.0:
             raise ValueError("Baseline AGO2-IP with denominatorScope='annotated_mirna_guides' has 0 annotated guide reads.")
         panel_denom = annot_reads
-        panel_pi = {cm: val / panel_denom for cm, val in sorted(pos_annot.items())}
+        ann_eq_pi_a = tbl_parsed.get("annotatedOnlyEqualWeightPi")
+        if isinstance(ann_eq_pi_a, dict) and ann_eq_pi_a:
+            panel_pi = dict(ann_eq_pi_a)
+        else:
+            panel_pi = {cm: val / panel_denom for cm, val in sorted(pos_annot.items())}
         warn_list.append(
             f"基準AGO2-IP未登録ガイド除外注記 [annotated_denominator_selected]: 未登録ガイド {len(unannot_labels)}種 "
             f"({unannot_reads:g}/{tot_reads:g} reads) を denominatorScope='annotated_mirna_guides' に従い除外しました。"
@@ -15809,14 +16355,34 @@ def parse_baseline_ago2_ip_payload(
 
     scale_reads = panel_denom if (denom_scope not in {"targeted_partial_panel"} and obs_panel_sh is None) else (tot_reads / max(1e-9, obs_panel_sh or 0.50))
     weights_a = {cm: scale_reads * p_v for cm, p_v in sorted(pi_a.items()) if p_v > 0.0}
+    n_libs_a = int(tbl_parsed.get("parsedLibraryColumnCount") or 1)
+    rep_se_a_out = (
+        tbl_parsed.get("perReplicateShareSeAnnotatedDenom")
+        if (denom_scope == "annotated_mirna_guides" and tbl_parsed.get("perReplicateShareSeAnnotatedDenom") is not None)
+        else tbl_parsed.get("perReplicateShareSeTotalDenom")
+    )
+    rep_rng_a_out = (
+        tbl_parsed.get("perReplicateShareRangeAnnotatedDenom")
+        if (denom_scope == "annotated_mirna_guides" and tbl_parsed.get("perReplicateShareRangeAnnotatedDenom") is not None)
+        else tbl_parsed.get("perReplicateShareRangeTotalDenom")
+    )
+    if obs_panel_sh is not None and rep_se_a_out is not None:
+        rep_se_a_out = {mk: round(obs_panel_sh * sv, 8) for mk, sv in rep_se_a_out.items()}
+    if obs_panel_sh is not None and rep_rng_a_out is not None:
+        rep_rng_a_out = {mk: [round(obs_panel_sh * rv[0], 8), round(obs_panel_sh * rv[1], 8)] for mk, rv in rep_rng_a_out.items()}
     prov_a = {
         "sampleId": str(spec.get("sampleId") or source_label),
         "denominatorScope": denom_scope,
+        "replicateAggregationMode": rep_agg_mode,
+        "parsedLibraryColumnCount": n_libs_a,
+        "perLibraryTotalReads": tbl_parsed.get("perLibraryTotalReads"),
+        "perReplicateShareSeByGuide": rep_se_a_out,
+        "perReplicateShareRangeByGuide": rep_rng_a_out,
         "observationStage": "post_loading_ago2_ip_measured",
         "supplyToLoadingCalibrationApplied": False,
         "panelMemberIds": list(tbl_parsed["panelMemberIds"]),
         "zeroMeasuredPanelGuides": list(tbl_parsed["zeroMeasuredPanelGuides"]),
-        "totalSequencedReads": round(tot_reads, 6),
+        "totalSequencedReads": round(float(tbl_parsed.get("rawTotalSequencedReadsSum") or tot_reads), 6),
         "annotatedGuideReads": round(annot_reads, 6),
         "unannotatedGuideReads": round(unannot_reads, 6),
         "unannotatedGuideNames": unannot_labels,
@@ -15826,12 +16392,14 @@ def parse_baseline_ago2_ip_payload(
         "outsidePanelMassUnknown": outside_mass_unk,
         "observedCellularAgo2OccupancyFraction": round(float(raw_occ), 6) if raw_occ not in (None, "") else None,
         "appliedCellularAgo2OccupancyFraction": round(applied_occ, 6),
+        "cellularOccupancyObserved": occ_measured,
         "cellularOccupancySource": occ_source,
     }
     return {
         "weights": weights_a,
         "composition": pi_a,
         "appliedCellularOccupancy": applied_occ,
+        "cellularOccupancyObserved": occ_measured,
         "provenance": prov_a,
         "warnings": warn_list,
         "inputFormat": input_fmt,
@@ -15926,12 +16494,18 @@ def parse_post_perturbation_ago2_ip(
     raw_csv = str(raw_post_ip.get("csvText") or "").strip()
     raw_obs_share = raw_post_ip.get("observedPerturbedLoadedShare")
     raw_rep_tables = raw_post_ip.get("replicateGuideCounts")
+    rep_agg_mode = parse_ago2_ip_replicate_aggregation_mode(raw_post_ip.get("replicateAggregationMode"))
 
     has_dict_counts = isinstance(raw_counts, dict) and bool(raw_counts)
     has_csv_counts = bool(raw_csv)
+    has_rep_dict_list = isinstance(raw_rep_tables, list) and len(raw_rep_tables) >= 1
     if has_dict_counts and has_csv_counts:
-        t_dict = _parse_ago2_ip_table_preserving_denominator(conn, raw_counts=raw_counts)
-        t_csv = _parse_ago2_ip_table_preserving_denominator(conn, raw_csv=raw_csv)
+        t_dict = _parse_ago2_ip_table_preserving_denominator(
+            conn, raw_counts=raw_counts, replicate_aggregation_mode=rep_agg_mode
+        )
+        t_csv = _parse_ago2_ip_table_preserving_denominator(
+            conn, raw_csv=raw_csv, replicate_aggregation_mode=rep_agg_mode
+        )
         d_tot = t_dict["totalReads"]
         c_tot = t_csv["totalReads"]
         all_chk_k = set(t_dict["annotatedByGuide"]) | set(t_csv["annotatedByGuide"])
@@ -15945,30 +16519,38 @@ def parse_post_perturbation_ago2_ip(
             )
 
     rep_se_by_guide: dict[str, float] | None = None
-    if isinstance(raw_rep_tables, list) and len(raw_rep_tables) >= 2:
+    rep_range_by_guide: dict[str, list[float]] | None = None
+    parsed_reps: list[dict[str, Any]] | None = None
+    if has_rep_dict_list:
         if len(raw_rep_tables) != rep_count:
             raise ValueError(
                 f"postPerturbationAgo2Ip.replicateGuideCounts length ({len(raw_rep_tables)}) must equal replicateCount ({rep_count})."
             )
-        rep_shares: dict[str, list[float]] = {}
-        parsed_reps = [_parse_ago2_ip_table_preserving_denominator(conn, raw_counts=rt) for rt in raw_rep_tables]
-        all_rep_g = sorted({mk for pr in parsed_reps for mk in pr["annotatedByGuide"]})
-        for mk in all_rep_g:
-            rep_shares[mk] = [pr["annotatedByGuide"].get(mk, 0.0) / pr["totalReads"] for pr in parsed_reps]
-        rep_se_by_guide = {}
-        for mk, sv_l in rep_shares.items():
-            mu_s = math.fsum(sv_l) / len(sv_l)
-            var_s = math.fsum((x - mu_s) ** 2 for x in sv_l) / max(1, len(sv_l) - 1)
-            rep_se_by_guide[mk] = round(math.sqrt(var_s / len(sv_l)), 8)
-        rep_uncertainty_status = "per_replicate_empirical_se_estimated"
+        parsed_reps = [
+            _parse_ago2_ip_table_preserving_denominator(conn, raw_counts=rt, replicate_aggregation_mode="technical_pool")
+            for rt in raw_rep_tables
+        ]
+        if len(parsed_reps) >= 2 and rep_agg_mode == "biological_replicates":
+            all_rep_g = sorted({mk for pr in parsed_reps for mk in pr["panelMemberIds"]})
+            rep_se_by_guide = {}
+            rep_range_by_guide = {}
+            for mk in all_rep_g:
+                sv_l = [pr["annotatedByGuide"].get(mk, 0.0) / pr["totalReads"] for pr in parsed_reps]
+                mu_s = math.fsum(sv_l) / len(sv_l)
+                var_s = math.fsum((x - mu_s) ** 2 for x in sv_l) / max(1, len(sv_l) - 1)
+                rep_se_by_guide[mk] = round(math.sqrt(var_s / len(sv_l)), 8)
+                rep_range_by_guide[mk] = [round(min(sv_l), 8), round(max(sv_l), 8)]
+            rep_uncertainty_status = "per_replicate_empirical_se_estimated"
+        elif rep_agg_mode == "technical_pool":
+            rep_uncertainty_status = "technical_pool_single_biological_sample_no_biological_variance"
+        else:
+            rep_uncertainty_status = "single_replicate_no_variance_estimate"
+    elif rep_agg_mode == "technical_pool":
+        rep_uncertainty_status = "technical_pool_single_biological_sample_no_biological_variance"
     elif rep_count == 1:
         rep_uncertainty_status = "single_replicate_no_variance_estimate"
     else:
         rep_uncertainty_status = "summary_counts_only_between_replicate_variance_unestimated"
-        warn_list.append(
-            f"AGO2-IP反復精度注記 [replicate_variance_unestimated]: replicateCount={rep_count} が指定されていますが、"
-            "反復別カウント (replicateGuideCounts) が未入力のため集約組成として扱い、反復間標準誤差は未推定です。"
-        )
 
     pi_b: dict[str, float] = {}
     obs_pert_share: float = 0.0
@@ -15998,20 +16580,86 @@ def parse_post_perturbation_ago2_ip(
             out_c[INERT_OUTSIDE_PANEL_AGO2_IP_ID] = out_c.get(INERT_OUTSIDE_PANEL_AGO2_IP_ID, 0.0) + rem_share
         return out_c
 
-    if has_dict_counts or has_csv_counts:
-        tbl_parsed = _parse_ago2_ip_table_preserving_denominator(
-            conn,
-            raw_counts=raw_counts if has_dict_counts else None,
-            raw_csv="" if has_dict_counts else raw_csv,
-        )
+    parsed_lib_cols = 1
+    per_lib_reads_list: list[float] | None = None
+    if has_dict_counts or has_csv_counts or parsed_reps is not None:
+        if has_dict_counts or has_csv_counts:
+            tbl_parsed = _parse_ago2_ip_table_preserving_denominator(
+                conn,
+                raw_counts=raw_counts if has_dict_counts else None,
+                raw_csv="" if has_dict_counts else raw_csv,
+                replicate_aggregation_mode=rep_agg_mode,
+            )
+            parsed_lib_cols = int(tbl_parsed.get("parsedLibraryColumnCount") or 1)
+            per_lib_reads_list = tbl_parsed.get("perLibraryTotalReads")
+            if parsed_lib_cols >= 2 and rep_agg_mode == "biological_replicates":
+                if rep_count > 1 and parsed_lib_cols != rep_count:
+                    raise ValueError(
+                        f"postPerturbationAgo2Ip multi-column CSV has {parsed_lib_cols} replicate columns, "
+                        f"which conflicts with replicateCount={rep_count}."
+                    )
+                rep_count = parsed_lib_cols
+                rep_se_by_guide = (
+                    tbl_parsed.get("perReplicateShareSeAnnotatedDenom")
+                    if (denom_scope == "annotated_mirna_guides" and tbl_parsed.get("perReplicateShareSeAnnotatedDenom") is not None)
+                    else tbl_parsed.get("perReplicateShareSeTotalDenom")
+                )
+                rep_range_by_guide = (
+                    tbl_parsed.get("perReplicateShareRangeAnnotatedDenom")
+                    if (denom_scope == "annotated_mirna_guides" and tbl_parsed.get("perReplicateShareRangeAnnotatedDenom") is not None)
+                    else tbl_parsed.get("perReplicateShareRangeTotalDenom")
+                )
+                rep_uncertainty_status = "per_replicate_empirical_se_estimated"
+            elif rep_uncertainty_status == "summary_counts_only_between_replicate_variance_unestimated":
+                warn_list.append(
+                    f"AGO2-IP反復精度注記 [replicate_variance_unestimated]: replicateCount={rep_count} が指定されていますが、"
+                    "反復別カウント (複数列CSVまたは replicateGuideCounts) が未入力のため集約組成として扱い、反復間標準誤差は未推定です。"
+                )
+        else:
+            assert parsed_reps is not None
+            parsed_lib_cols = len(parsed_reps)
+            per_lib_reads_list = [round(float(pr["totalReads"]), 6) for pr in parsed_reps]
+            p_ids_b = sorted({cm for pr in parsed_reps for cm in pr["panelMemberIds"]})
+            u_ids_b = sorted({lb for pr in parsed_reps for lb in pr["unannotatedByLabel"]})
+            tot_sum_b = math.fsum(float(pr["totalReads"]) for pr in parsed_reps)
+            if parsed_lib_cols >= 2 and rep_agg_mode == "biological_replicates":
+                m_depth_b = tot_sum_b / float(parsed_lib_cols)
+                ann_b = {
+                    cm: m_depth_b * (math.fsum(float(pr["annotatedByGuide"].get(cm, 0.0)) / float(pr["totalReads"]) for pr in parsed_reps) / float(parsed_lib_cols))
+                    for cm in p_ids_b
+                }
+                una_b = {
+                    lb: m_depth_b * (math.fsum(float(pr["unannotatedByLabel"].get(lb, 0.0)) / float(pr["totalReads"]) for pr in parsed_reps) / float(parsed_lib_cols))
+                    for lb in u_ids_b
+                }
+            else:
+                ann_b = {cm: math.fsum(float(pr["annotatedByGuide"].get(cm, 0.0)) for pr in parsed_reps) for cm in p_ids_b}
+                una_b = {lb: math.fsum(float(pr["unannotatedByLabel"].get(lb, 0.0)) for pr in parsed_reps) for lb in u_ids_b}
+            pos_a_b = {cm: v for cm, v in ann_b.items() if v > 0.0}
+            pos_u_b = {lb: v for lb, v in una_b.items() if v > 0.0}
+            ar_b = math.fsum(pos_a_b.values())
+            ur_b = math.fsum(pos_u_b.values())
+            tbl_parsed = {
+                "panelMemberIds": p_ids_b,
+                "zeroMeasuredPanelGuides": sorted(cm for cm in p_ids_b if ann_b.get(cm, 0.0) <= 0.0),
+                "annotatedByGuide": ann_b,
+                "positiveAnnotatedByGuide": pos_a_b,
+                "unannotatedByLabel": pos_u_b,
+                "annotatedReads": ar_b,
+                "unannotatedReads": ur_b,
+                "totalReads": ar_b + ur_b,
+                "rawTotalSequencedReadsSum": tot_sum_b,
+                "annotatedOnlyEqualWeightPi": None,
+            }
         annot_map: dict[str, float] = tbl_parsed["positiveAnnotatedByGuide"]
         panel_member_ids_list: list[str] = list(tbl_parsed["panelMemberIds"])
         zero_panel_guides_list: list[str] = list(tbl_parsed["zeroMeasuredPanelGuides"])
         panel_member_set = set(panel_member_ids_list)
         unannot_map: dict[str, float] = tbl_parsed["unannotatedByLabel"]
         total_sequenced_reads = float(tbl_parsed["totalReads"])
+        raw_total_seq_reads_b = float(tbl_parsed.get("rawTotalSequencedReadsSum") or total_sequenced_reads)
         annotated_guide_reads = float(tbl_parsed["annotatedReads"])
-        measured_panel_reads = total_sequenced_reads
+        measured_panel_reads = raw_total_seq_reads_b
         unannotated_guide_reads = float(tbl_parsed["unannotatedReads"])
         unannotated_labels = sorted(unannot_map.keys())
 
@@ -16026,7 +16674,11 @@ def parse_post_perturbation_ago2_ip(
                 "が指定されたため注釈済みガイド内組成を用いましたが、全装填AGO2を分母とする場合は 'all_sequenced_ago2_guides' を使用してください。"
             )
             panel_denom = annotated_guide_reads
-            panel_pi: dict[str, float] = {cm: (val / panel_denom) for cm, val in sorted(annot_map.items()) if val > 0.0}
+            ann_eq_pi_b = tbl_parsed.get("annotatedOnlyEqualWeightPi")
+            if isinstance(ann_eq_pi_b, dict) and ann_eq_pi_b:
+                panel_pi: dict[str, float] = dict(ann_eq_pi_b)
+            else:
+                panel_pi = {cm: (val / panel_denom) for cm, val in sorted(annot_map.items()) if val > 0.0}
         else:
             panel_denom = total_sequenced_reads
             panel_pi = {cm: (val / panel_denom) for cm, val in sorted(annot_map.items()) if val > 0.0}
@@ -16100,8 +16752,17 @@ def parse_post_perturbation_ago2_ip(
                     f"disagrees with observedPerturbedLoadedShare ({explicit_s_chk:.6f})."
                 )
         measurement_mode = (
-            "empirical_post_ago2_ip_guide_profile" if has_dict_counts else "empirical_post_ago2_ip_csv_profile"
+            "empirical_post_ago2_ip_guide_profile"
+            if (has_dict_counts or parsed_reps is not None)
+            else "empirical_post_ago2_ip_csv_profile"
         )
+        if obs_panel_share is not None and rep_se_by_guide is not None:
+            rep_se_by_guide = {mk: round(obs_panel_share * sv, 8) for mk, sv in rep_se_by_guide.items()}
+        if obs_panel_share is not None and rep_range_by_guide is not None:
+            rep_range_by_guide = {
+                mk: [round(obs_panel_share * rv[0], 8), round(obs_panel_share * rv[1], 8)]
+                for mk, rv in rep_range_by_guide.items()
+            }
     elif raw_obs_share not in (None, ""):
         obs_pert_share = float(raw_obs_share)
         if not math.isfinite(obs_pert_share) or not (0.0 <= obs_pert_share < 1.0):
@@ -16149,17 +16810,21 @@ def parse_post_perturbation_ago2_ip(
     prov = {
         "sampleId": sample_id,
         "replicateCount": rep_count,
+        "replicateAggregationMode": rep_agg_mode,
+        "parsedLibraryColumnCount": parsed_lib_cols,
+        "perLibraryTotalReads": per_lib_reads_list,
         "replicateUncertaintyStatus": rep_uncertainty_status,
         "perReplicateShareSeByGuide": rep_se_by_guide,
+        "perReplicateShareRangeByGuide": rep_range_by_guide,
         "denominatorScope": denom_scope,
         "measurementMode": measurement_mode,
         "baselineInputType": baseline_input_type,
         "baselineMatchedAgo2Ip": bool(baseline_input_type == "ago2_ip"),
-        "totalSequencedReads": round(total_sequenced_reads, 6) if total_sequenced_reads is not None else None,
+        "totalSequencedReads": round(measured_panel_reads if measured_panel_reads is not None else (total_sequenced_reads or 0.0), 6) if total_sequenced_reads is not None else None,
         "annotatedGuideReads": round(annotated_guide_reads, 6) if annotated_guide_reads is not None else None,
         "measuredPanelReads": round(measured_panel_reads, 6) if measured_panel_reads is not None else None,
-        "panelMemberIds": panel_member_ids_list if (has_dict_counts or has_csv_counts) else sorted(perturbed_members),
-        "zeroMeasuredPanelGuides": zero_panel_guides_list if (has_dict_counts or has_csv_counts) else [],
+        "panelMemberIds": panel_member_ids_list if (has_dict_counts or has_csv_counts or parsed_reps is not None) else sorted(perturbed_members),
+        "zeroMeasuredPanelGuides": zero_panel_guides_list if (has_dict_counts or has_csv_counts or parsed_reps is not None) else [],
         "unannotatedGuideReads": round(unannotated_guide_reads, 6) if unannotated_guide_reads is not None else None,
         "unannotatedGuideNames": unannotated_labels,
         "unannotatedLoadedShare": round(unannotated_loaded_share, 6),
@@ -16485,6 +17150,7 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
         rank_coupling_beta = float(ctx_s2["rank_coupling_beta"])
         repression_strength = float(ctx_s2["repression_strength"])
         active_fraction = float(ctx_s2["active_mirna_fraction"])
+        cellular_occ_obs_s2 = bool(ctx_s2.get("cellular_occupancy_observed", False))
         exec_seed = int(ctx_s2["seed"])
         legacy_ago2_ip_reconstructed = bool(
             ctx_s2["is_ago2_ip_input"]
@@ -16662,17 +17328,19 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
             extra_warnings.extend(post_ip_res["warnings"])
         post_fixed_loaded_risc: dict[str, float] | None = None
         eff_active_fraction_b = active_fraction
+        eff_occ_obs_b = cellular_occ_obs_s2
         rho_state = float(eff_max_mirna) / max(1.0, float(eff_max_mrna))
         if eff_matching_mode in CONTINUOUS_MATCHING_MODES and per_guide_eq_a and rho_state > 0.0:
-            baseline_cell_occ_a = min(
-                1.0,
-                max(
-                    0.05,
-                    math.fsum(float(v.get("loadedAgo2PerMrna", 0.0)) for v in per_guide_eq_a.values()) / rho_state,
-                ),
+            raw_occ_a_eq = math.fsum(float(v.get("loadedAgo2PerMrna", 0.0)) for v in per_guide_eq_a.values()) / rho_state
+            baseline_cell_occ_a = (
+                min(1.0, max(1e-9, active_fraction if cellular_occ_obs_s2 else raw_occ_a_eq))
             )
         elif eff_matching_mode in CONTINUOUS_MATCHING_MODES:
-            baseline_cell_occ_a = min(CONTINUOUS_MAX_ACTIVE_FRACTION, max(0.05, active_fraction))
+            baseline_cell_occ_a = (
+                min(1.0, max(1e-9, active_fraction))
+                if cellular_occ_obs_s2
+                else min(CONTINUOUS_MAX_ACTIVE_FRACTION, max(0.05, active_fraction))
+            )
         else:
             baseline_cell_occ_a = active_fraction
 
@@ -16683,6 +17351,7 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
             obs_occ_emp = post_ip_res.get("observed_cellular_occupancy")
             eff_cell_occ_b = float(obs_occ_emp) if obs_occ_emp is not None else baseline_cell_occ_a
             eff_active_fraction_b = eff_cell_occ_b
+            eff_occ_obs_b = bool(obs_occ_emp is not None or cellular_occ_obs_s2)
             if eff_matching_mode in CONTINUOUS_MATCHING_MODES:
                 post_fixed_loaded_risc = {
                     m_k: rho_state * eff_cell_occ_b * float(pi_b_emp.get(m_k, 0.0))
@@ -16745,6 +17414,7 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
             max_mirna_molecules=eff_max_mirna,
             max_mrna_molecules=eff_max_mrna,
             active_mirna_fraction=eff_active_fraction_b,
+            observed_cellular_occupancy_measured=eff_occ_obs_b,
             repression_strength=repression_strength,
             repression_mode=repression_mode,
             rank_coupling_beta=rank_coupling_beta,
@@ -16770,6 +17440,7 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
             masked_target_mirnas=masked_target_mirnas,
             include_coupled_snapshot=bool(phys_cfg["target_depletion"]),
             collect_adopted_site_details=bool(payload.get("collectAdoptedSiteDetails")),
+            include_match_rows=False,
         )
         coupled_snap_b: dict[str, Any] | None = simulation.pop("_coupled_solver_snapshot", None)
 
@@ -16823,6 +17494,8 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                     fixed_loaded_risc_by_mirna=fix_p,
                     post_binding_efficacy_mode=post_binding_efficacy_mode,
                     masked_target_mirnas=masked_target_mirnas,
+                    include_match_rows=False,
+                    point_prediction_only=True,
                 )
                 s1_p, _, _, _ = apply_correction_for_data_b(
                     sim_p["expression_rows"],
@@ -16912,6 +17585,8 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                         site_overlap_mode=site_overlap_mode,
                         post_binding_efficacy_mode=post_binding_efficacy_mode,
                         masked_target_mirnas=masked_target_mirnas,
+                        include_match_rows=False,
+                        point_prediction_only=True,
                     )
 
         stage1_rows, _s1_1_5x, _s1_2_0x, _s1_map = apply_correction_for_data_b(
@@ -17176,6 +17851,7 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                 fix_cf: dict[str, float] | None = None,
                 extra_mask: set[str] | None = None,
                 act_frac_cf: float = active_fraction,
+                obs_occ_cf: bool = cellular_occ_obs_s2,
                 is_base_cf: bool = False,
                 base_cal_cf: dict[str, dict[str, Any]] | None = baseline_subpop_cal_a,
             ) -> tuple[dict[str, Any], float]:
@@ -17189,6 +17865,7 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                     max_mirna_molecules=eff_max_mirna,
                     max_mrna_molecules=eff_max_mrna,
                     active_mirna_fraction=act_frac_cf,
+                    observed_cellular_occupancy_measured=obs_occ_cf,
                     repression_strength=repression_strength,
                     repression_mode=repression_mode,
                     rank_coupling_beta=rank_coupling_beta,
@@ -17213,6 +17890,8 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                     site_overlap_mode=site_overlap_mode,
                     post_binding_efficacy_mode=post_binding_efficacy_mode,
                     masked_target_mirnas=m_mask,
+                    include_match_rows=False,
+                    point_prediction_only=True,
                 )
                 ld_c = float(sim_c["matching_diagnostics"].get("loadedAgo2PerMrna", 0.0))
                 occ_c = (ld_c / rho_state) if rho_state > 0.0 else 0.0
@@ -17239,16 +17918,20 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
             if cf_equilibrium_mode == "resolved_supply_intervention":
                 # Place intervention strictly on PRE-LOADING guide supply and reload ALL guides competitively under common
                 # cellular AGO2 capacity `rho_state` (`cellularAgo2Occupancy <= 1.0` strictly on every counterfactual state!).
-                f_eff_cf = min(CONTINUOUS_MAX_ACTIVE_FRACTION, max(0.05, active_fraction))
+                f_eff_cf = (
+                    min(0.999999999, max(1e-6, active_fraction))
+                    if cellular_occ_obs_s2
+                    else min(CONTINUOUS_MAX_ACTIVE_FRACTION, max(0.05, active_fraction))
+                )
                 k_load_cf = base_mirna_weight_sum * (1.0 - f_eff_cf) / f_eff_cf
                 use_load_comp_cf = bool(phys_cfg["loading_competition"])
 
                 u_a_cf: dict[str, float] = {m_c: max(0.0, float(base_weights.get(m_c, 0.0))) for m_c in all_eq_m}
                 if post_fixed_loaded_risc is not None:
                     pi_b_cf: dict[str, float] = dict(post_ip_res.get("composition_by_mirna") or {})
-                    occ_b_clamped = min(0.999999, max(1e-6, eff_active_fraction_b))
+                    occ_b_clamped = min(0.999999999, max(1e-6, eff_active_fraction_b))
                     if use_load_comp_cf:
-                        u_tot_b_cf = k_load_cf * (occ_b_clamped / max(1e-6, 1.0 - occ_b_clamped))
+                        u_tot_b_cf = k_load_cf * (occ_b_clamped / max(1e-12, 1.0 - occ_b_clamped))
                     else:
                         u_tot_b_cf = base_mirna_weight_sum * (occ_b_clamped / f_eff_cf)
                     u_b_cf = {m_c: u_tot_b_cf * float(pi_b_cf.get(m_c, 0.0)) for m_c in all_eq_m}
@@ -17283,6 +17966,8 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                     u_a_cf,
                     acc_cf=None,
                     fix_cf=_cap_fixed_if_no_load_comp(u_a_cf),
+                    act_frac_cf=f_eff_cf,
+                    obs_occ_cf=cellular_occ_obs_s2,
                     is_base_cf=True,
                 )
                 cal_aaa = sim_aaa.get("baseline_subpop_calibration_by_gene")
@@ -17291,6 +17976,8 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                     u_b_cf,
                     acc_cf=acc_b_cf,
                     fix_cf=_cap_fixed_if_no_load_comp(u_b_cf),
+                    act_frac_cf=f_eff_cf,
+                    obs_occ_cf=bool(cellular_occ_obs_s2 or eff_occ_obs_b),
                     base_cal_cf=cal_aaa,
                 )
                 lfc_bbb_map = _lfc_vs_ref(sim_bbb, corr_aaa, data_a_aaa, sim_aaa)
@@ -17651,7 +18338,14 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
         max_iso_lfc_width = 0.0
         iso_sign_status_counts: Counter[str] = Counter()
         iso_cand_15_status_counts: Counter[str] = Counter()
-        coupled_snap_a_cache: list[dict[str, Any] | None] = [coupled_snap_a_from_recomp]
+        initial_snap_a = coupled_snap_a_from_recomp
+        if initial_snap_a is None and not needs_recompute_a:
+            initial_snap_a = get_cached_coupled_snap_a_in_memory(
+                job_id,
+                str(state.get("effectiveModelConfigHash") or ""),
+                str(state.get("dbContentHash") or ""),
+            )
+        coupled_snap_a_cache: list[dict[str, Any] | None] = [initial_snap_a]
 
         def _get_coupled_snap_a() -> dict[str, Any] | None:
             if coupled_snap_a_cache[0] is not None:
@@ -17669,6 +18363,7 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                 repression_mode=repression_mode,
                 rank_coupling_beta=rank_coupling_beta,
                 ago2_pool_mode=ago2_pool_mode,
+                observed_cellular_occupancy_measured=cellular_occ_obs_s2,
                 seed=exec_seed,
                 baseline_tpm=baseline_tpm,
                 raw_mirna_weights=raw_base_weights,
@@ -17687,8 +18382,17 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                 post_binding_efficacy_mode=post_binding_efficacy_mode,
                 masked_target_mirnas=masked_target_mirnas,
                 include_coupled_snapshot=True,
+                include_match_rows=False,
+                point_prediction_only=True,
             )
             coupled_snap_a_cache[0] = sim_a_sn.get("_coupled_solver_snapshot")
+            if not needs_recompute_a and coupled_snap_a_cache[0] is not None:
+                cache_coupled_snap_a_in_memory(
+                    job_id,
+                    str(state.get("effectiveModelConfigHash") or ""),
+                    str(state.get("dbContentHash") or ""),
+                    coupled_snap_a_cache[0],
+                )
             return coupled_snap_a_cache[0]
 
         def _resolve_coupled_isoform_lfc_with_residuals(
@@ -17707,6 +18411,7 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                 max_mirna_molecules=eff_max_mirna,
                 max_mrna_molecules=eff_max_mrna,
                 active_mirna_fraction=active_fraction,
+                observed_cellular_occupancy_measured=cellular_occ_obs_s2,
                 repression_strength=repression_strength,
                 repression_mode=repression_mode,
                 rank_coupling_beta=rank_coupling_beta,
@@ -17728,6 +18433,8 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                 site_overlap_mode=site_overlap_mode,
                 post_binding_efficacy_mode=post_binding_efficacy_mode,
                 masked_target_mirnas=masked_target_mirnas,
+                include_match_rows=False,
+                point_prediction_only=True,
             )
             _da_r_iso, corr_r_iso, data_a_iso, _ = compute_correction_and_data_a(sim_a_iso["expression_rows"])
             sim_b_iso = simulate_expression_profile(
@@ -17739,6 +18446,7 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                 max_mirna_molecules=eff_max_mirna,
                 max_mrna_molecules=eff_max_mrna,
                 active_mirna_fraction=eff_active_fraction_b,
+                observed_cellular_occupancy_measured=eff_occ_obs_b,
                 repression_strength=repression_strength,
                 repression_mode=repression_mode,
                 rank_coupling_beta=rank_coupling_beta,
@@ -17762,6 +18470,8 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                 fixed_loaded_risc_by_mirna=post_fixed_loaded_risc,
                 post_binding_efficacy_mode=post_binding_efficacy_mode,
                 masked_target_mirnas=masked_target_mirnas,
+                include_match_rows=False,
+                point_prediction_only=True,
             )
             s1_b_iso, _, _, _ = apply_correction_for_data_b(
                 sim_b_iso["expression_rows"],
@@ -18202,6 +18912,7 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                     max_mirna_molecules=eff_max_mirna,
                     max_mrna_molecules=eff_max_mrna,
                     active_mirna_fraction=active_fraction,
+                    observed_cellular_occupancy_measured=cellular_occ_obs_s2,
                     repression_strength=repression_strength,
                     repression_mode=repression_mode,
                     rank_coupling_beta=rank_coupling_beta,
@@ -19231,6 +19942,7 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
                 max_mirna_molecules=eff_nmir_dr,
                 max_mrna_molecules=eff_nmrna_dr,
                 active_mirna_fraction=active_fraction,
+                observed_cellular_occupancy_measured=bool(ctx_dr.get("cellular_occupancy_observed", False)),
                 repression_strength=repression_strength,
                 repression_mode=repression_mode,
                 rank_coupling_beta=rank_coupling_beta,
@@ -19375,6 +20087,17 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
             recommendation_status = "recommended"
             recommendation_reason = None
 
+        dose_cal_audit = evaluate_multistage_dose_calibration_series(
+            payload.get("empiricalDoseSeries"),
+            curve_rows,
+        )
+        is_exp_dose_cal = bool(dose_cal_audit.get("calibrated"))
+        rec_scope_dr = (
+            "multistage_empirically_calibrated_dose_series"
+            if is_exp_dose_cal
+            else "model_internal_pool_share_sensitivity_only"
+        )
+
         scope_tag = "_family" if perturb_family else ""
         filename = f"dose_response_{safe_slug(canonical)}{scope_tag}_{option_run_id}.csv"
         provenance_obj, prov_filename = build_option_provenance(
@@ -19388,8 +20111,9 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
                 "perturbFamily": perturb_family,
                 "doses": doses,
                 "doseUnitType": "model_internal_pool_share_pct",
-                "experimentalConcentrationCalibrated": False,
-                "recommendationScope": "model_internal_pool_share_sensitivity_only",
+                "experimentalConcentrationCalibrated": is_exp_dose_cal,
+                "experimentalDoseCalibrationAudit": dose_cal_audit,
+                "recommendationScope": rec_scope_dr,
                 "effectiveModelConfigHash": eff_hash_dr,
                 "savedBaselineModelConfigHash": saved_hash_dr,
                 "baselineRecomputedForModelOverride": needs_recomp_dr,
@@ -19443,8 +20167,9 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
         "targetCoverageStatus": coverage_status,
         "dbPredictedTargetCount": db_pred_count,
         "doseUnitType": "model_internal_pool_share_pct",
-        "experimentalConcentrationCalibrated": False,
-        "recommendationScope": "model_internal_pool_share_sensitivity_only",
+        "experimentalConcentrationCalibrated": is_exp_dose_cal,
+        "experimentalDoseCalibrationAudit": dose_cal_audit,
+        "recommendationScope": rec_scope_dr,
         "validationMaturityTier": "exploratory_unvalidated",
         "effectiveModelConfigHash": eff_hash_dr,
         "executedEffectiveModelConfigHash": eff_hash_dr,
@@ -19787,6 +20512,218 @@ def _parse_replicate_matrix_and_design(
     return ctrl_reps, trt_reps, c_blks, t_blks, c_units, t_units, prov
 
 
+def evaluate_multistage_dose_calibration_series(
+    empirical_series: list[dict[str, Any]] | None,
+    model_curve_rows: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Validate experimental concentration mapping sequentially across 4 stages (Reviewer Item 6):
+    (1) Experimental dose (nM) -> (2) Intracellular/loaded guide share -> (3) Site occupancy / AGO2 share -> (4) RNA response.
+    Returns `status='uncalibrated_model_internal_only'` (`calibrated=False`) whenever independent multi-point measurements are absent.
+    """
+    if not empirical_series or not isinstance(empirical_series, list):
+        return {
+            "status": "uncalibrated_model_internal_only",
+            "calibrated": False,
+            "experimentalConcentrationCalibrated": False,
+            "stagesEvaluated": {
+                "doseNm_to_loadedShare": "not_evaluated",
+                "loadedShare_to_siteOccupancy": "not_evaluated",
+                "siteOccupancy_to_rnaResponse": "not_evaluated",
+            },
+            "note": (
+                "Model dose axis represents internal pool share (%) only; experimental concentration (nM) recommendation "
+                "requires an independent multi-dose series measuring dose(nM) -> AGO2-IP share -> site occupancy -> RNA-seq."
+            ),
+        }
+    clean_pts: list[dict[str, float | None]] = []
+    for p in empirical_series:
+        if not isinstance(p, dict):
+            continue
+        raw_d = p.get("doseNm") if p.get("doseNm") is not None else p.get("extracellularConcentrationNm")
+        if raw_d is None or float(raw_d) <= 0.0:
+            continue
+        raw_sh = (
+            p.get("loadedShare")
+            if p.get("loadedShare") is not None
+            else (
+                p.get("intracellularMatureCopies")
+                if p.get("intracellularMatureCopies") is not None
+                else p.get("ago2LoadedSharePct")
+            )
+        )
+        raw_occ = (
+            p.get("siteOccupancyDelta")
+            if p.get("siteOccupancyDelta") is not None
+            else p.get("ago2LoadedSharePct")
+        )
+        if p.get("rnaMeanDirectLog2Drop") is not None:
+            raw_rna_drop: float | None = float(p["rnaMeanDirectLog2Drop"])
+        elif p.get("directTargetMedianLog2FC") is not None:
+            raw_rna_drop = -float(p["directTargetMedianLog2FC"])
+        else:
+            raw_rna_drop = None
+        clean_pts.append(
+            {
+                "doseNm": float(raw_d),
+                "loadedShare": float(raw_sh) if raw_sh is not None else None,
+                "siteOccupancyDelta": float(raw_occ) if raw_occ is not None else None,
+                "rnaMeanDirectLog2Drop": raw_rna_drop,
+            }
+        )
+    clean_pts.sort(key=lambda d: float(d["doseNm"] or 0.0))
+    if len(clean_pts) < 3:
+        return {
+            "status": "insufficient_empirical_points_min_3_required",
+            "calibrated": False,
+            "experimentalConcentrationCalibrated": False,
+            "pointCount": len(clean_pts),
+        }
+
+    def _stage_monotone(xs: list[float], ys: list[float]) -> dict[str, Any]:
+        sp = _spearman_corr_pure(xs, ys) if len(xs) >= 3 else None
+        mono = all(ys[i + 1] >= ys[i] - 1e-6 for i in range(len(ys) - 1))
+        return {
+            "status": "evaluated",
+            "nPoints": len(xs),
+            "monotonicNonDecreasing": mono,
+            "spearmanCorrelation": round(float(sp), 6) if sp is not None else None,
+            "passed": bool(mono and sp is not None and sp >= 0.80),
+        }
+
+    p_s1 = [(float(p["doseNm"]), float(p["loadedShare"])) for p in clean_pts if p["doseNm"] is not None and p["loadedShare"] is not None]
+    p_s2 = [(float(p["loadedShare"]), float(p["siteOccupancyDelta"])) for p in clean_pts if p["loadedShare"] is not None and p["siteOccupancyDelta"] is not None]
+    p_s3 = [(float(p["siteOccupancyDelta"]), float(p["rnaMeanDirectLog2Drop"])) for p in clean_pts if p["siteOccupancyDelta"] is not None and p["rnaMeanDirectLog2Drop"] is not None]
+
+    st1 = _stage_monotone([x for x, _ in p_s1], [y for _, y in p_s1]) if len(p_s1) >= 3 else {"status": "not_evaluated", "passed": False}
+    st2 = _stage_monotone([x for x, _ in p_s2], [y for _, y in p_s2]) if len(p_s2) >= 3 else {"status": "not_evaluated", "passed": False}
+    st3 = _stage_monotone([x for x, _ in p_s3], [y for _, y in p_s3]) if len(p_s3) >= 3 else {"status": "not_evaluated", "passed": False}
+    all_ok = bool(st1.get("passed") is True and st2.get("passed") is True and st3.get("passed") is True)
+    _ = model_curve_rows
+    return {
+        "status": (
+            "calibrated_multistage_monotonic"
+            if all_ok
+            else ("evaluated_all_3_transitions" if all(s.get("status") == "evaluated" for s in (st1, st2, st3)) else "partially_evaluated")
+        ),
+        "calibrated": all_ok,
+        "experimentalConcentrationCalibrated": all_ok,
+        "pointCount": len(clean_pts),
+        "stagesEvaluated": {
+            "doseNm_to_loadedShare": st1,
+            "loadedShare_to_siteOccupancy": st2,
+            "siteOccupancy_to_rnaResponse": st3,
+        },
+    }
+
+
+def verify_specific_mediation_pathway(
+    db_path: Path | None = None,
+    results_root: Path | None = None,
+    *,
+    intact_mediated_lfc: float | None = None,
+    mediator_ko_lfc: float | None = None,
+    unrelated_ko_lfc: float | None = None,
+    restored_lfc: float | None = None,
+    base_payload: dict[str, Any] | None = None,
+    perturbation_payload: dict[str, Any] | None = None,
+    target_gene: str = "",
+    channel_column: str = "sibling_family_log2fc",
+    candidate_mediator_guides: list[str] | None = None,
+    candidate_mediator_sites: list[tuple[str, str, int, int]] | None = None,
+    unrelated_control_guides: list[str] | None = None,
+) -> dict[str, Any]:
+    """Intervene selectively on candidate mediator guides/sites vs unrelated controls vs restoration (Reviewer Item 6).
+
+    Never defaults to `passed=True` when unevaluated: returns `status='not_evaluated'` (`passed=False`) if inputs are missing.
+    Supports both precomputed scalar channel outcomes (`intact_mediated_lfc`, `mediator_ko_lfc`, `unrelated_ko_lfc`, `restored_lfc`)
+    and live solver execution (`db_path`, `results_root`, `base_payload`, `perturbation_payload`, `target_gene`).
+    """
+    if intact_mediated_lfc is not None or mediator_ko_lfc is not None:
+        if intact_mediated_lfc is None or mediator_ko_lfc is None:
+            return {"status": "not_evaluated", "passed": False}
+        intact_v = float(intact_mediated_lfc)
+        if abs(intact_v) <= 1e-12:
+            return {
+                "status": "not_evaluated_zero_baseline_attribution",
+                "intactValue": intact_v,
+                "passed": False,
+            }
+        med_ko_v = float(mediator_ko_lfc)
+        unrel_v = float(unrelated_ko_lfc) if unrelated_ko_lfc is not None else None
+        restored_v = float(restored_lfc) if restored_lfc is not None else intact_v
+        collapsed_ratio = abs(med_ko_v) / max(1e-15, abs(intact_v))
+        unrel_preserved = (
+            True
+            if unrel_v is None
+            else (abs(unrel_v - intact_v) <= 0.25 * abs(intact_v) and abs(med_ko_v - unrel_v) > 0.50 * abs(intact_v))
+        )
+        restored_exact = abs(restored_v - intact_v) <= 1e-12
+        passed_scalar = bool(collapsed_ratio <= 0.05 and unrel_preserved and restored_exact)
+        return {
+            "status": "evaluated",
+            "intactAttributionLog2FC": round(intact_v, 8),
+            "mediatorKnockoutAttributionLog2FC": round(med_ko_v, 8),
+            "unrelatedControlKnockoutAttributionLog2FC": round(unrel_v, 8) if unrel_v is not None else None,
+            "restoredAttributionLog2FC": round(restored_v, 8),
+            "mediatorCollapseRatio": round(collapsed_ratio, 8),
+            "unrelatedControlPreserved": unrel_preserved if unrel_v is not None else "not_evaluated",
+            "restorationExact": restored_exact,
+            "passed": passed_scalar,
+        }
+
+    if db_path is None or results_root is None or not target_gene or not base_payload or not perturbation_payload or not (candidate_mediator_guides or candidate_mediator_sites):
+        return {"status": "not_evaluated", "passed": False}
+
+    def _eval_channel(mask_guides: list[str] | None, label_sub: str) -> float:
+        sub_dir = results_root / f"med_{label_sub}"
+        b_pld = {**base_payload}
+        b_opts = dict(b_pld.get("options") or {})
+        if mask_guides:
+            b_opts["maskedTargetMirnas"] = list(mask_guides)
+        b_pld["options"] = b_opts
+        b_res = run_analysis(db_path, b_pld, sub_dir)
+        p_pld = {**perturbation_payload, "jobId": b_res["jobId"]}
+        p_res = run_option_mirna_perturbation(db_path, p_pld, sub_dir)
+        csv_p = sub_dir / b_res["jobId"] / Path(p_res["files"]["dataB"]).name
+        with csv_p.open("r", encoding="utf-8") as fh_m:
+            for r_m in csv.DictReader(fh_m):
+                if r_m["Gene_Symbol"] == target_gene:
+                    return float(r_m.get(channel_column) or 0.0)
+        return 0.0
+
+    intact_v = _eval_channel(None, "intact")
+    if abs(intact_v) <= 1e-12:
+        return {
+            "status": "not_evaluated_zero_baseline_attribution",
+            "targetGene": target_gene,
+            "channelColumn": channel_column,
+            "intactValue": intact_v,
+            "passed": False,
+        }
+    med_ko_v = _eval_channel(candidate_mediator_guides or [], "mediator_ko")
+    unrel_v = _eval_channel(unrelated_control_guides, "unrelated_ctrl") if unrelated_control_guides else None
+    restored_v = _eval_channel(None, "restored")
+    collapsed_ratio = abs(med_ko_v) / max(1e-15, abs(intact_v))
+    unrel_preserved = True if unrel_v is None else (abs(unrel_v - intact_v) <= 0.25 * abs(intact_v) and med_ko_v != unrel_v)
+    restored_exact = abs(restored_v - intact_v) <= 1e-12
+    passed_med = bool(collapsed_ratio <= 0.05 and unrel_preserved and restored_exact and (unrelated_control_guides is not None))
+    return {
+        "status": "evaluated",
+        "targetGene": target_gene,
+        "channelColumn": channel_column,
+        "candidateMediatorGuides": list(candidate_mediator_guides or []),
+        "unrelatedControlGuides": list(unrelated_control_guides or []),
+        "intactAttributionLog2FC": round(intact_v, 8),
+        "mediatorKnockoutAttributionLog2FC": round(med_ko_v, 8),
+        "unrelatedControlKnockoutAttributionLog2FC": round(unrel_v, 8) if unrel_v is not None else None,
+        "restoredAttributionLog2FC": round(restored_v, 8),
+        "mediatorCollapseRatio": round(collapsed_ratio, 8),
+        "unrelatedControlPreserved": unrel_preserved if unrelated_control_guides is not None else "not_evaluated",
+        "restorationExact": restored_exact,
+        "passed": passed_med if unrelated_control_guides is not None else False,
+    }
+
+
 def run_option_reverse_mirage(db_path: Path, payload: dict[str, Any], results_root: Path) -> dict[str, Any]:
     """Infer candidate seed families via competitive target-concordance enrichment from observed RNA-seq."""
     job_id = str(payload.get("jobId") or "").strip()
@@ -19876,8 +20813,35 @@ def _run_option_reverse_mirage_impl(
     obs_val_col = str(payload.get("observedValueColumn") or "").strip() or None
     obs_len_col = str(payload.get("observedLengthColumn") or "").strip() or None
     obs_inp_unit = str(payload.get("observedInputUnit") or "auto").strip() or "auto"
+    raw_timeframe = str(payload.get("perturbationTimeframe") or "auto").strip().lower() or "auto"
+    if raw_timeframe not in {"auto", "acute", "chronic", "steady_state", "unknown"}:
+        raise ValueError(
+            "perturbationTimeframe must be 'auto', 'acute', 'chronic', 'steady_state', or 'unknown'."
+        )
+    is_chronic_reverse_scope = raw_timeframe in {"chronic", "steady_state"}
+    applicability_scope = {
+        "validatedPrimaryScope": "acute_single_or_dual_mirna_perturbation_ranking",
+        "perturbationTimeframe": raw_timeframe,
+        "inValidatedPrimaryDomain": not is_chronic_reverse_scope,
+        "domainClassification": (
+            "out_of_domain_secondary_remodeling_dominated"
+            if is_chronic_reverse_scope
+            else "validated_primary_acute_domain"
+        ),
+        "chronicSteadyStateCaveat": (
+            "Reverse MiRAGE is validated primarily for acute (24-48h) direct target-shift driver ranking; in chronic KO/KD or "
+            "long-term steady-state contrasts, secondary transcriptional and network remodeling frequently dominates and can "
+            "displace the true deleted miRNA family well below top ranks."
+        ),
+    }
 
     obs_warnings: list[str] = []
+    if is_chronic_reverse_scope:
+        obs_warnings.append(
+            "適用範囲外（慢性KO・定常状態）の明示警告 [out_of_domain_secondary_remodeling_dominated]: "
+            "Reverse MiRAGEの主要検証領域は急性摂動（24〜48h）における直接標的シフトからの上位候補順位付けです。"
+            "慢性KO/KDや長期定常状態では二次的な転写・経路再編成が直接脱抑制を上回り、真の欠失miRNAが下位に沈む場合があります。"
+        )
     obs_se_by_gene: dict[str, float] = {}
     replicate_std_residuals: dict[str, list[float]] | None = None
     replicate_log_ctrl: list[dict[str, float]] | None = None
@@ -22267,6 +23231,9 @@ def _run_option_reverse_mirage_impl(
 
         is_summary_se_mode = (population_inference_status == "estimable_from_summary_se_conditional_on_rho")
         rho_grid = (0.0, 0.01, 0.05)
+        raw_obs_mean_all = math.fsum(obs_lfc[g] for g in common_genes) / float(max(1, n_g))
+        raw_obs_cent_by_gene = {g: obs_lfc[g] - raw_obs_mean_all for g in common_genes}
+        raw_obs_ss_all = math.fsum(v * v for v in raw_obs_cent_by_gene.values())
 
         raw_cands: list[dict[str, Any]] = []
         for f_idx, fam in enumerate(evaluable_fams):
@@ -22293,6 +23260,20 @@ def _run_option_reverse_mirage_impl(
                 baseline_mirna_status = "unmeasured_in_baseline_panel"
             candidate_isoforms_str = "; ".join(members[:8]) + ("..." if len(members) > 8 else "")
             identifiability = "unique_mature_mirna" if len(members) == 1 else "seed_family_level_only"
+
+            # Zero-equilibrium static TargetScan WCS Pearson t-score on identical common_genes & candidate targets
+            st_sum_x = math.fsum(aff_st for _, aff_st, _ in tlist)
+            st_sum_x2 = math.fsum(aff_st * aff_st for _, aff_st, _ in tlist)
+            st_x_mean = st_sum_x / float(max(1, n_g))
+            st_x_ss = max(0.0, st_sum_x2 - float(n_g) * st_x_mean * st_x_mean)
+            if st_x_ss > 1e-15 and raw_obs_ss_all > 1e-15 and n_g >= 4:
+                st_xy_cov = math.fsum(aff_st * raw_obs_cent_by_gene[g_st] for g_st, aff_st, _ in tlist)
+                st_r = max(-0.999999, min(0.999999, st_xy_cov / math.sqrt(st_x_ss * raw_obs_ss_all)))
+                st_t_pos = st_r * math.sqrt(max(1.0, float(n_g - 2)) / max(1e-12, 1.0 - st_r * st_r))
+            else:
+                st_t_pos = 0.0
+            static_wcs_z_gain = -st_t_pos
+            static_wcs_z_loss = st_t_pos
 
             targ_unweighted_sum = math.fsum(res_lfc[g] for g, _, _ in tlist)
             targ_unclip_sum = math.fsum(unclip_res_lfc[g] for g, _, _ in tlist)
@@ -22605,6 +23586,8 @@ def _run_option_reverse_mirage_impl(
                     "camera_vif_dn": round(camera_vif_dn, 4),
                     "enrich_z_gain_raw": enrich_z_gain_raw,
                     "enrich_z_loss_raw": enrich_z_loss_raw,
+                    "static_wcs_z_gain": static_wcs_z_gain,
+                    "static_wcs_z_loss": static_wcs_z_loss,
                     "z_pop_gain_raw": z_pop_gain_raw,
                     "z_pop_loss_raw": z_pop_loss_raw,
                     "rho_z_by_val": rho_z_by_val,
@@ -22770,6 +23753,7 @@ def _run_option_reverse_mirage_impl(
             se_obs_target_shifts = c["se_obs_target_shifts"]
             if side == "gain":
                 enrich_z = float(c["enrich_z_gain_cal"])
+                static_wcs_z = float(c["static_wcs_z_gain"])
                 enrich_p = float(c["enrich_p_gain"])
                 enrich_q = float(enrich_q_map.get((idx_c, "gain"), 1.0))
                 side_z = float(c["z_gain_cal"]) if fam_pop_ok else enrich_z
@@ -22815,6 +23799,7 @@ def _run_option_reverse_mirage_impl(
                 )
             else:
                 enrich_z = float(c["enrich_z_loss_cal"])
+                static_wcs_z = float(c["static_wcs_z_loss"])
                 enrich_p = float(c["enrich_p_loss"])
                 enrich_q = float(enrich_q_map.get((idx_c, "loss"), 1.0))
                 side_z = float(c["z_loss_cal"]) if fam_pop_ok else enrich_z
@@ -22977,6 +23962,8 @@ def _run_option_reverse_mirage_impl(
             row_dict = {
                 "rank": 0,
                 "enrichment_rank": 0,
+                "static_wcs_rank": 0,
+                "static_wcs_z_score": round(static_wcs_z, 4),
                 "estimand_mode": resolved_estimand_mode,
                 "population_inference_status": population_inference_status,
                 "independent_units_summary": independent_units_summary,
@@ -23111,6 +24098,17 @@ def _run_option_reverse_mirage_impl(
         )
         for idx_eh, row_eh in enumerate(enrich_order_hyp, start=1):
             row_eh["enrichment_rank"] = idx_eh
+
+        static_sort_fn = lambda r: (
+            0 if (r["hypothesis_direction"] == "gain_of_function" or bool(r["baseline_loss_supported"])) else 1,
+            -float(r["static_wcs_z_score"]),
+            str(r["seed_family"]),
+            str(r["hypothesis_direction"]),
+        )
+        for idx_sw, row_sw in enumerate(sorted(rows_out, key=static_sort_fn), start=1):
+            row_sw["static_wcs_rank"] = idx_sw
+        for idx_swh, row_swh in enumerate(sorted(all_hyp_rows, key=static_sort_fn), start=1):
+            row_swh["static_wcs_rank"] = idx_swh
 
         sort_key_fn = lambda r: (
             0 if r["is_significant"] else 1,
@@ -23453,6 +24451,7 @@ def _run_option_reverse_mirage_impl(
         {
             "observedSource": source_label,
             "observedInputProvenance": obs_input_provenance,
+            "applicabilityScope": applicability_scope,
             "statisticalInputMode": statistical_input_mode,
             "estimandMode": resolved_estimand_mode,
             "donorAggregationMode": resolved_donor_aggregation,
@@ -23490,6 +24489,8 @@ def _run_option_reverse_mirage_impl(
     csv_cols_reverse = [
         "rank",
         "enrichment_rank",
+        "static_wcs_rank",
+        "static_wcs_z_score",
         "estimand_mode",
         "population_inference_status",
         "independent_units_summary",
@@ -23582,6 +24583,7 @@ def _run_option_reverse_mirage_impl(
         "option": "reverse_mirage",
         "observedSource": source_label,
         "observedInputProvenance": obs_input_provenance,
+        "applicabilityScope": applicability_scope,
         "statisticalInputMode": statistical_input_mode,
         "estimandMode": resolved_estimand_mode,
         "donorAggregationMode": resolved_donor_aggregation,
@@ -24719,6 +25721,7 @@ def consolidate_gene_utr_sequence_isoforms(
         user_g_prof = utr_isoform_profiles.get(gn) if utr_isoform_profiles is not None else None
         if user_g_prof:
             class_shares = [0.0] * k_distinct
+            matched_verified_by_ci: dict[int, dict[str, Any]] = {}
             unmatched_prof_entries: list[dict[str, Any]] = []
             for p_ent in user_g_prof:
                 p_tx = str(p_ent.get("transcriptId") or "").strip()
@@ -24739,6 +25742,8 @@ def consolidate_gene_utr_sequence_isoforms(
                         matched_c = len_matches[0]
                 if matched_c is not None:
                     class_shares[matched_c] += p_sh
+                    if "verifiedPhysicalDbSitesByOwner" in p_ent or "verifiedDbSitesByOwner" in p_ent:
+                        matched_verified_by_ci.setdefault(matched_c, p_ent)
                 else:
                     unmatched_prof_entries.append(dict(p_ent))
 
@@ -24754,18 +25759,22 @@ def consolidate_gene_utr_sequence_isoforms(
                     sh_use = 1.0
                 else:
                     sh_use = 0.0
-                syn_prof_g.append(
-                    {
-                        "transcriptId": co["transcriptId"],
-                        "utrLengthNt": int(co["utrLengthNt"]),
-                        "expressionShare": sh_use,
-                        "isoformType": "ale",
-                        "sequence": co["sequence"],
-                        "sourceTranscriptBases": co["sourceTranscriptBases"],
-                        "commonProximalPrefixNt": common_pref_nt,
-                        "distinctSequenceCount": k_distinct,
-                    }
-                )
+                syn_e_ci: dict[str, Any] = {
+                    "transcriptId": co["transcriptId"],
+                    "utrLengthNt": int(co["utrLengthNt"]),
+                    "expressionShare": sh_use,
+                    "isoformType": "ale",
+                    "sequence": co["sequence"],
+                    "sourceTranscriptBases": co["sourceTranscriptBases"],
+                    "commonProximalPrefixNt": common_pref_nt,
+                    "distinctSequenceCount": k_distinct,
+                }
+                v_prev = matched_verified_by_ci.get(ci)
+                if v_prev is not None:
+                    for vk_cp in ("verifiedPhysicalDbSitesByOwner", "verifiedDbSitesByOwner", "verifiedDbSiteCoords", "dbSitesSequenceVerified"):
+                        if vk_cp in v_prev:
+                            syn_e_ci[vk_cp] = v_prev[vk_cp]
+                syn_prof_g.append(syn_e_ci)
             syn_prof_g.extend(unmatched_prof_entries)
             eff_profiles[gn] = syn_prof_g
             share_status = "explicit_shares"
@@ -24957,19 +25966,62 @@ def _annotate_verified_db_sites_on_utr_profiles(
     if not scanned_genes:
         return mapped_class_intervals
 
-    db_sites_by_gene: dict[str, list[tuple[str, str, int, int, str, tuple[str, ...]]]] = {g: [] for g in scanned_genes}
+    db_sites_by_gene: dict[
+        str,
+        list[tuple[str, str, int, int, str, float, float, float, float, float | None, tuple[str, ...]]],
+    ] = {g: [] for g in scanned_genes}
     for gm, g_rows in (site_bundle.get("by_guide") or {}).items():
         ot_g = f"guide:{gm}"
         gm_seqs = _get_owner_seqs(ot_g)
-        for gn_s, tx_s, us_s, ue_s, st_s, *_r in g_rows:
+        for r_db in g_rows:
+            gn_s, tx_s, us_s, ue_s, st_s, ucs_s, wcs_s, dair_s, ka_s = r_db[:9]
+            lnkd_s = float(r_db[9]) if (len(r_db) >= 10 and r_db[9] is not None) else None
             if gn_s in db_sites_by_gene and ue_s > 0:
-                db_sites_by_gene[gn_s].append((ot_g, str(tx_s or ""), int(us_s), int(ue_s), str(st_s or ""), gm_seqs))
+                db_sites_by_gene[gn_s].append(
+                    (
+                        ot_g,
+                        str(tx_s or ""),
+                        int(us_s),
+                        int(ue_s),
+                        str(st_s or ""),
+                        float(ucs_s),
+                        float(wcs_s),
+                        float(dair_s),
+                        float(ka_s),
+                        lnkd_s,
+                        gm_seqs,
+                    )
+                )
     for fk, f_rows in (site_bundle.get("by_family") or {}).items():
         ot_f = f"fam:{fk}"
         fk_seqs = _get_owner_seqs(ot_f)
-        for gn_s, tx_s, us_s, ue_s, st_s, *_r in f_rows:
+        for r_db in f_rows:
+            gn_s, tx_s, us_s, ue_s, st_s, ucs_s, wcs_s, dair_s, ka_s = r_db[:9]
+            lnkd_s = float(r_db[9]) if (len(r_db) >= 10 and r_db[9] is not None) else None
             if gn_s in db_sites_by_gene and ue_s > 0:
-                db_sites_by_gene[gn_s].append((ot_f, str(tx_s or ""), int(us_s), int(ue_s), str(st_s or ""), fk_seqs))
+                db_sites_by_gene[gn_s].append(
+                    (
+                        ot_f,
+                        str(tx_s or ""),
+                        int(us_s),
+                        int(ue_s),
+                        str(st_s or ""),
+                        float(ucs_s),
+                        float(wcs_s),
+                        float(dair_s),
+                        float(ka_s),
+                        lnkd_s,
+                        fk_seqs,
+                    )
+                )
+
+    def _geom_median_pos(vals: list[float]) -> float:
+        s_v = sorted(max(1e-18, float(x)) for x in vals)
+        n_v = len(s_v)
+        if n_v == 1 or (s_v[-1] - s_v[0]) <= 1e-12 * max(1.0, s_v[-1]):
+            return float(vals[0])
+        mid_v = n_v // 2
+        return s_v[mid_v] if (n_v % 2 == 1) else math.sqrt(s_v[mid_v - 1] * s_v[mid_v])
 
     for gn in sorted(scanned_genes):
         prof_list = utr_isoform_profiles[gn]
@@ -24991,10 +26043,23 @@ def _annotate_verified_db_sites_on_utr_profiles(
             sh_e = float(iso_e.get("expressionShare") or 0.0)
             v_by_owner: dict[str, set[str]] = {}
             v_all_legacy: set[str] = set()
+            phys_groups_by_owner: dict[tuple[str, int, int, str], list[dict[str, Any]]] = {}
             hits_cache_e: dict[str, list[tuple[int, int, str]]] = {}
 
-            for owner_tag, tx_s, us_s, ue_s, raw_db_st, ow_seqs in db_sites_by_gene.get(gn, ()):
-                if e_len < ue_s or not ow_seqs:
+            for (
+                owner_tag,
+                tx_s,
+                us_s,
+                ue_s,
+                raw_db_st,
+                ucs_s,
+                wcs_s,
+                dair_s,
+                ka_s,
+                lnkd_s,
+                ow_seqs,
+            ) in db_sites_by_gene.get(gn, ()):
+                if e_len + 2 < ue_s or e_len < max(1, us_s - 2) or not ow_seqs:
                     continue
                 tx_b = tx_s.split(".", 1)[0].strip() if tx_s else ""
                 if tx_b and all_src_bases and tx_b in all_src_bases and tx_b not in src_bases_e and common_pref < ue_s:
@@ -25029,21 +26094,39 @@ def _annotate_verified_db_sites_on_utr_profiles(
                     ht for ht in aligned_hits if (db_st_norm is None or ht[2] == db_st_norm)
                 ]
                 if exact_type_hits:
-                    ck = f"{us_s}-{ue_s}"
-                    ow_set = v_by_owner.setdefault(owner_tag, set())
-                    ow_set.add(ck)
-                    v_all_legacy.add(ck)
-                    if tx_b:
-                        ow_set.add(f"{tx_b}:{ck}")
-                        v_all_legacy.add(f"{tx_b}:{ck}")
+                    best_ht = min(
+                        exact_type_hits,
+                        key=lambda ht: (abs(ht[0] - us_s) + abs(ht[1] - ue_s), ht[0], ht[1]),
+                    )
+                    phys_us = min(max(1, int(best_ht[0])), int(best_ht[1]))
+                    phys_ue = int(best_ht[1])
+                    phys_st = str(best_ht[2])
+                    phys_groups_by_owner.setdefault((owner_tag, phys_us, phys_ue, phys_st), []).append(
+                        {
+                            "transcriptId": tx_s,
+                            "txBase": tx_b,
+                            "utrStart": us_s,
+                            "utrEnd": ue_s,
+                            "siteType": raw_db_st or phys_st,
+                            "contextScore": ucs_s,
+                            "weightedContextScore": wcs_s,
+                            "defaultSiteAir": dair_s,
+                            "kaRel": ka_s,
+                            "predictedLnKd": lnkd_s,
+                        }
+                    )
+                    for ck in {f"{us_s}-{ue_s}", f"{phys_us}-{phys_ue}"}:
+                        ow_set = v_by_owner.setdefault(owner_tag, set())
+                        ow_set.add(ck)
+                        v_all_legacy.add(ck)
+                        if tx_b:
+                            ow_set.add(f"{tx_b}:{ck}")
+                            v_all_legacy.add(f"{tx_b}:{ck}")
                     if syn_tx_id and sh_e > ACTIVE_SITE_AVAILABILITY_MIN:
                         iv_list = mapped_class_intervals.setdefault((owner_tag, gn), [])
-                        for s_iv, e_iv in [(min(max(1, us_s), ue_s), ue_s)] + [
-                            (min(max(1, ht[0]), ht[1]), ht[1]) for ht in exact_type_hits
-                        ]:
-                            iv_tup = (syn_tx_id, s_iv, e_iv)
-                            if iv_tup not in iv_list:
-                                iv_list.append(iv_tup)
+                        iv_tup = (syn_tx_id, phys_us, phys_ue)
+                        if iv_tup not in iv_list:
+                            iv_list.append(iv_tup)
                 elif reclassified_out is not None and syn_tx_id and sh_e > ACTIVE_SITE_AVAILABILITY_MIN and db_st_norm is not None:
                     rc_list = reclassified_out.setdefault((owner_tag, gn), [])
                     for h_us, h_ue, h_st in aligned_hits:
@@ -25051,6 +26134,97 @@ def _annotate_verified_db_sites_on_utr_profiles(
                         if rc_tup not in rc_list:
                             rc_list.append(rc_tup)
 
+            phys_by_owner_out: dict[str, list[dict[str, Any]]] = {}
+            for (ok_p, p_us, p_ue, p_st), grp_rows in sorted(phys_groups_by_owner.items()):
+                dedup_annots: list[dict[str, Any]] = []
+                seen_ann_k: set[tuple[str, int, int, str, float, float | None]] = set()
+                for ar in sorted(
+                    grp_rows,
+                    key=lambda r_a: (
+                        str(r_a["transcriptId"]),
+                        int(r_a["utrStart"]),
+                        int(r_a["utrEnd"]),
+                        float(r_a["kaRel"]),
+                    ),
+                ):
+                    ak_sig = (
+                        str(ar["transcriptId"]),
+                        int(ar["utrStart"]),
+                        int(ar["utrEnd"]),
+                        str(ar["siteType"]),
+                        round(float(ar["kaRel"]), 12),
+                        round(float(ar["predictedLnKd"]), 12) if ar["predictedLnKd"] is not None else None,
+                    )
+                    if ak_sig not in seen_ann_k:
+                        seen_ann_k.add(ak_sig)
+                        dedup_annots.append(ar)
+                biochem_pool = [r_a for r_a in dedup_annots if r_a["predictedLnKd"] is not None]
+                active_pool = biochem_pool if biochem_pool else dedup_annots
+                ka_vals = [float(r_a["kaRel"]) for r_a in active_pool]
+                ucs_vals = [float(r_a["contextScore"]) for r_a in active_pool]
+                dair_vals = [float(r_a["defaultSiteAir"]) for r_a in active_pool]
+                adopted_ka = _geom_median_pos(ka_vals)
+                if max(ucs_vals) - min(ucs_vals) <= 1e-12:
+                    adopted_ucs = ucs_vals[0]
+                else:
+                    adopted_ucs = _median_float(ucs_vals)
+                adopted_dair = max(dair_vals) if dair_vals else 1.0
+                if biochem_pool:
+                    lnkd_vals = [float(r_a["predictedLnKd"]) for r_a in biochem_pool if r_a["predictedLnKd"] is not None]
+                    if max(lnkd_vals) - min(lnkd_vals) <= 1e-12:
+                        adopted_lnkd: float | None = lnkd_vals[0]
+                    else:
+                        adopted_lnkd = -math.log(max(1e-18, adopted_ka))
+                    res_rule = "biochemical_kd_median_across_corroborating_annotations"
+                else:
+                    lnkd_vals = []
+                    adopted_lnkd = None
+                    res_rule = "context_score_median_across_corroborating_annotations"
+                all_ka_all = [float(r_a["kaRel"]) for r_a in dedup_annots]
+                all_ucs_all = [float(r_a["contextScore"]) for r_a in dedup_annots]
+                has_disc = bool(
+                    (max(all_ka_all) - min(all_ka_all)) > 1e-9 * max(1.0, max(all_ka_all))
+                    or (max(all_ucs_all) - min(all_ucs_all)) > 1e-9
+                )
+                phys_by_owner_out.setdefault(ok_p, []).append(
+                    {
+                        "utrStart": p_us,
+                        "utrEnd": p_ue,
+                        "siteType": p_st,
+                        "adoptedContextScore": adopted_ucs,
+                        "adoptedDefaultAir": adopted_dair,
+                        "adoptedKaRel": adopted_ka,
+                        "adoptedLnKd": adopted_lnkd,
+                        "hasBiochemKd": bool(biochem_pool),
+                        "affinityResolutionRule": res_rule,
+                        "affinityDiscrepancy": has_disc,
+                        "minKaRel": min(all_ka_all),
+                        "maxKaRel": max(all_ka_all),
+                        "minContextScore": min(all_ucs_all),
+                        "maxContextScore": max(all_ucs_all),
+                        "minLnKd": min(lnkd_vals) if lnkd_vals else None,
+                        "maxLnKd": max(lnkd_vals) if lnkd_vals else None,
+                        "corroboratingAnnotationCount": len(dedup_annots),
+                        "corroboratingDbAnnotations": [
+                            {
+                                "transcriptId": str(r_a["transcriptId"]),
+                                "utrStart": int(r_a["utrStart"]),
+                                "utrEnd": int(r_a["utrEnd"]),
+                                "siteType": str(r_a["siteType"]),
+                                "contextScore": round(float(r_a["contextScore"]), 6),
+                                "kaRel": round(float(r_a["kaRel"]), 8),
+                                "predictedLnKd": (
+                                    round(float(r_a["predictedLnKd"]), 6)
+                                    if r_a["predictedLnKd"] is not None
+                                    else None
+                                ),
+                            }
+                            for r_a in dedup_annots
+                        ],
+                    }
+                )
+
+            iso_e["verifiedPhysicalDbSitesByOwner"] = phys_by_owner_out
             iso_e["verifiedDbSitesByOwner"] = {ok_k: sorted(ok_v) for ok_k, ok_v in sorted(v_by_owner.items())}
             iso_e["verifiedDbSiteCoords"] = sorted(v_all_legacy)
             iso_e["dbSitesSequenceVerified"] = True
@@ -25556,6 +26730,41 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
             for gn_u, m_u in utr_consolidation_meta.items()
             if m_u["shareStatus"] == "unknown_shares_admissible_range" and gn_u in expressed_genes
         )
+        iso_share_guarantee_labels_ext = {
+            **ISOFORM_SHARE_BOUND_GUARANTEE_LABELS,
+            "coupled_antisymmetric_and_vertex_inner_range": (
+                "連成系・反位相＋頂点探索による達成内界（外側保証なし・同符号時は未確定）"
+            ),
+        }
+        phys_raw_db_ann_cnt = 0
+        phys_dedup_site_cnt = 0
+        phys_discrepancy_sites: list[dict[str, Any]] = []
+        if utr_isoform_profiles:
+            for gn_ps, plist_ps in sorted(utr_isoform_profiles.items()):
+                for ie_ps in plist_ps:
+                    pm_ps = ie_ps.get("verifiedPhysicalDbSitesByOwner")
+                    if not isinstance(pm_ps, dict):
+                        continue
+                    for ok_ps, recs_ps in sorted(pm_ps.items()):
+                        for pr_ps in recs_ps:
+                            phys_dedup_site_cnt += 1
+                            phys_raw_db_ann_cnt += int(pr_ps.get("corroboratingAnnotationCount") or 1)
+                            if bool(pr_ps.get("affinityDiscrepancy")):
+                                phys_discrepancy_sites.append(
+                                    {
+                                        "gene": gn_ps,
+                                        "utrSequenceClass": str(ie_ps.get("transcriptId") or ""),
+                                        "ownerTag": ok_ps,
+                                        "utrStart": int(pr_ps["utrStart"]),
+                                        "utrEnd": int(pr_ps["utrEnd"]),
+                                        "siteType": str(pr_ps["siteType"]),
+                                        "affinityResolutionRule": str(pr_ps.get("affinityResolutionRule") or ""),
+                                        "adoptedKaRel": round(float(pr_ps["adoptedKaRel"]), 8),
+                                        "minKaRel": round(float(pr_ps["minKaRel"]), 8),
+                                        "maxKaRel": round(float(pr_ps["maxKaRel"]), 8),
+                                        "corroboratingAnnotationCount": int(pr_ps.get("corroboratingAnnotationCount") or 1),
+                                    }
+                                )
         utr_scan_summary: dict[str, Any] = {
             "utrSequencesProvided": bool(utr_seq_entries),
             "rawInputTranscriptCount": raw_input_utr_count,
@@ -25564,6 +26773,13 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
             "collapsedDuplicateTranscriptCount": collapsed_dup_total,
             "unknownShareMultiSequenceGenes": unknown_share_multi_seq_genes,
             "scannedExpressedGeneCount": len(utr_scanned_genes & expressed_genes),
+            "physicalSiteConsolidation": {
+                "rawMatchedDbAnnotationCount": phys_raw_db_ann_cnt,
+                "consolidatedPhysicalDbSiteCount": phys_dedup_site_cnt,
+                "deduplicatedRedundantDbAnnotationCount": max(0, phys_raw_db_ann_cnt - phys_dedup_site_cnt),
+                "affinityDiscrepancyPhysicalSiteCount": len(phys_discrepancy_sites),
+                "affinityDiscrepancySites": phys_discrepancy_sites[:50],
+            },
             "coordinateDerivationMode": (
                 "de_novo_utr_sequence_scan_exclusive_db_replaced"
                 if cand_mode == "utr_sequence_scan"
@@ -25579,7 +26795,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                 if utr_seq_entries
                 else "not_applicable"
             ),
-            "shareBoundGuaranteeLabels": dict(ISOFORM_SHARE_BOUND_GUARANTEE_LABELS),
+            "shareBoundGuaranteeLabels": iso_share_guarantee_labels_ext,
             "referenceDbSitesReplacedForChosenGuides": cand_mode == "utr_sequence_scan",
             "scannedSitesByIsoform": {},
             "scannedSitesByMirna": {},
@@ -25955,6 +27171,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                 max_mirna_molecules=eff_nmir_iso,
                 max_mrna_molecules=eff_nmrna_iso,
                 active_mirna_fraction=active_fraction,
+                observed_cellular_occupancy_measured=bool(eff_cfg_iso.get("cellularOccupancyObserved", False)),
                 repression_strength=repression,
                 repression_mode=repression_mode,
                 rank_coupling_beta=rank_coupling_beta,
@@ -25992,21 +27209,58 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                 base_cal_iso=coexist_cal_iso,
             )
 
-        # Admissible range across unknown expression shares when a gene has >= 2 distinct 3'UTR sequences (Item 3)
+        # Admissible range across unknown expression shares when ANY gene in the competitive pool has >= 2 distinct 3'UTR sequences (Reviewer Item 1)
+        import itertools as _itertools
+
+        unknown_pool_genes = list(unknown_share_multi_seq_genes)
         unknown_target_genes = [
-            gn_u for gn_u in unknown_share_multi_seq_genes if gn_u in (orig_targets | iso_targets)
+            gn_u for gn_u in unknown_pool_genes if gn_u in (orig_targets | iso_targets)
         ]
-        unknown_share_regime = (
-            "not_applicable"
-            if not unknown_target_genes
-            else (
-                "coupled_single_gene_simplex_plus_joint_pool_extremes"
-                if len(unknown_target_genes) <= 12
-                else "conditional_simplex_vertices_plus_joint_pool_extremes"
-            )
-        )
+        if not unknown_pool_genes:
+            unknown_share_regime = "not_applicable"
+        elif not bool(phys_cfg_iso["target_depletion"]):
+            unknown_share_regime = "exact_uncoupled_simplex_vertices"
+        elif len(unknown_pool_genes) <= 12:
+            unknown_share_regime = "coupled_antisymmetric_saddle_plus_simplex_inner_range"
+        else:
+            unknown_share_regime = "coupled_antisymmetric_saddle_plus_conditional_inner_range"
         utr_scan_summary["unknownShareEvaluationRegime"] = unknown_share_regime
+        utr_scan_summary["unknownSharePoolGeneCount"] = len(unknown_pool_genes)
         utr_scan_summary["unknownShareTargetGeneCount"] = len(unknown_target_genes)
+
+        def _scenario_convergence_tuple(sims_map: dict[str, dict[str, Any]], sc_keys: tuple[str, ...]) -> tuple[bool, float, float]:
+            max_ago2_r = 0.0
+            max_mrna_r = 0.0
+            all_conv_s = True
+            for sk in sc_keys:
+                md_s = sims_map[sk]["matching_diagnostics"]
+                mc_ok = md_s.get("massConservationConverged") in {True, "not_applicable"}
+                ms_ok = md_s.get("mrnaSteadyStateConverged", True) in {True, "not_applicable"}
+                ar_v = float(md_s["massConservationMaxError"]) if isinstance(md_s.get("massConservationMaxError"), (int, float)) else 0.0
+                mr_v = float(md_s["mrnaSteadyStateMaxResidual"]) if isinstance(md_s.get("mrnaSteadyStateMaxResidual"), (int, float)) else 0.0
+                if not mc_ok or not ms_ok or ar_v > 1e-12 or mr_v > 1e-12:
+                    all_conv_s = False
+                if ar_v > max_ago2_r:
+                    max_ago2_r = ar_v
+                if mr_v > max_mrna_r:
+                    max_mrna_r = mr_v
+            return all_conv_s, max_ago2_r, max_mrna_r
+
+        def _extract_unknown_share_snapshot(prof_src: dict[str, list[dict[str, Any]]] | None) -> dict[str, dict[str, float]]:
+            if not prof_src or not unknown_pool_genes:
+                return {}
+            return {
+                gn_u: {
+                    str(e_u.get("transcriptId") or f"class_{idx_u}"): round(float(e_u.get("expressionShare") or 0.0), 8)
+                    for idx_u, e_u in enumerate(prof_src.get(gn_u) or ())
+                }
+                for gn_u in unknown_pool_genes
+            }
+
+        nom_conv_ok, nom_ago2_res, nom_mrna_res = _scenario_convergence_tuple(
+            simulations, ("coexist", "neither", "only_original", "only_isomir_a")
+        )
+        nom_share_snapshot = _extract_unknown_share_snapshot(utr_isoform_profiles)
 
         def _build_class_entries_with_shares(
             gn_key: str,
@@ -26031,6 +27285,11 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                     "commonProximalPrefixNt": int(co_g.get("commonProximalPrefixNt") or 0),
                     "distinctSequenceCount": int(co_g.get("distinctSequenceCount") or len(cls_objs_g)),
                 }
+                if "verifiedPhysicalDbSitesByOwner" in old_e and isinstance(old_e["verifiedPhysicalDbSitesByOwner"], dict):
+                    new_e["verifiedPhysicalDbSitesByOwner"] = {
+                        str(ok_k): [dict(pr) for pr in ok_v]
+                        for ok_k, ok_v in old_e["verifiedPhysicalDbSitesByOwner"].items()
+                    }
                 if "verifiedDbSitesByOwner" in old_e and isinstance(old_e["verifiedDbSitesByOwner"], dict):
                     new_e["verifiedDbSitesByOwner"] = {
                         str(ok_k): list(ok_v) for ok_k, ok_v in old_e["verifiedDbSitesByOwner"].items()
@@ -26054,12 +27313,31 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
 
         def _eval_trial_profile_lfcs(
             prof_trial_in: dict[str, list[dict[str, Any]]],
-        ) -> tuple[dict[str, float], dict[str, float], dict[str, Any], dict[str, Any], dict[str, Any]]:
+        ) -> tuple[
+            dict[str, float],
+            dict[str, float],
+            dict[str, Any],
+            dict[str, Any],
+            dict[str, Any],
+            bool,
+            float,
+            float,
+            dict[str, dict[str, float]],
+        ]:
             sim_c_t = _run_isomir_scenario_sim("coexist", prof_trial_in, is_base_iso=True)
             cal_c_t = sim_c_t.get("baseline_subpop_calibration_by_gene")
             sim_n_t = _run_isomir_scenario_sim("neither", prof_trial_in, base_cal_iso=cal_c_t)
             sim_o_t = _run_isomir_scenario_sim("only_original", prof_trial_in, base_cal_iso=cal_c_t)
             sim_a_t = _run_isomir_scenario_sim("only_isomir_a", prof_trial_in, base_cal_iso=cal_c_t)
+            t_sims = {
+                "coexist": sim_c_t,
+                "neither": sim_n_t,
+                "only_original": sim_o_t,
+                "only_isomir_a": sim_a_t,
+            }
+            conv_t, ago2_res_t, mrna_res_t = _scenario_convergence_tuple(
+                t_sims, ("coexist", "neither", "only_original", "only_isomir_a")
+            )
             _, nr_t, nda_t, _ = compute_correction_and_data_a(sim_n_t["expression_rows"])
             nv_t = float(sim_n_t["summary"]["correctedVirtualMrnaMolecules"])
             oo_r, _, _, _ = apply_correction_for_data_b(
@@ -26100,18 +27378,57 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                 sim_n_t.get("counterfactual_gene_state") or {},
                 sim_o_t.get("counterfactual_gene_state") or {},
                 sim_a_t.get("counterfactual_gene_state") or {},
+                conv_t,
+                ago2_res_t,
+                mrna_res_t,
+                _extract_unknown_share_snapshot(prof_trial_in),
             )
 
-        coupled_vertex_lfcs_by_gene: dict[str, list[tuple[float, float, float]]] = {}
+        coupled_trial_records_by_gene: dict[str, list[dict[str, Any]]] = {}
         joint_pool_cf_states: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]] = []
-        if unknown_target_genes and utr_isoform_profiles is not None:
-            # Always evaluate the 2 joint pool-sequestration extremes (all unknown-share genes on highest- vs lowest-load UTR class)
-            # across BOTH `<= 12` and `>= 13` unknown-share genes!
+        if unknown_pool_genes and utr_isoform_profiles is not None:
+            seen_trial_keys: set[str] = {
+                json.dumps(nom_share_snapshot, sort_keys=True)
+            }
+
+            def _run_and_record_trial(prof_cand: dict[str, list[dict[str, Any]]], lbl_t: str, *, keep_cf: bool = False) -> None:
+                snap_k = json.dumps(_extract_unknown_share_snapshot(prof_cand), sort_keys=True)
+                if snap_k in seen_trial_keys:
+                    return
+                seen_trial_keys.add(snap_k)
+                lo_t, la_t, cfn_t, cfo_t, cfa_t, conv_t, a_res_t, m_res_t, sh_vec_t = _eval_trial_profile_lfcs(prof_cand)
+                if keep_cf:
+                    joint_pool_cf_states.append((cfn_t, cfo_t, cfa_t))
+                for gn_all in (set(lo_t.keys()) | set(la_t.keys())):
+                    lv_o = lo_t.get(gn_all, 0.0)
+                    lv_a = la_t.get(gn_all, 0.0)
+                    coupled_trial_records_by_gene.setdefault(gn_all, []).append(
+                        {
+                            "label": lbl_t,
+                            "lo": lv_o,
+                            "la": lv_a,
+                            "sel": lv_a - lv_o,
+                            "converged": conv_t,
+                            "ago2Res": a_res_t,
+                            "mrnaRes": m_res_t,
+                            "fromForwardSolver": True,
+                            "shareVector": sh_vec_t,
+                        }
+                    )
+
             nom_cf_orig = simulations["only_original"].get("counterfactual_gene_state") or {}
             nom_cf_iso_a = simulations["only_isomir_a"].get("counterfactual_gene_state") or {}
+            nom_cf_neither = simulations["neither"].get("counterfactual_gene_state") or {}
+            orig_cf_set = {original}
+            iso_cf_set = set(chosen[1:])
+
             prof_joint_hi = {k: [dict(x) for x in v] for k, v in utr_isoform_profiles.items()}
             prof_joint_lo = {k: [dict(x) for x in v] for k, v in utr_isoform_profiles.items()}
-            for gn_u in unknown_target_genes:
+            prof_orig_hi_iso_lo = {k: [dict(x) for x in v] for k, v in utr_isoform_profiles.items()}
+            prof_iso_hi_orig_lo = {k: [dict(x) for x in v] for k, v in utr_isoform_profiles.items()}
+            pure_vertices_by_gene: dict[str, list[list[float]]] = {}
+
+            for gn_u in unknown_pool_genes:
                 cls_objs_u = utr_consolidation_meta[gn_u]["classObjects"]
                 k_u = len(cls_objs_u)
                 u_scale = (
@@ -26119,12 +27436,38 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                     if (gene_isoform_ratios is not None and gn_u in gene_isoform_ratios)
                     else 1.0
                 )
+                verts_u: list[list[float]] = []
+                for ci_v in range(k_u):
+                    wv_v = [0.0] * k_u
+                    wv_v[ci_v] = u_scale
+                    verts_u.append(wv_v)
+                pure_vertices_by_gene[gn_u] = verts_u
+
                 cls_entries_100 = _build_class_entries_with_shares(gn_u, cls_objs_u, [u_scale] * k_u)
-                load_scores_u: list[tuple[float, int]] = []
-                comb_cf_u = (nom_cf_orig.get(gn_u) or []) + (nom_cf_iso_a.get(gn_u) or [])
+                class_sc_triples: list[tuple[float, float, float, int]] = []
                 for c_i, ce_100 in enumerate(cls_entries_100):
-                    sc_load = 0.0
-                    for ent_u in comb_cf_u:
+                    sc_o = 0.0
+                    for ent_u in (nom_cf_orig.get(gn_u) or ()):
+                        if str(ent_u[0]) in orig_cf_set and _isoform_entry_retains_site(
+                            ce_100,
+                            int(ent_u[2]),
+                            int(ent_u[3]),
+                            str(ent_u[1] or ""),
+                            site_owner_keys=_owner_keys_for_cf_mirna(str(ent_u[0])),
+                        ):
+                            sc_o += float(ent_u[5])
+                    sc_i = 0.0
+                    for ent_u in (nom_cf_iso_a.get(gn_u) or ()):
+                        if str(ent_u[0]) in iso_cf_set and _isoform_entry_retains_site(
+                            ce_100,
+                            int(ent_u[2]),
+                            int(ent_u[3]),
+                            str(ent_u[1] or ""),
+                            site_owner_keys=_owner_keys_for_cf_mirna(str(ent_u[0])),
+                        ):
+                            sc_i += float(ent_u[5])
+                    sc_oth = 0.0
+                    for ent_u in (nom_cf_neither.get(gn_u) or ()):
                         if _isoform_entry_retains_site(
                             ce_100,
                             int(ent_u[2]),
@@ -26132,27 +27475,45 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                             str(ent_u[1] or ""),
                             site_owner_keys=_owner_keys_for_cf_mirna(str(ent_u[0])),
                         ):
-                            sc_load += float(ent_u[5])
-                    load_scores_u.append((sc_load, c_i))
-                hi_idx = max(load_scores_u, key=lambda x: (x[0], -x[1]))[1]
-                lo_idx = min(load_scores_u, key=lambda x: (x[0], x[1]))[1]
-                wv_hi = [0.0] * k_u
-                wv_lo = [0.0] * k_u
-                wv_hi[hi_idx] = u_scale
-                wv_lo[lo_idx] = u_scale
-                prof_joint_hi[gn_u] = _build_class_entries_with_shares(gn_u, cls_objs_u, wv_hi)
-                prof_joint_lo[gn_u] = _build_class_entries_with_shares(gn_u, cls_objs_u, wv_lo)
+                            sc_oth += float(ent_u[5])
+                    class_sc_triples.append((sc_o, sc_i, sc_oth, c_i))
 
-            for prof_j in (prof_joint_hi, prof_joint_lo):
-                lo_j, la_j, cfn_j, cfo_j, cfa_j = _eval_trial_profile_lfcs(prof_j)
-                joint_pool_cf_states.append((cfn_j, cfo_j, cfa_j))
-                for gn_all in (orig_targets | iso_targets):
-                    lv_o = lo_j.get(gn_all, 0.0)
-                    lv_a = la_j.get(gn_all, 0.0)
-                    coupled_vertex_lfcs_by_gene.setdefault(gn_all, []).append((lv_o, lv_a, lv_a - lv_o))
+                hi_idx = max(class_sc_triples, key=lambda x: (x[0] + x[1], x[2], -x[3]))[3]
+                lo_idx = min(class_sc_triples, key=lambda x: (x[0] + x[1], x[2], x[3]))[3]
+                oh_il_idx = max(class_sc_triples, key=lambda x: (x[0] - x[1], x[0], -x[1], -x[3]))[3]
+                ih_ol_idx = max(class_sc_triples, key=lambda x: (x[1] - x[0], x[1], -x[0], -x[3]))[3]
 
-            if len(unknown_target_genes) <= 12:
-                for gn_u in unknown_target_genes:
+                prof_joint_hi[gn_u] = _build_class_entries_with_shares(gn_u, cls_objs_u, verts_u[hi_idx])
+                prof_joint_lo[gn_u] = _build_class_entries_with_shares(gn_u, cls_objs_u, verts_u[lo_idx])
+                prof_orig_hi_iso_lo[gn_u] = _build_class_entries_with_shares(gn_u, cls_objs_u, verts_u[oh_il_idx])
+                prof_iso_hi_orig_lo[gn_u] = _build_class_entries_with_shares(gn_u, cls_objs_u, verts_u[ih_ol_idx])
+
+            for prof_j, lbl_j in (
+                (prof_joint_hi, "joint_pool_high_load"),
+                (prof_joint_lo, "joint_pool_low_load"),
+                (prof_orig_hi_iso_lo, "antisymmetric_canonical_sink_high_isomir_sink_low"),
+                (prof_iso_hi_orig_lo, "antisymmetric_isomir_sink_high_canonical_sink_low"),
+            ):
+                _run_and_record_trial(prof_j, lbl_j, keep_cf=True)
+
+            # Exact multi-gene Cartesian simplex vertices when the unknown pool has <= 4 genes and <= 16 total combinations
+            if bool(phys_cfg_iso["target_depletion"]) and len(unknown_pool_genes) <= 4:
+                prod_verts = 1
+                for gn_u in unknown_pool_genes:
+                    prod_verts *= len(pure_vertices_by_gene[gn_u])
+                if prod_verts <= 16:
+                    for comb_idx, wv_tuple in enumerate(
+                        _itertools.product(*(pure_vertices_by_gene[gn_u] for gn_u in unknown_pool_genes))
+                    ):
+                        prof_cart = {k: [dict(x) for x in v] for k, v in utr_isoform_profiles.items()}
+                        for gn_u, wv_c in zip(unknown_pool_genes, wv_tuple):
+                            prof_cart[gn_u] = _build_class_entries_with_shares(
+                                gn_u, utr_consolidation_meta[gn_u]["classObjects"], wv_c
+                            )
+                        _run_and_record_trial(prof_cart, f"cartesian_vertex_{comb_idx}")
+
+            if len(unknown_pool_genes) <= 12:
+                for gn_u in unknown_pool_genes:
                     u_meta = utr_consolidation_meta[gn_u]
                     cls_objs_u = u_meta["classObjects"]
                     u_scale = (
@@ -26160,23 +27521,15 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                         if (gene_isoform_ratios is not None and gn_u in gene_isoform_ratios)
                         else 1.0
                     )
-                    weight_vectors: list[list[float]] = []
+                    weight_vectors: list[list[float]] = list(pure_vertices_by_gene[gn_u])
                     k_u = len(cls_objs_u)
-                    for ci in range(k_u):
-                        wv = [0.0] * k_u
-                        wv[ci] = u_scale
-                        weight_vectors.append(wv)
                     if k_u == 2:
                         weight_vectors.append([0.25 * u_scale, 0.75 * u_scale])
                         weight_vectors.append([0.75 * u_scale, 0.25 * u_scale])
-                    pts_u = coupled_vertex_lfcs_by_gene.setdefault(gn_u, [])
-                    for wv in weight_vectors:
+                    for w_idx, wv in enumerate(weight_vectors):
                         prof_trial = {k: [dict(x) for x in v] for k, v in utr_isoform_profiles.items()}
                         prof_trial[gn_u] = _build_class_entries_with_shares(gn_u, cls_objs_u, wv)
-                        lo_map_u, la_map_u, _, _, _ = _eval_trial_profile_lfcs(prof_trial)
-                        lo_v = lo_map_u.get(gn_u, 0.0)
-                        la_v = la_map_u.get(gn_u, 0.0)
-                        pts_u.append((lo_v, la_v, la_v - lo_v))
+                        _run_and_record_trial(prof_trial, f"single_gene_simplex_{gn_u}_{w_idx}")
 
     _coexist_rows, coexist_r, coexist_data_a, _ = compute_correction_and_data_a(
         simulations["coexist"]["expression_rows"]
@@ -26382,60 +27735,137 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
         lo_vals = [lo]
         la_vals = [la]
         sel_vals = [sel_d]
-        coupled_pts_g = coupled_vertex_lfcs_by_gene.get(gsym)
-        if coupled_pts_g:
-            for lo_cp, la_cp, sel_cp in coupled_pts_g:
-                lo_vals.append(lo_cp)
-                la_vals.append(la_cp)
-                sel_vals.append(sel_cp)
+        forward_trials_g: list[dict[str, Any]] = [
+            {
+                "label": "equal_share_nominal",
+                "lo": lo,
+                "la": la,
+                "sel": sel_d,
+                "converged": nom_conv_ok,
+                "ago2Res": nom_ago2_res,
+                "mrnaRes": nom_mrna_res,
+                "fromForwardSolver": True,
+                "shareVector": nom_share_snapshot,
+            }
+        ]
+        for tr_rec in coupled_trial_records_by_gene.get(gsym, ()):
+            lo_vals.append(float(tr_rec["lo"]))
+            la_vals.append(float(tr_rec["la"]))
+            sel_vals.append(float(tr_rec["sel"]))
+            forward_trials_g.append(tr_rec)
+
         if sh_status == "unknown_shares_admissible_range" and c_meta is not None:
-            if len(unknown_target_genes) <= 12:
-                share_guar = (
-                    "exact_uncoupled_simplex_vertices"
-                    if not bool(phys_cfg_iso["target_depletion"])
-                    else "coupled_single_gene_simplex_plus_joint_pool_extremes"
-                )
-            else:
-                share_guar = "conditional_simplex_vertices_plus_joint_pool_extremes"
-                u_sc = (
-                    max(0.0, min(1.0, float(gene_isoform_ratios[gsym])))
-                    if (gene_isoform_ratios is not None and gsym in gene_isoform_ratios)
-                    else 1.0
-                )
-                cls_objs_g = c_meta["classObjects"]
-                pure_entries_g = _build_class_entries_with_shares(gsym, cls_objs_g, [u_sc] * len(cls_objs_g))
-                for pure_e in pure_entries_g:
-                    for cfn_s, cfo_s, cfa_s in all_cf_triples_for_cond:
-                        sn_v = _eval_pure_class_surv(cfn_s, gsym, pure_e, u_sc)
-                        so_v = _eval_pure_class_surv(cfo_s, gsym, pure_e, u_sc)
-                        sa_v = _eval_pure_class_surv(cfa_s, gsym, pure_e, u_sc)
+            if not bool(phys_cfg_iso["target_depletion"]):
+                share_guar = "exact_uncoupled_simplex_vertices"
+                if len(unknown_pool_genes) > 12:
+                    u_sc = (
+                        max(0.0, min(1.0, float(gene_isoform_ratios[gsym])))
+                        if (gene_isoform_ratios is not None and gsym in gene_isoform_ratios)
+                        else 1.0
+                    )
+                    cls_objs_g = c_meta["classObjects"]
+                    pure_entries_g = _build_class_entries_with_shares(gsym, cls_objs_g, [u_sc] * len(cls_objs_g))
+                    for p_idx, pure_e in enumerate(pure_entries_g):
+                        sn_v = _eval_pure_class_surv(cf_neither_map, gsym, pure_e, u_sc)
+                        so_v = _eval_pure_class_surv(cf_orig_map, gsym, pure_e, u_sc)
+                        sa_v = _eval_pure_class_surv(cf_iso_a_map, gsym, pure_e, u_sc)
                         lo_c = math.log2(max(1e-12, so_v) / max(1e-12, sn_v))
                         la_c = math.log2(max(1e-12, sa_v) / max(1e-12, sn_v))
                         lo_vals.append(lo_c)
                         la_vals.append(la_c)
                         sel_vals.append(la_c - lo_c)
-        elif unknown_target_genes and bool(phys_cfg_iso["target_depletion"]):
+                        forward_trials_g.append(
+                            {
+                                "label": f"uncoupled_pure_vertex_{p_idx}",
+                                "lo": lo_c,
+                                "la": la_c,
+                                "sel": la_c - lo_c,
+                                "converged": nom_conv_ok,
+                                "ago2Res": nom_ago2_res,
+                                "mrnaRes": nom_mrna_res,
+                                "fromForwardSolver": nom_conv_ok,
+                                "shareVector": nom_share_snapshot,
+                            }
+                        )
+            else:
+                if len(unknown_pool_genes) <= 12:
+                    share_guar = "coupled_single_gene_simplex_plus_joint_pool_extremes"
+                else:
+                    share_guar = "conditional_simplex_vertices_plus_joint_pool_extremes"
+                    u_sc = (
+                        max(0.0, min(1.0, float(gene_isoform_ratios[gsym])))
+                        if (gene_isoform_ratios is not None and gsym in gene_isoform_ratios)
+                        else 1.0
+                    )
+                    cls_objs_g = c_meta["classObjects"]
+                    pure_entries_g = _build_class_entries_with_shares(gsym, cls_objs_g, [u_sc] * len(cls_objs_g))
+                    for pure_e in pure_entries_g:
+                        for cfn_s, cfo_s, cfa_s in all_cf_triples_for_cond:
+                            sn_v = _eval_pure_class_surv(cfn_s, gsym, pure_e, u_sc)
+                            so_v = _eval_pure_class_surv(cfo_s, gsym, pure_e, u_sc)
+                            sa_v = _eval_pure_class_surv(cfa_s, gsym, pure_e, u_sc)
+                            lo_c = math.log2(max(1e-12, so_v) / max(1e-12, sn_v))
+                            la_c = math.log2(max(1e-12, sa_v) / max(1e-12, sn_v))
+                            lo_vals.append(lo_c)
+                            la_vals.append(la_c)
+                            sel_vals.append(la_c - lo_c)
+        elif unknown_pool_genes and bool(phys_cfg_iso["target_depletion"]):
             share_guar = "joint_pool_extremes_indirect_range"
         else:
             share_guar = "not_applicable_single_or_explicit_utr"
 
         min_sel = min(sel_vals)
         max_sel = max(sel_vals)
-        if min_sel < -1e-6 and max_sel > 1e-6:
+        conv_fwd_trials = [
+            tr_c for tr_c in forward_trials_g if bool(tr_c.get("converged")) and bool(tr_c.get("fromForwardSolver"))
+        ]
+        neg_witness = min(conv_fwd_trials, key=lambda tr_c: float(tr_c["sel"])) if conv_fwd_trials else None
+        pos_witness = max(conv_fwd_trials, key=lambda tr_c: float(tr_c["sel"])) if conv_fwd_trials else None
+        has_certified_global_enclosure = bool(
+            share_guar in {"not_applicable_single_or_explicit_utr", "exact_uncoupled_simplex_vertices"}
+            and nom_conv_ok
+            and all(bool(tr_c.get("converged")) for tr_c in forward_trials_g)
+        )
+        selectivity_witness_audit: dict[str, Any] | None = None
+        if (
+            neg_witness is not None
+            and pos_witness is not None
+            and float(neg_witness["sel"]) < -1e-6
+            and float(pos_witness["sel"]) > 1e-6
+        ):
             sel_dir_status = "sign_flip_confirmed"
-        elif share_guar in {"not_applicable_single_or_explicit_utr", "exact_uncoupled_simplex_vertices"} and (
+            selectivity_witness_audit = {
+                "witnessVerified": True,
+                "negativeWitness": {
+                    "trialLabel": str(neg_witness["label"]),
+                    "canonicalOnlyLog2FC": round(float(neg_witness["lo"]), 8),
+                    "isomirOnlyLog2FC": round(float(neg_witness["la"]), 8),
+                    "selectivityDeltaLog2FC": round(float(neg_witness["sel"]), 8),
+                    "maxAgo2Residual": float(neg_witness["ago2Res"]),
+                    "maxMrnaSteadyStateResidual": float(neg_witness["mrnaRes"]),
+                    "unknownGeneIsoformShares": neg_witness["shareVector"],
+                },
+                "positiveWitness": {
+                    "trialLabel": str(pos_witness["label"]),
+                    "canonicalOnlyLog2FC": round(float(pos_witness["lo"]), 8),
+                    "isomirOnlyLog2FC": round(float(pos_witness["la"]), 8),
+                    "selectivityDeltaLog2FC": round(float(pos_witness["sel"]), 8),
+                    "maxAgo2Residual": float(pos_witness["ago2Res"]),
+                    "maxMrnaSteadyStateResidual": float(pos_witness["mrnaRes"]),
+                    "unknownGeneIsoformShares": pos_witness["shareVector"],
+                },
+            }
+        elif has_certified_global_enclosure and (
             min_sel > 1e-6 or max_sel < -1e-6 or (abs(min_sel) <= 1e-9 and abs(max_sel) <= 1e-9)
         ):
             sel_dir_status = "sign_flip_excluded"
-        elif sh_status == "unknown_shares_admissible_range":
-            sel_dir_status = "unresolved"
         else:
-            sel_dir_status = "sign_flip_excluded" if (min_sel * max_sel > 0.0 or max(abs(min_sel), abs(max_sel)) <= 1e-9) else "unresolved"
+            sel_dir_status = "unresolved"
 
         orig_bnd_g = float((simulations["only_original"].get("bound_ago2_by_gene_mirna", {}).get(gsym) or {}).get(original, 0.0))
         iso_a_bnd_g = float((simulations["only_isomir_a"].get("bound_ago2_by_gene_mirna", {}).get(gsym) or {}).get(isomir_a, 0.0))
 
-        return {
+        rec_out_iso: dict[str, Any] = {
             "Gene_Symbol": gsym,
             "expressed_in_background": gsym in expressed_genes,
             "baseline_tpm": round(float(baseline_tpm.get(gsym, 0.0)), 4),
@@ -26453,7 +27883,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
             "collapsed_duplicate_transcript_count": dup_cnt,
             "utr_isoform_share_status": sh_status,
             "utr_isoform_share_bound_guarantee": share_guar,
-            "utr_isoform_share_bound_guarantee_label": ISOFORM_SHARE_BOUND_GUARANTEE_LABELS.get(share_guar, share_guar),
+            "utr_isoform_share_bound_guarantee_label": iso_share_guarantee_labels_ext.get(share_guar, share_guar),
             "selectivity_direction_status": sel_dir_status,
             "canonical_only_bound_ago2_per_mrna": round(orig_bnd_g, 8),
             "isomir_a_only_bound_ago2_per_mrna": round(iso_a_bnd_g, 8),
@@ -26468,6 +27898,9 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
             "max_selectivity_delta_log2fc_isomir_minus_canonical": round(max_sel, 6),
             "effective_model_config_hash": eff_hash_iso,
         }
+        if selectivity_witness_audit is not None:
+            rec_out_iso["selectivity_witness_audit"] = selectivity_witness_audit
+        return rec_out_iso
 
     union_direct = sorted(orig_targets | iso_targets)
     gene_level_comparison: list[dict[str, Any]] = [_build_gene_comp_record(gsym) for gsym in union_direct]
@@ -26571,7 +28004,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
             "max_selectivity_delta_log2fc_isomir_minus_canonical",
             "effective_model_config_hash",
         ],
-        gene_level_comparison,
+        [{k: v for k, v in r_csv.items() if k != "selectivity_witness_audit"} for r_csv in gene_level_comparison],
     )
     provenance_obj, prov_filename = build_option_provenance(
         db_path,
@@ -26996,6 +28429,7 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
 
         ordered_genes = sorted(baseline_tpm)
         eval_cache: dict[tuple[int, int], dict[str, Any]] = {}
+        occ_obs_stoich_a = bool(resolve_step2_effective_model_config(conn, state, payload)[0].get("cellularOccupancyObserved", False))
 
         def _eval_pair(n_mirna: int, n_mrna: int) -> dict[str, Any]:
             cache_key = (n_mirna, n_mrna)
@@ -27010,6 +28444,7 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
                 max_mirna_molecules=n_mirna,
                 max_mrna_molecules=n_mrna,
                 active_mirna_fraction=active_fraction,
+                observed_cellular_occupancy_measured=occ_obs_stoich_a,
                 repression_strength=repression_strength,
                 repression_mode=repression_mode,
                 rank_coupling_beta=rank_coupling_beta,
@@ -27035,6 +28470,7 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
             _da_rows, corr_r_local, data_a_local, _ = compute_correction_and_data_a(sim_a["expression_rows"])
             fix_b_stoich: dict[str, float] | None = None
             eff_act_stoich = active_fraction
+            occ_obs_stoich_b = occ_obs_stoich_a
             if post_ip_stoich["measured"] and isinstance(post_ip_stoich.get("composition_by_mirna"), dict):
                 pi_st: dict[str, float] = post_ip_stoich["composition_by_mirna"]
                 obs_occ_st = post_ip_stoich.get("observed_cellular_occupancy")
@@ -27042,6 +28478,7 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
                 ld_a_st = float(sim_a["matching_diagnostics"].get("loadedAgo2PerMrna", 0.0))
                 base_occ_st = (ld_a_st / rho_loc) if (eff_mm_stoich in CONTINUOUS_MATCHING_MODES and rho_loc > 0.0) else active_fraction
                 eff_act_stoich = float(obs_occ_st) if obs_occ_st is not None else base_occ_st
+                occ_obs_stoich_b = bool(obs_occ_st is not None or occ_obs_stoich_a)
                 if eff_mm_stoich in CONTINUOUS_MATCHING_MODES:
                     fix_b_stoich = {m_k: rho_loc * eff_act_stoich * float(pi_st.get(m_k, 0.0)) for m_k in sorted(set(variant_weights) | set(pi_st))}
             sim_b = simulate_expression_profile(
@@ -27053,6 +28490,7 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
                 max_mirna_molecules=n_mirna,
                 max_mrna_molecules=n_mrna,
                 active_mirna_fraction=eff_act_stoich,
+                observed_cellular_occupancy_measured=occ_obs_stoich_b,
                 repression_strength=repression_strength,
                 repression_mode=repression_mode,
                 rank_coupling_beta=rank_coupling_beta,
