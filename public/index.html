@@ -6,7 +6,7 @@
     <title>MiRAGE:MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</title>
     <meta
       name="description"
-      content="MiRAGE v1.12.0 — Stoichiometric AGO2-RISC Competition, Reverse Seed-Family Inference, and 5' isomiR Targetome Analysis with miRBase and TargetScanHuman 8.0."
+      content="MiRAGE v1.13.0 — Stoichiometric AGO2-RISC Competition, Reverse Seed-Family Inference, and 5' isomiR Targetome Analysis with miRBase and TargetScanHuman 8.0."
     />
     <link rel="stylesheet" href="/styles.css" />
   </head>
@@ -26,7 +26,7 @@
         <div>
           <div class="brand-title-row">
             <h1>MiRAGE</h1>
-            <span class="version-pill" id="versionPill">v1.12.0</span>
+            <span class="version-pill" id="versionPill">v1.13.0</span>
           </div>
           <p class="tool-expansion">MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</p>
         </div>
@@ -204,7 +204,7 @@
               <span>計算条件プリセット（課題別選択・1クリック再現）</span>
               <select id="presetProfileSelect" name="presetProfile">
                 <option value="discrete_stable_da" selected>離散1:1安定マッチング設定 (Stable DA · 稼働AGO2 50% · 12,000:250,000)</option>
-                <option value="paper_benchmark_v1_12">完全機構モデル基準設定 (Continuous Langmuir · 装填競合ON＋標的減衰ON · 反実仮想帰属)</option>
+                <option value="paper_benchmark_v1_13">完全機構モデル基準設定 (Continuous Langmuir · 装填競合ON＋標的減衰ON · 反実仮想帰属)</option>
                 <option value="upregulation_top20_loading_only">課題別推奨：急性上昇Top20候補抽出 (装填競合のみ · 標的結合減衰OFF)</option>
                 <option value="direct_repression_depletion_only">課題別推奨：直接抑制順位付け (標的結合減衰のみ · 装填競合OFF)</option>
                 <option value="custom">カスタム設定</option>
@@ -239,7 +239,7 @@
               </label>
 
               <p class="field-hint full-span" id="continuousModelNote" hidden>
-                ※連続平衡ソルバーではガイド別生化学KDと転写産物別残存率の線形合算（biochemical_kd_transcript_linear_survival）が自動適用され、離散モデル専用のβ・Hill・プール離散化方式は非適用です。稼働AGO2 100%指定時は飽和装填定数の定義域により実効92%で計算されます。
+                ※連続平衡ソルバーではガイド別生化学KDと転写産物別残存率の線形合算（biochemical_kd_transcript_linear_survival）が自動適用され、離散モデル専用のβ・Hill・プール離散化方式は非適用です。未測定時の稼働AGO2既定上限は92%であり、AGO2-IP実測装填率の指定時はA/B共通の対称経路で処理されます。
               </p>
 
               <label id="siteOverlapWrap" hidden>
@@ -528,6 +528,13 @@
                     <input id="postAgo2IpReplicateCount" type="number" min="1" step="1" value="1" />
                   </label>
                   <label>
+                    <span>複数列の集約区分</span>
+                    <select id="postAgo2IpReplicateAggregationMode">
+                      <option value="biological_replicates" selected>生物学的反復 (各列正規化後に等重み平均・深度不変)</option>
+                      <option value="technical_pool">同一試料の技術的プール (生リード合算)</option>
+                    </select>
+                  </label>
+                  <label>
                     <span>測定分母の範囲</span>
                     <select id="postAgo2IpDenominatorScope">
                       <option value="all_sequenced_ago2_guides" selected>シーケンスされた全AGO2ガイド (正規化組成)</option>
@@ -703,11 +710,19 @@
             </div>
 
             <div class="form-grid compact-top-gap">
-              <label class="full-span">
+              <label>
                 <span>追加データ：標的スコア評価集合 (3′UTRアイソフォーム有効率との連動)</span>
                 <select id="reverseTargetScoreScope">
                   <option value="auto" selected>試料別有効標的スコアを優先適用 (Step 1 追加データ連動)</option>
                   <option value="reference_db_unadjusted">参照DB標準スコア全体で評価 (試料別利用率未補正)</option>
+                </select>
+              </label>
+              <label>
+                <span>摂動の時間軸スコープ (適用範囲明示)</span>
+                <select id="reversePerturbationTimeframe">
+                  <option value="acute" selected>急性摂動・一過性変動 (主要検証範囲: 単一ドライバー順位付け)</option>
+                  <option value="chronic">慢性KO・定常状態 (2次転写リモデリング支配域・注意表示)</option>
+                  <option value="unknown">未指定・探索的評価</option>
                 </select>
               </label>
             </div>
@@ -858,6 +873,11 @@
     </main>
 
     <footer class="app-footer">
+      <p>
+        If you use MiRAGE in your research, please cite: Hara, T. (2026).
+        <em>MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</em> (Version 1.13.0). Zenodo.
+        <a href="https://doi.org/10.5281/zenodo.21832889" target="_blank" rel="noopener noreferrer">https://doi.org/10.5281/zenodo.21832889</a>
+      </p>
       <p>
         MiRAGE uses
         <a href="https://www.targetscan.org/vert_80/" target="_blank" rel="noopener noreferrer">TargetScanHuman 8.0</a>

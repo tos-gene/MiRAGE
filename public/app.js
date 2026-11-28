@@ -98,6 +98,7 @@ const els = {
   postAgo2IpDrawer: document.querySelector("#postAgo2IpDrawer"),
   postAgo2IpSampleId: document.querySelector("#postAgo2IpSampleId"),
   postAgo2IpReplicateCount: document.querySelector("#postAgo2IpReplicateCount"),
+  postAgo2IpReplicateAggregationMode: document.querySelector("#postAgo2IpReplicateAggregationMode"),
   postAgo2IpDenominatorScope: document.querySelector("#postAgo2IpDenominatorScope"),
   postAgo2IpCellularOccupancy: document.querySelector("#postAgo2IpCellularOccupancy"),
   postAgo2IpPerturbedShare: document.querySelector("#postAgo2IpPerturbedShare"),
@@ -131,6 +132,7 @@ const els = {
   reverseEstimandMode: document.querySelector("#reverseEstimandMode"),
   reversePermutations: document.querySelector("#reversePermutations"),
   reverseTargetScoreScope: document.querySelector("#reverseTargetScoreScope"),
+  reversePerturbationTimeframe: document.querySelector("#reversePerturbationTimeframe"),
   vizBentoGrid: document.querySelector("#vizBentoGrid"),
   validationDesignerPanel: document.querySelector("#validationDesignerPanel"),
   isomirOptionForm: document.querySelector("#isomirOptionForm"),
@@ -384,7 +386,7 @@ function detectCurrentPresetId() {
     (els.postBindingEfficacyMode?.value || "context_scaled") === "context_scaled" &&
     (els.closeSiteInteractionMode?.value || "none") === "none";
   if (modeVal === "continuous_langmuir" && stdCounts && stdPool && isStdOverlap) {
-    return "paper_benchmark_v1_12";
+    return "paper_benchmark_v1_13";
   }
   if (modeVal === "loading_competition_only" && stdCounts && stdPool && isStdOverlap) {
     return "upregulation_top20_loading_only";
@@ -407,6 +409,8 @@ function detectCurrentPresetId() {
 const PRESET_TASK_NOTES = {
   discrete_stable_da:
     "離散1:1安定マッチング設定：単一分子単位の対応関係・境界較正係数 R・占有上限を明示追跡する基本設定です。",
+  paper_benchmark_v1_13:
+    "完全機構モデル基準設定：AGO2装填競合・標的結合減衰・容量遵守孤立反実仮想帰属を同時計算する比較基準です（課題別の最良精度には下の課題別プリセットも併用してください）。",
   paper_benchmark_v1_12:
     "完全機構モデル基準設定：AGO2装填競合・標的結合減衰・容量遵守孤立反実仮想帰属を同時計算する比較基準です（課題別の最良精度には下の課題別プリセットも併用してください）。",
   paper_benchmark_v1_11:
@@ -429,6 +433,7 @@ const PRESET_TASK_NOTES = {
 
 function applyPresetProfile(presetId) {
   if (
+    presetId === "paper_benchmark_v1_13" ||
     presetId === "paper_benchmark_v1_12" ||
     presetId === "paper_benchmark_v1_11" ||
     presetId === "paper_benchmark_v1_10" ||
@@ -1314,6 +1319,10 @@ function renderAnalysisStamp(result) {
         : "区間排他競合";
   const presetIdSaved = summary.presetProfile;
   const presetLabelShort =
+    presetIdSaved === "paper_benchmark_v1_13" ||
+    presetIdSaved === "paper_benchmark_v1_12" ||
+    presetIdSaved === "paper_benchmark_v1_11" ||
+    presetIdSaved === "paper_benchmark_v1_10" ||
     presetIdSaved === "paper_benchmark_v1_9" ||
     presetIdSaved === "paper_benchmark_v1_8" ||
     presetIdSaved === "paper_benchmark_v1_7" ||
@@ -2343,8 +2352,11 @@ function renderReverseMirageResult(result) {
       row.se_observed_mean_target_shift_log2fc !== null && row.se_observed_mean_target_shift_log2fc !== undefined
         ? ` · SE既知平均Δ=${row.se_observed_mean_target_shift_log2fc}`
         : "";
+    const staticWcsTxt = row.static_wcs_rank !== undefined && row.static_wcs_rank !== null
+      ? ` · 静的WCS#${row.static_wcs_rank}`
+      : "";
     const enrichCol =
-      `濃縮#${row.enrichment_rank ?? row.rank} · 濃縮Z=${row.enrichment_z_score ?? row.concordance_z_score} · ` +
+      `濃縮#${row.enrichment_rank ?? row.rank}${staticWcsTxt} · 濃縮Z=${row.enrichment_z_score ?? row.concordance_z_score} · ` +
       `プロファイル内q=${row.within_profile_enrichment_q_value ?? "-"} (全標的平均Δ=${allDescShift})`;
     const popSigCol = `${row.significance_basis_label || "-"} · ${analyticPart}${seObsShiftTxt}${permPart}${rhoSensTxt}${scopeBadge}`;
     const baseShareText = `${row.expressed_family_members || row.baseline_mirna_status || "-"} (${row.baseline_pool_share_pct ?? 0}%)`;
@@ -3004,10 +3016,12 @@ function attachPostPerturbationAgo2IpToPayload(reqPayload) {
     throw new Error("処置後AGO2-IP指定時は「ガイドカウント表」または「操作ガイド最終総装填シェア」のいずれかを入力してください。");
   }
   const repCnt = Math.max(1, Math.round(Number(els.postAgo2IpReplicateCount?.value || 1)));
+  const repAggMode = els.postAgo2IpReplicateAggregationMode?.value || "biological_replicates";
   const denomScope = els.postAgo2IpDenominatorScope?.value || "all_sequenced_ago2_guides";
   const postObj = {
     sampleId,
     replicateCount: repCnt,
+    replicateAggregationMode: repAggMode,
     denominatorScope: denomScope,
   };
   if (csvText) {
@@ -3093,6 +3107,7 @@ async function submitReverseMirage(event) {
   try {
     const payload = { jobId: state.currentJobId };
     if (els.reverseTargetScoreScope?.value) payload.targetScoreScope = els.reverseTargetScoreScope.value;
+    if (els.reversePerturbationTimeframe?.value) payload.perturbationTimeframe = els.reversePerturbationTimeframe.value;
 
     const mode = state.reverseInputMode || "expression_table";
     if (mode === "effect_table") {
