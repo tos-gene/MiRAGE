@@ -120,8 +120,8 @@ class BrandingTests(unittest.TestCase):
         self.assertIn('id="vizBentoGrid"', html)
         self.assertIn('id="validationDesignerPanel"', html)
         self.assertIn('id="versionPill"', html)
-        self.assertIn("v1.13.0", html)
-        self.assertIn('value="paper_benchmark_v1_13"', html)
+        self.assertIn("v1.14.0", html)
+        self.assertIn('value="paper_benchmark_v1_14"', html)
         self.assertIn('id="postAgo2IpReplicateAggregationMode"', html)
         self.assertIn('id="reversePerturbationTimeframe"', html)
         self.assertIn('id="postAgo2IpDrawer"', html)
@@ -7755,13 +7755,13 @@ class Round11V180ScientificRegressionTests(unittest.TestCase):
                     "inputType": "ngs",
                     "dataUseAcknowledged": True,
                     "pastedText": "miRNA,expression\nhsa-miR-125b-5p,500\n",
-                    "options": {"presetProfile": "paper_benchmark_v1_13"},
+                    "options": {"presetProfile": "paper_benchmark_v1_14"},
                 },
                 root / "res_p18",
             )
-            self.assertEqual(res_p18["modelVersion"], "1.13.0")
-            self.assertEqual(res_p18["analysisStateSchemaVersion"], 14)
-            self.assertEqual(res_p18["summary"]["presetProfile"], "paper_benchmark_v1_13")
+            self.assertEqual(res_p18["modelVersion"], "1.14.0")
+            self.assertEqual(res_p18["analysisStateSchemaVersion"], 15)
+            self.assertEqual(res_p18["summary"]["presetProfile"], "paper_benchmark_v1_14")
 
 
 class Round12V190ScientificRegressionTests(unittest.TestCase):
@@ -11543,7 +11543,8 @@ class Round16V1130ScientificRegressionTests(unittest.TestCase):
             self.assertFalse(dr_uncal["experimentalConcentrationCalibrated"])
             self.assertEqual(dr_uncal["experimentalDoseCalibrationAudit"]["status"], "uncalibrated_model_internal_only")
 
-            dr_cal = analysis_mod.run_option_mimic_dose_response(
+            # Without measured `targetSiteOccupancy`, must be `observational_dose_dependence_only` (`experimentalConcentrationCalibrated=False`)!
+            dr_obs_only = analysis_mod.run_option_mimic_dose_response(
                 db,
                 {
                     "jobId": b["jobId"],
@@ -11557,8 +11558,34 @@ class Round16V1130ScientificRegressionTests(unittest.TestCase):
                 },
                 root / "rev_dr",
             )
+            self.assertFalse(dr_obs_only["experimentalConcentrationCalibrated"])
+            self.assertEqual(dr_obs_only["experimentalDoseCalibrationAudit"]["calibrationStatus"], "observational_dose_dependence_only")
+
+            curve_drop_by_share = {
+                int(round(float(cr["specifiedPoolSharePct"]))): float(cr["meanDirectLog2Drop"])
+                for cr in dr_uncal["curve"]
+            }
+            s15 = -curve_drop_by_share[15]
+            s25 = -curve_drop_by_share[25]
+            s35 = -curve_drop_by_share[35]
+            s50 = -curve_drop_by_share[50]
+            dr_cal = analysis_mod.run_option_mimic_dose_response(
+                db,
+                {
+                    "jobId": b["jobId"],
+                    "mirna": "hsa-miR-125b-5p",
+                    "dosePreset": "standard",
+                    "empiricalDoseSeries": [
+                        {"extracellularConcentrationNm": 1.8, "intracellularMatureCopies": 600, "ago2LoadedSharePct": 15.0, "targetSiteOccupancy": 0.16, "directTargetMedianLog2FC": s15},
+                        {"extracellularConcentrationNm": 3.3, "intracellularMatureCopies": 1250, "ago2LoadedSharePct": 25.0, "targetSiteOccupancy": 0.28, "directTargetMedianLog2FC": s25},
+                        {"extracellularConcentrationNm": 5.4, "intracellularMatureCopies": 2500, "ago2LoadedSharePct": 35.0, "targetSiteOccupancy": 0.42, "directTargetMedianLog2FC": s35},
+                        {"extracellularConcentrationNm": 10.0, "intracellularMatureCopies": 4800, "ago2LoadedSharePct": 50.0, "targetSiteOccupancy": 0.58, "directTargetMedianLog2FC": s50},
+                    ],
+                },
+                root / "rev_dr",
+            )
             self.assertTrue(dr_cal["experimentalConcentrationCalibrated"])
-            self.assertEqual(dr_cal["experimentalDoseCalibrationAudit"]["status"], "calibrated_multistage_monotonic")
+            self.assertEqual(dr_cal["experimentalDoseCalibrationAudit"]["calibrationStatus"], "experimentally_calibrated_with_heldout_validation")
 
             obs_lfc = {
                 **{f"MIR125_T{i:02d}": -0.55 for i in range(1, 8)},
@@ -11585,6 +11612,585 @@ class Round16V1130ScientificRegressionTests(unittest.TestCase):
             self.assertIn("static_wcs_rank", top0)
             self.assertEqual(int(top0["static_wcs_rank"]), 1)
             self.assertGreater(float(top0["static_wcs_z_score"]), 2.0)
+
+
+class Round17V1140ScientificRegressionTests(unittest.TestCase):
+    """
+    Round-17 (v1.14.0, schema 15) scientific regression suite verifying all 6 items
+    from the v1.13.0 peer review across both NumPy and pure-Python solver paths:
+      1) Priority 1: Physical MRE vs independent affinity-evidence provenance separation;
+         1/2/10 transcript-ID replications keep point prediction, range, and
+         `affinity_assumption_dependent` 1.5x status invariant while a genuinely
+         independent 3rd measurement updates the estimate
+      2) Priority 2: >=13 unknown-UTR genes (`12` & `13` genes) save exact witness
+         transcript share maps and pass mandatory standalone forward-solver replay
+         (`|replayed - reported| <= 1e-8`, identical sign; corrupted shares fail-close)
+      3) Challenge 5: Replicate-library loader rejects unnormalized `linear_counts`
+         (`10x` depth -> `+3.32 log2FC`), supports `raw_counts_library_size_normalized`
+         & `counts_with_effective_length_to_tpm` (`0.0 log2FC` at `10x` depth), and
+         aligns `(sampleId, condition, biologicalReplicate, batchId)` across batches
+      4) Challenge 6: Fail-closed 4-condition mediation (`status='not_evaluated'` when
+         `restored_lfc` or `unrelated_ko_lfc` is `None`), site-level `maskedSiteKeys`
+         knockout + individual mediator ranking, and 5-observable dose calibration gate
+         (`observational_dose_dependence_only` without `targetSiteOccupancy`,
+         `discordant_with_model_curve` on opposite curves)
+      5) Challenge 7: Reverse MiRAGE unspecified/auto/unknown timeframe returns
+         `domainClassification == 'unknown_scope'` and `inValidatedPrimaryDomain == False`
+         while preserving descriptive rankings
+      6) Challenge 8: Frozen 6-triplet empirical between-sample covariance SD (immune
+         to between-triplet constant heterogeneity), `0`-candidate external cohort
+         support with effect-size 95% CIs, and 3-way aligned `miRBooking` scoring
+    """
+
+    def _build_r17_db(self, root: Path) -> Path:
+        from scripts.init_db import (
+            add_binding_site,
+            add_expression_profile,
+            add_family,
+            add_guide_binding_site,
+            add_mirna,
+            add_prediction,
+            apply_schema,
+            seed_tissues,
+        )
+
+        db_path = root / "r17_ref.sqlite"
+        conn = sqlite3.connect(db_path)
+        try:
+            apply_schema(conn)
+            seed_tissues(conn)
+            add_mirna(conn, "hsa-miR-125b-5p", "UCCCUGAGACCCUAACUUGUGA", ["miR-125b-5p"])
+            add_mirna(conn, "hsa-miR-125a-5p", "UCCCUGAGACCCUUUAACCUGUGA", ["miR-125a-5p"])
+            add_mirna(conn, "hsa-let-7a-5p", "UGAGGUAGUAGGUUGUAUAGUU", ["let-7a-5p"])
+            add_mirna(conn, "hsa-miR-155-5p", "UUAAUGCUAAUCGUGAUAGGGGUU", ["miR-155-5p"])
+            add_mirna(conn, "hsa-miR-synth411-5p.1", "UAGUAGACCGUAUAGCGUACG", ["miR-synth411-5p.1"])
+            add_mirna(conn, "hsa-miR-synth411-5p.2", "AUAGUAGACCGUAUAGCGUACG", ["miR-synth411-5p.2"])
+            add_family(conn, "hsa-miR-125b-5p", "miR-125-5p")
+            add_family(conn, "hsa-miR-125a-5p", "miR-125-5p")
+            add_family(conn, "hsa-let-7a-5p", "let-7-5p")
+            add_family(conn, "hsa-miR-155-5p", "miR-155-5p")
+            add_family(conn, "hsa-miR-synth411-5p.1", "miR-synth411-5p.1")
+            add_family(conn, "hsa-miR-synth411-5p.2", "miR-synth411-5p.2")
+            expr_map: dict[str, float] = {}
+            for idx_m in range(1, 8):
+                gn = f"MIR125_T{idx_m:02d}"
+                expr_map[gn] = 50.0
+                add_prediction(conn, "miR-125-5p", gn, -0.58, 99, 1, f"ENST_M{idx_m}.1", "8mer", "60-67", 1.0)
+                add_binding_site(conn, "miR-125-5p", gn, f"ENST_M{idx_m}.1", 60, 67, "8mer", -0.58, -0.58, 1.0, -5.0)
+                add_guide_binding_site(conn, "hsa-miR-125b-5p", "miR-125-5p", gn, f"ENST_M{idx_m}.1", 60, 67, "8mer", -0.58, -0.58, 1.0, -5.0)
+            expr_map["LET7_T01"] = 80.0
+            add_prediction(conn, "let-7-5p", "LET7_T01", -0.62, 99, 1, "ENST_L1.1", "8mer", "70-77", 1.0)
+            add_binding_site(conn, "let-7-5p", "LET7_T01", "ENST_L1.1", 70, 77, "8mer", -0.62, -0.62, 1.0, -5.2)
+            add_guide_binding_site(conn, "hsa-let-7a-5p", "let-7-5p", "LET7_T01", "ENST_L1.1", 70, 77, "8mer", -0.62, -0.62, 1.0, -5.2)
+            for idx_b in range(1, 45):
+                expr_map[f"BG_G{idx_b:03d}"] = 120.0
+            add_expression_profile(conn, "liver", "normal", "Liver", expr_map)
+            conn.commit()
+        finally:
+            conn.close()
+        return db_path
+
+    def test_r17_01_discrepant_affinity_provenance_duplication_invariance_and_assumption_dependent_status(self) -> None:
+        """Priority 1: 1, 2, 10 transcript-ID copies of lnKd=-4.6 alongside lnKd=-7.5 remain invariant and flag affinity_assumption_dependent; independent 3rd measurement updates."""
+        import shutil
+        import numpy as np
+
+        utr_seq_1motif = f"{'C' * 79}GUCUACUA{'C' * 53}"
+        fc_15 = math.log2(1.5)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            base_db = self._build_r17_db(root)
+
+            def _run_affinity_case(tag: str, rows_spec: list[tuple[str, int, int, float, str | None]], use_np: bool = True) -> dict:
+                cdb = root / f"db_{tag}_{use_np}.sqlite"
+                shutil.copy2(base_db, cdb)
+                conn = sqlite3.connect(cdb)
+                try:
+                    pid = int(conn.execute("SELECT profile_id FROM expression_profile LIMIT 1").fetchone()[0])
+                    conn.execute(
+                        "INSERT OR REPLACE INTO mrna_expression (profile_id, gene_symbol, tpm, virtual_count, expression_rank) VALUES (?, 'CAND_AFF_G', 100.0, 100, 1)",
+                        (pid,),
+                    )
+                    if any(r[4] is not None for r in rows_spec):
+                        for tbl_a in ("target_guide_binding_site", "target_binding_site"):
+                            cols_a = {str(r[1]) for r in conn.execute(f"PRAGMA table_info({tbl_a})").fetchall()}
+                            if "affinity_source" not in cols_a:
+                                conn.execute(f"ALTER TABLE {tbl_a} ADD COLUMN affinity_source TEXT")
+                    add_prediction(conn, "miR-synth411-5p.1", "CAND_AFF_G", -0.52, 99, 1, "ENST_A.1", "8mer", "80-87", 1.0)
+                    for tx_id, us_i, ue_i, lnkd_i, src_i in rows_spec:
+                        add_binding_site(conn, "miR-synth411-5p.1", "CAND_AFF_G", tx_id, us_i, ue_i, "8mer", -0.52, -0.52, 1.0, lnkd_i)
+                        add_guide_binding_site(conn, "hsa-miR-synth411-5p.1", "miR-synth411-5p.1", "CAND_AFF_G", tx_id, us_i, ue_i, "8mer", -0.52, -0.52, 1.0, lnkd_i)
+                        if src_i is not None:
+                            conn.execute(
+                                "UPDATE target_guide_binding_site SET affinity_source = ? WHERE gene_symbol = 'CAND_AFF_G' AND transcript_id = ?",
+                                (src_i, tx_id),
+                            )
+                            conn.execute(
+                                "UPDATE target_binding_site SET affinity_source = ? WHERE gene_symbol = 'CAND_AFF_G' AND transcript_id = ?",
+                                (src_i, tx_id),
+                            )
+                    conn.commit()
+                finally:
+                    conn.close()
+                with mock.patch.object(analysis_mod, "HAS_NUMPY", use_np):
+                    rdir = root / f"run_{tag}_{use_np}"
+                    b = analysis_mod.run_analysis(
+                        cdb,
+                        {
+                            "tissue": "liver",
+                            "condition": "normal",
+                            "inputType": "ngs",
+                            "dataUseAcknowledged": True,
+                            "pastedText": "miRNA,expression\nhsa-miR-synth411-5p.1,500\nhsa-let-7a-5p,500\n",
+                            "baselineRnaText": "Gene_Symbol,TPM\nCAND_AFF_G,100.0\nBG_G001,999900.0\n",
+                            "options": {"matchingMode": "continuous_langmuir", "activeMirnaFraction": 0.25},
+                        },
+                        rdir,
+                    )
+                    iso = analysis_mod.run_option_isomir(
+                        cdb,
+                        {
+                            "jobId": b["jobId"],
+                            "originalMirna": "hsa-miR-synth411-5p.1",
+                            "isomirA": "hsa-miR-synth411-5p.2",
+                            "isomirASequence": "AUAGUAGACCGUAUAGCGUACG",
+                            "isomirAPercent": 50,
+                            "isomirCandidateMode": "db_plus_utr_sequence_scan",
+                            "utrSequencesText": f">CAND_AFF_G|ENST_A.1\n{utr_seq_1motif}\n",
+                            "panelGenes": ["CAND_AFF_G"],
+                        },
+                        rdir,
+                    )
+                    return iso["panelGeneComparison"][0]
+
+            # 1) Single estimate lnKd = -4.6 -> < 1.5x, excluded
+            r_only_46 = _run_affinity_case("only46", [("ENST_A.1", 80, 87, -4.6, None)])
+            self.assertLess(abs(float(r_only_46["canonical_only_predicted_log2fc"])), fc_15)
+            self.assertEqual(r_only_46["canonical_1_5x_candidate_status"], "robustly_excluded_1_5x")
+
+            # 2) Add discrepant estimate lnKd = -7.5, then replicate lnKd = -4.6 across 1, 2, 10 transcript IDs & shifted coords
+            results_by_dup: dict[tuple[int, bool], dict] = {}
+            for use_np in (True, False):
+                for n_dup in (1, 2, 10):
+                    rows = [("ENST_STRONG.1", 80, 87, -7.5, None)] + [
+                        (f"ENST_ORIG_{k + 1}.1", 80 + (k % 2), 87 + (k % 2), -4.6, None) for k in range(n_dup)
+                    ]
+                    results_by_dup[(n_dup, use_np)] = _run_affinity_case(f"dup{n_dup}", rows, use_np=use_np)
+
+            ref_pt = float(results_by_dup[(1, True)]["canonical_only_predicted_log2fc"])
+            ref_lo = float(results_by_dup[(1, True)]["canonical_affinity_min_predicted_log2fc"])
+            ref_hi = float(results_by_dup[(1, True)]["canonical_affinity_max_predicted_log2fc"])
+            self.assertGreaterEqual(abs(ref_pt), fc_15)
+            self.assertLess(abs(ref_hi), fc_15)
+            self.assertGreaterEqual(abs(ref_lo), fc_15)
+            for key_d, rec_d in results_by_dup.items():
+                self.assertAlmostEqual(float(rec_d["canonical_only_predicted_log2fc"]), ref_pt, places=9, msg=str(key_d))
+                self.assertAlmostEqual(float(rec_d["canonical_affinity_min_predicted_log2fc"]), ref_lo, places=9, msg=str(key_d))
+                self.assertAlmostEqual(float(rec_d["canonical_affinity_max_predicted_log2fc"]), ref_hi, places=9, msg=str(key_d))
+                self.assertEqual(rec_d["canonical_1_5x_candidate_status"], "affinity_assumption_dependent")
+                self.assertTrue(rec_d["affinity_assumption_dependent_1_5x"])
+
+            # 3) Adding a genuinely independent new measurement (either new lnKd=-7.2 OR explicit distinct affinity_source) updates point prediction!
+            r_indep_val = _run_affinity_case(
+                "indep_val",
+                [("ENST_STRONG.1", 80, 87, -7.5, None)]
+                + [(f"ENST_ORIG_{k + 1}.1", 80, 87, -4.6, None) for k in range(10)]
+                + [("ENST_RBNS_NEW.1", 80, 87, -7.2, None)],
+            )
+            self.assertGreater(abs(float(r_indep_val["canonical_only_predicted_log2fc"]) - ref_pt), 0.01)
+
+            r_indep_src = _run_affinity_case(
+                "indep_src",
+                [("ENST_STRONG.1", 80, 87, -7.5, "cnn_mcgeary_2019")]
+                + [(f"ENST_ORIG_{k + 1}.1", 80, 87, -4.6, "legacy_prior_v1") for k in range(10)]
+                + [("ENST_RBNS_WETLAB.1", 80, 87, -7.5, "rbns_wetlab_2026")],
+            )
+            self.assertGreater(abs(float(r_indep_src["canonical_only_predicted_log2fc"])), abs(ref_pt) + 0.02)
+
+    def test_r17_02_witness_share_vector_standalone_replay_12_and_13_unknown_utr_genes(self) -> None:
+        """Priority 2: Both 12 and 13 unknown-UTR genes replay negative & positive witnesses within <= 1e-8 and identical sign."""
+        import numpy as np
+
+        utr_orig = f"{'C' * 35}GUCUACUA{'C' * 35}"
+        utr_iso = f"{'C' * 35}UCUACUAU{'C' * 35}"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            db = self._build_r17_db(root)
+            conn = sqlite3.connect(db)
+            try:
+                pid = int(conn.execute("SELECT profile_id FROM expression_profile LIMIT 1").fetchone()[0])
+                for i_g in range(1, 14):
+                    conn.execute(
+                        "INSERT OR REPLACE INTO mrna_expression (profile_id, gene_symbol, tpm, virtual_count, expression_rank) VALUES (?, ?, 1000.0, 1000, 1)",
+                        (pid, f"RPT_{i_g:02d}"),
+                    )
+                conn.commit()
+            finally:
+                conn.close()
+
+            for use_np in (True, False):
+                with mock.patch.object(analysis_mod, "HAS_NUMPY", use_np):
+                    for n_genes in ((12, 13) if use_np else (13,)):
+                        rna_txt = "Gene_Symbol,TPM\n" + "".join(f"RPT_{i_g:02d},1000.0\n" for i_g in range(1, n_genes + 1))
+                        fasta_txt = "".join(
+                            f">RPT_{i_g:02d}|ENST_RPT_{i_g:02d}_ORIG.1\n{utr_orig}\n"
+                            f">RPT_{i_g:02d}|ENST_RPT_{i_g:02d}_ISO.1\n{utr_iso}\n"
+                            for i_g in range(1, n_genes + 1)
+                        )
+                        for mm in (("loading_competition_only", "no_competition") if use_np else ("loading_competition_only",)):
+                            rdir = root / f"p2_{use_np}_{n_genes}_{mm[:4]}"
+                            b = analysis_mod.run_analysis(
+                                db,
+                                {
+                                    "tissue": "liver",
+                                    "condition": "normal",
+                                    "inputType": "ngs",
+                                    "dataUseAcknowledged": True,
+                                    "pastedText": "miRNA,expression\nhsa-miR-synth411-5p.1,600\nhsa-let-7a-5p,400\n",
+                                    "baselineRnaText": rna_txt,
+                                    "options": {
+                                        "matchingMode": mm,
+                                        "activeMirnaFraction": 0.50,
+                                        "maxMirnaMolecules": 4000,
+                                        "maxMrnaMolecules": 10000,
+                                    },
+                                },
+                                rdir,
+                            )
+                            unk = analysis_mod.run_option_isomir(
+                                db,
+                                {
+                                    "jobId": b["jobId"],
+                                    "originalMirna": "hsa-miR-synth411-5p.1",
+                                    "isomirA": "hsa-miR-synth411-5p.2",
+                                    "isomirASequence": "AUAGUAGACCGUAUAGCGUACG",
+                                    "isomirAPercent": 50,
+                                    "isomirCandidateMode": "utr_sequence_scan",
+                                    "utrSequencesText": fasta_txt,
+                                    "panelGenes": ["RPT_01"],
+                                },
+                                rdir,
+                            )
+                            rec = unk["panelGeneComparison"][0]
+                            wit = rec["selectivity_witness_audit"]
+                            self.assertEqual(rec["selectivity_direction_status"], "sign_flip_confirmed")
+                            self.assertTrue(wit["witnessVerified"])
+                            neg_shares = wit["negativeWitnessShareByGene"]
+                            pos_shares = wit["positiveWitnessShareByGene"]
+                            # Saved shares for RPT_01 MUST NOT be nominal 50:50!
+                            self.assertNotAlmostEqual(float(neg_shares["RPT_01"]["ENST_RPT_01_ORIG.1"]), 0.5, places=2)
+
+                            # Standalone forward replay using saved witness shares directly
+                            rep_neg = analysis_mod.run_option_isomir(
+                                db,
+                                {
+                                    "jobId": b["jobId"],
+                                    "originalMirna": "hsa-miR-synth411-5p.1",
+                                    "isomirA": "hsa-miR-synth411-5p.2",
+                                    "isomirASequence": "AUAGUAGACCGUAUAGCGUACG",
+                                    "isomirAPercent": 50,
+                                    "isomirCandidateMode": "utr_sequence_scan",
+                                    "utrSequencesText": fasta_txt,
+                                    "utrIsoformProfiles": neg_shares,
+                                    "panelGenes": ["RPT_01"],
+                                },
+                                rdir,
+                            )["panelGeneComparison"][0]
+                            rep_pos = analysis_mod.run_option_isomir(
+                                db,
+                                {
+                                    "jobId": b["jobId"],
+                                    "originalMirna": "hsa-miR-synth411-5p.1",
+                                    "isomirA": "hsa-miR-synth411-5p.2",
+                                    "isomirASequence": "AUAGUAGACCGUAUAGCGUACG",
+                                    "isomirAPercent": 50,
+                                    "isomirCandidateMode": "utr_sequence_scan",
+                                    "utrSequencesText": fasta_txt,
+                                    "utrIsoformProfiles": pos_shares,
+                                    "panelGenes": ["RPT_01"],
+                                },
+                                rdir,
+                            )["panelGeneComparison"][0]
+                            v_neg_rep = float(rep_neg["selectivity_delta_log2fc_isomir_minus_canonical"])
+                            v_pos_rep = float(rep_pos["selectivity_delta_log2fc_isomir_minus_canonical"])
+                            v_neg_target = float(wit["negativeWitnessSelectivityDeltaUnrounded"])
+                            v_pos_target = float(wit["positiveWitnessSelectivityDeltaUnrounded"])
+                            self.assertLess(v_neg_rep, -1e-4)
+                            self.assertGreater(v_pos_rep, 1e-4)
+                            self.assertLessEqual(abs(v_neg_rep - v_neg_target), 1e-8)
+                            self.assertLessEqual(abs(v_pos_rep - v_pos_target), 1e-8)
+
+    def test_r17_03_replicate_loader_count_depth_invariance_and_batch_alignment(self) -> None:
+        """Challenge 5: Reject unnormalized linear_counts; verify 10x sequencing-depth invariance on CPM & effective-length TPM."""
+        import numpy as np
+        from scripts.run_benchmark_evaluation import load_replicate_library_matrix_override
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            p_cnt = root / "counts_10x.tsv"
+            p_cnt.write_text(
+                "tx_id\teffective_length\tctrl_b1_r1\tctrl_b2_r1\ttrt_b1_r1\ttrt_b2_r1\n"
+                "TX_G1_A\t1000\t400\t4000\t4000\t400\n"
+                "TX_G1_B\t1000\t400\t4000\t4000\t400\n"
+                "TX_G2\t2000\t1200\t12000\t12000\t1200\n",
+                encoding="utf-8",
+            )
+            tx_map = {"TX_G1_A": "GENE_1", "TX_G1_B": "GENE_1", "TX_G2": "GENE_2"}
+            with self.assertRaises(ValueError):
+                load_replicate_library_matrix_override(
+                    p_cnt,
+                    ["ctrl", "trt"],
+                    id_to_gene=tx_map,
+                    scale_spec={"inputScale": "linear_counts", "pseudocount": 0.0, "identifierType": "transcript_id"},
+                )
+            for use_np in (True, False):
+                with mock.patch("scripts.run_benchmark_evaluation.np", np if use_np else None):
+                    for sc_mode in ("raw_counts_library_size_normalized", "counts_with_effective_length_to_tpm"):
+                        res_c = load_replicate_library_matrix_override(
+                            p_cnt,
+                            ["ctrl", "trt"],
+                            id_to_gene=tx_map,
+                            scale_spec={
+                                "inputScale": sc_mode,
+                                "pseudocount": 0.0,
+                                "identifierType": "transcript_id",
+                                "libraryDesign": [
+                                    {"column": "ctrl_b1_r1", "sampleId": "GSM1", "condition": "ctrl", "biologicalReplicate": "r1", "batchId": "b1"},
+                                    {"column": "ctrl_b2_r1", "sampleId": "GSM2", "condition": "ctrl", "biologicalReplicate": "r1", "batchId": "b2"},
+                                    {"column": "trt_b1_r1", "sampleId": "GSM3", "condition": "trt", "biologicalReplicate": "r1", "batchId": "b1"},
+                                    {"column": "trt_b2_r1", "sampleId": "GSM4", "condition": "trt", "biologicalReplicate": "r1", "batchId": "b2"},
+                                ],
+                            },
+                        )
+                        self.assertEqual(res_c["appliedScaleSpec"]["distinctBatchesDetected"], ["b1", "b2"])
+                        for gi in range(2):
+                            c_v = float(res_c["tpm_matrix"][gi, 0])
+                            t_v = float(res_c["tpm_matrix"][gi, 1])
+                            self.assertAlmostEqual(math.log2((t_v + 0.1) / (c_v + 0.1)), 0.0, places=10)
+
+    def test_r17_04_four_condition_mediation_site_knockout_and_five_observable_dose_calibration_gates(self) -> None:
+        """Challenge 6: Fail-closed mediation when restored/unrelated missing + site-level knockout + 5-observable dose calibration gates."""
+        # (A) Partial scalar mediation inputs MUST return `status='not_evaluated'`, `passed=False`!
+        part_med = analysis_mod.verify_specific_mediation_pathway(intact_mediated_lfc=0.04, mediator_ko_lfc=0.0)
+        self.assertEqual(part_med["status"], "not_evaluated")
+        self.assertEqual(part_med["restorationExact"], "not_evaluated")
+        self.assertFalse(part_med["passed"])
+
+        # (B) Dose calibration negative & positive gates:
+        no_occ = analysis_mod.evaluate_multistage_dose_calibration_series(
+            [
+                {"doseNm": 1.0, "ago2LoadedSharePct": 10.0, "targetLog2FC": -0.15},
+                {"doseNm": 5.0, "ago2LoadedSharePct": 25.0, "targetLog2FC": -0.38},
+                {"doseNm": 25.0, "ago2LoadedSharePct": 48.0, "targetLog2FC": -0.66},
+            ],
+            model_curve_rows=[
+                {"poolSharePct": 10.0, "meanDirectLog2FC": -0.14},
+                {"poolSharePct": 25.0, "meanDirectLog2FC": -0.37},
+                {"poolSharePct": 48.0, "meanDirectLog2FC": -0.65},
+            ],
+        )
+        self.assertFalse(no_occ["experimentalConcentrationCalibrated"])
+        self.assertEqual(no_occ["calibrationStatus"], "observational_dose_dependence_only")
+
+        opp_curve = analysis_mod.evaluate_multistage_dose_calibration_series(
+            [
+                {"doseNm": 1.0, "ago2LoadedSharePct": 10.0, "targetSiteOccupancy": 0.12, "targetLog2FC": -0.15},
+                {"doseNm": 5.0, "ago2LoadedSharePct": 25.0, "targetSiteOccupancy": 0.30, "targetLog2FC": -0.38},
+                {"doseNm": 25.0, "ago2LoadedSharePct": 48.0, "targetSiteOccupancy": 0.55, "targetLog2FC": -0.66},
+            ],
+            model_curve_rows=[
+                {"poolSharePct": 10.0, "meanDirectLog2FC": -0.70},
+                {"poolSharePct": 25.0, "meanDirectLog2FC": -0.30},
+                {"poolSharePct": 48.0, "meanDirectLog2FC": +0.15},
+            ],
+        )
+        self.assertFalse(opp_curve["experimentalConcentrationCalibrated"])
+        self.assertEqual(opp_curve["calibrationStatus"], "discordant_with_model_curve")
+
+        # (C) Live site-level mediation (`maskedSiteKeys`) + individual mediator ranking:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            db = self._build_r17_db(root)
+            conn = sqlite3.connect(db)
+            try:
+                pid = int(conn.execute("SELECT profile_id FROM expression_profile LIMIT 1").fetchone()[0])
+                conn.execute(
+                    "INSERT OR REPLACE INTO mrna_expression (profile_id, gene_symbol, tpm, virtual_count, expression_rank) VALUES (?, 'GENE_SPONGE', 350000.0, 350000, 1)",
+                    (pid,),
+                )
+                conn.execute(
+                    "INSERT OR REPLACE INTO mrna_expression (profile_id, gene_symbol, tpm, virtual_count, expression_rank) VALUES (?, 'GENE_MEDIATED', 20000.0, 20000, 1)",
+                    (pid,),
+                )
+                add_prediction(conn, "miR-125-5p", "GENE_SPONGE", -0.60, 99, 1, "ENST_SPG.1", "8mer", "100-107", 1.0)
+                add_binding_site(conn, "miR-125-5p", "GENE_SPONGE", "ENST_SPG.1", 100, 107, "8mer", -0.60, -0.60, 1.0, -6.5)
+                add_guide_binding_site(conn, "hsa-miR-125a-5p", "miR-125-5p", "GENE_SPONGE", "ENST_SPG.1", 100, 107, "8mer", -0.60, -0.60, 1.0, -6.5)
+                add_prediction(conn, "let-7-5p", "GENE_SPONGE", -0.60, 99, 1, "ENST_SPG.1", "8mer", "104-111", 1.0)
+                add_binding_site(conn, "let-7-5p", "GENE_SPONGE", "ENST_SPG.1", 104, 111, "8mer", -0.60, -0.60, 1.0, -6.5)
+                add_guide_binding_site(conn, "hsa-let-7a-5p", "let-7-5p", "GENE_SPONGE", "ENST_SPG.1", 104, 111, "8mer", -0.60, -0.60, 1.0, -6.5)
+                add_prediction(conn, "let-7-5p", "GENE_MEDIATED", -0.65, 99, 1, "ENST_MED.1", "8mer", "200-207", 1.0)
+                add_binding_site(conn, "let-7-5p", "GENE_MEDIATED", "ENST_MED.1", 200, 207, "8mer", -0.65, -0.65, 1.0, -6.5)
+                add_guide_binding_site(conn, "hsa-let-7a-5p", "let-7-5p", "GENE_MEDIATED", "ENST_MED.1", 200, 207, "8mer", -0.65, -0.65, 1.0, -6.5)
+                conn.commit()
+            finally:
+                conn.close()
+
+            live_med = analysis_mod.verify_specific_mediation_pathway(
+                db,
+                root / "med_live",
+                base_payload={
+                    "tissue": "liver",
+                    "condition": "normal",
+                    "inputType": "ngs",
+                    "dataUseAcknowledged": True,
+                    "pastedText": "miRNA,expression\nhsa-miR-125b-5p,100\nhsa-miR-125a-5p,600\nhsa-let-7a-5p,300\nhsa-miR-155-5p,50\n",
+                    "baselineRnaText": "Gene_Symbol,TPM\nGENE_SPONGE,350000.0\nGENE_MEDIATED,20000.0\nBG_G001,630000.0\n",
+                    "options": {"matchingMode": "continuous_langmuir", "activeMirnaFraction": 0.90},
+                },
+                perturbation_payload={
+                    "mirna": "hsa-miR-125b-5p",
+                    "perturbFamily": False,
+                    "effect": "mimic_50pct",
+                    "tfCascadeMode": "off",
+                    "evaluateDoseStability": False,
+                    "counterfactualEquilibriumMode": "resolved_supply_intervention",
+                },
+                target_gene="GENE_MEDIATED",
+                channel_column="sibling_family_log2fc",
+                candidate_mediator_sites=[("hsa-let-7a-5p", "GENE_MEDIATED", 200, 207)],
+                unrelated_control_guides=["hsa-miR-155-5p"],
+                rank_individual_mediators=True,
+            )
+            self.assertEqual(live_med["status"], "evaluated")
+            self.assertTrue(live_med["passed"])
+            self.assertAlmostEqual(float(live_med["mediatorKnockoutAttributionLog2FC"]), 0.0, places=10)
+            self.assertTrue(live_med["restorationExact"])
+            self.assertEqual(len(live_med["individualMediatorContributions"]), 1)
+
+    def test_r17_05_reverse_mirage_unknown_scope_gate(self) -> None:
+        """Challenge 7: Unspecified/auto/unknown timeframe MUST return domainClassification='unknown_scope' and inValidatedPrimaryDomain=False."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            db = self._build_r17_db(root)
+            b = analysis_mod.run_analysis(
+                db,
+                {
+                    "tissue": "liver",
+                    "condition": "normal",
+                    "inputType": "ngs",
+                    "dataUseAcknowledged": True,
+                    "pastedText": "miRNA,expression\nhsa-miR-125b-5p,600\nhsa-let-7a-5p,400\n",
+                    "options": {"matchingMode": "continuous_langmuir"},
+                },
+                root / "rev_scope",
+            )
+            obs_lfc = {
+                **{f"MIR125_T{i:02d}": -0.55 for i in range(1, 8)},
+                "LET7_T01": 0.05,
+                **{f"BG_G{i:03d}": 0.0 for i in range(1, 45)},
+            }
+            for tf_opt in (None, "auto", "unknown"):
+                req = {"jobId": b["jobId"], "customObservedLfc": obs_lfc}
+                if tf_opt is not None:
+                    req["perturbationTimeframe"] = tf_opt
+                res_u = analysis_mod.run_option_reverse_mirage(db, req, root / "rev_scope")
+                self.assertFalse(res_u["inValidatedPrimaryDomain"])
+                self.assertEqual(res_u["domainClassification"], "unknown_scope")
+                self.assertEqual(res_u["topDrivers"][0]["seed_family"], "miR-125-5p")
+
+            res_acute = analysis_mod.run_option_reverse_mirage(
+                db,
+                {"jobId": b["jobId"], "customObservedLfc": obs_lfc, "perturbationTimeframe": "acute"},
+                root / "rev_scope",
+            )
+            self.assertTrue(res_acute["inValidatedPrimaryDomain"])
+            self.assertEqual(res_acute["domainClassification"], "validated_primary_acute_domain")
+
+    def test_r17_06_between_sample_panel_variance_zero_candidate_external_cohort_and_3way_mirbooking(self) -> None:
+        """Challenge 8: Between-sample frozen triplet variance separates sample noise from between-triplet spread; external evaluator handles 0-candidate cohorts + 3-way miRBooking."""
+        import numpy as np
+        from scripts.run_benchmark_evaluation import (
+            compute_frozen_panel_between_sample_variance,
+            evaluate_external_mock_validation_manifest,
+        )
+
+        # (A) Huge between-triplet mean differences (+3.0 vs -3.0) with tight within-gene between-sample noise (~0.02)
+        # MUST yield betweenSampleCompositeContrastSdLog2FC ~ 0.02, NOT ~ 3.0!
+        rng = np.random.default_rng(42)
+        genes_syn = ["A1_1", "A2_1", "A1_2", "A2_2", "A1_3", "A2_3"]
+        base_means = np.array([200.0, 25.0, 25.0, 200.0, 150.0, 40.0])[:, None]
+        # 12 independent sample columns with ~1.5% noise
+        mat_syn = base_means * (2.0 ** rng.normal(0.0, 0.02, size=(6, 12)))
+        triplets_syn = [
+            {
+                "cohort": "SYN_COH",
+                "perturbedMirna": "hsa-let-7a-5p",
+                "arm1_mirageHigh_calibratedLinearLow": {"gene": f"A1_{k}"},
+                "arm2_calibratedLinearHigh_mirageLow": {"gene": f"A2_{k}"},
+            }
+            for k in (1, 2, 3)
+        ]
+        var_res = compute_frozen_panel_between_sample_variance(
+            triplets_syn,
+            {"SYN_COH": {"genes": genes_syn, "columns": [f"s{j}" for j in range(12)], "tpm_matrix": mat_syn}},
+        )
+        self.assertLess(float(var_res["betweenSampleCompositeContrastSdLog2FC"]), 0.05)
+
+        # (B) External mock manifest with both a multi-target cohort AND a 0-candidate cohort (`cel-lsy-6`)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            db = self._build_r17_db(root)
+            (root / "srna.csv").write_text("miRNA,reads\nhsa-miR-125b-5p,500\nhsa-let-7a-5p,500\n", encoding="utf-8")
+            mock_lines = ["gene\tm1\tm2\tm3"] + [f"MIR125_T{i:02d}\t50.0\t51.0\t49.0" for i in range(1, 8)] + [
+                f"BG_G{i:03d}\t120.0\t121.0\t119.0" for i in range(1, 15)
+            ]
+            trt_lines = ["gene\tt1\tt2\tt3"] + [f"MIR125_T{i:02d}\t30.0\t31.0\t29.0" for i in range(1, 8)] + [
+                f"BG_G{i:03d}\t120.5\t120.0\t119.5" for i in range(1, 15)
+            ]
+            (root / "mock.tsv").write_text("\n".join(mock_lines) + "\n", encoding="utf-8")
+            (root / "trt.tsv").write_text("\n".join(trt_lines) + "\n", encoding="utf-8")
+            manifest = root / "ext_manifest.json"
+            manifest.write_text(
+                json.dumps(
+                    {
+                        "cohorts": [
+                            {
+                                "cohortId": "EXT_POS_MIR125",
+                                "cellLine": "HeLa",
+                                "perturbedMirna": "hsa-miR-125b-5p",
+                                "perturbationTimeframe": "acute",
+                                "baselineSmallRnaCsv": "srna.csv",
+                                "mockControlTsv": "mock.tsv",
+                                "treatedTsv": "trt.tsv",
+                            },
+                            {
+                                "cohortId": "EXT_ZERO_CAND_LSY6",
+                                "cellLine": "HeLa",
+                                "perturbedMirna": "cel-lsy-6",
+                                "perturbationTimeframe": "acute",
+                                "baselineSmallRnaCsv": "srna.csv",
+                                "mockControlTsv": "mock.tsv",
+                                "treatedTsv": "trt.tsv",
+                            },
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            conn = sqlite3.connect(db)
+            try:
+                db_hash = analysis_mod.compute_reference_db_content_hash(db)
+                ext_out = evaluate_external_mock_validation_manifest(manifest, conn, db, root / "ext_runs", db_hash)
+            finally:
+                conn.close()
+            self.assertTrue(ext_out["executed"])
+            c_pos, c_zero = ext_out["cohortResults"]
+            self.assertGreater(c_pos["directTargetCandidateCount"], 0)
+            self.assertIsNotNone(c_pos["effectSizeSummaryWith95Ci"]["ci95"][0])
+            self.assertTrue(c_pos["threeWayMirbookingInputAlignment"]["threeWayInputAlignmentVerified"])
+            self.assertEqual(c_zero["directTargetCandidateCount"], 0)
+            self.assertTrue(c_zero["zeroCandidateCondition"])
+            self.assertTrue(c_zero["threeWayMirbookingInputAlignment"]["threeWayInputAlignmentVerified"])
 
 
 if __name__ == "__main__":
