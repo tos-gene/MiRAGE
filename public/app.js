@@ -386,7 +386,7 @@ function detectCurrentPresetId() {
     (els.postBindingEfficacyMode?.value || "context_scaled") === "context_scaled" &&
     (els.closeSiteInteractionMode?.value || "none") === "none";
   if (modeVal === "continuous_langmuir" && stdCounts && stdPool && isStdOverlap) {
-    return "paper_benchmark_v1_13";
+    return "paper_benchmark_v1_14";
   }
   if (modeVal === "loading_competition_only" && stdCounts && stdPool && isStdOverlap) {
     return "upregulation_top20_loading_only";
@@ -409,6 +409,8 @@ function detectCurrentPresetId() {
 const PRESET_TASK_NOTES = {
   discrete_stable_da:
     "離散1:1安定マッチング設定：単一分子単位の対応関係・境界較正係数 R・占有上限を明示追跡する基本設定です。",
+  paper_benchmark_v1_14:
+    "完全機構モデル基準設定：AGO2装填競合・標的結合減衰・容量遵守孤立反実仮想帰属を同時計算する比較基準です（課題別の最良精度には下の課題別プリセットも併用してください）。",
   paper_benchmark_v1_13:
     "完全機構モデル基準設定：AGO2装填競合・標的結合減衰・容量遵守孤立反実仮想帰属を同時計算する比較基準です（課題別の最良精度には下の課題別プリセットも併用してください）。",
   paper_benchmark_v1_12:
@@ -433,6 +435,7 @@ const PRESET_TASK_NOTES = {
 
 function applyPresetProfile(presetId) {
   if (
+    presetId === "paper_benchmark_v1_14" ||
     presetId === "paper_benchmark_v1_13" ||
     presetId === "paper_benchmark_v1_12" ||
     presetId === "paper_benchmark_v1_11" ||
@@ -1319,6 +1322,7 @@ function renderAnalysisStamp(result) {
         : "区間排他競合";
   const presetIdSaved = summary.presetProfile;
   const presetLabelShort =
+    presetIdSaved === "paper_benchmark_v1_14" ||
     presetIdSaved === "paper_benchmark_v1_13" ||
     presetIdSaved === "paper_benchmark_v1_12" ||
     presetIdSaved === "paper_benchmark_v1_11" ||

@@ -6,7 +6,7 @@
     <title>MiRAGE:MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</title>
     <meta
       name="description"
-      content="MiRAGE v1.13.0 — Stoichiometric AGO2-RISC Competition, Reverse Seed-Family Inference, and 5' isomiR Targetome Analysis with miRBase and TargetScanHuman 8.0."
+      content="MiRAGE v1.14.0 — Stoichiometric AGO2-RISC Competition, Reverse Seed-Family Inference, and 5' isomiR Targetome Analysis with miRBase and TargetScanHuman 8.0."
     />
     <link rel="stylesheet" href="/styles.css" />
   </head>
@@ -26,7 +26,7 @@
         <div>
           <div class="brand-title-row">
             <h1>MiRAGE</h1>
-            <span class="version-pill" id="versionPill">v1.13.0</span>
+            <span class="version-pill" id="versionPill">v1.14.0</span>
           </div>
           <p class="tool-expansion">MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</p>
         </div>
@@ -204,7 +204,7 @@
               <span>計算条件プリセット（課題別選択・1クリック再現）</span>
               <select id="presetProfileSelect" name="presetProfile">
                 <option value="discrete_stable_da" selected>離散1:1安定マッチング設定 (Stable DA · 稼働AGO2 50% · 12,000:250,000)</option>
-                <option value="paper_benchmark_v1_13">完全機構モデル基準設定 (Continuous Langmuir · 装填競合ON＋標的減衰ON · 反実仮想帰属)</option>
+                <option value="paper_benchmark_v1_14">完全機構モデル基準設定 (Continuous Langmuir · 装填競合ON＋標的減衰ON · 反実仮想帰属)</option>
                 <option value="upregulation_top20_loading_only">課題別推奨：急性上昇Top20候補抽出 (装填競合のみ · 標的結合減衰OFF)</option>
                 <option value="direct_repression_depletion_only">課題別推奨：直接抑制順位付け (標的結合減衰のみ · 装填競合OFF)</option>
                 <option value="custom">カスタム設定</option>
@@ -720,9 +720,9 @@
               <label>
                 <span>摂動の時間軸スコープ (適用範囲明示)</span>
                 <select id="reversePerturbationTimeframe">
-                  <option value="acute" selected>急性摂動・一過性変動 (主要検証範囲: 単一ドライバー順位付け)</option>
+                  <option value="unknown" selected>未指定・経過時間不明 (unknown_scope: 記述順位を出力・急性検証済みを仮定しない)</option>
+                  <option value="acute">急性摂動・一過性変動 (24–48h主要検証範囲: 単一ドライバー順位付け)</option>
                   <option value="chronic">慢性KO・定常状態 (2次転写リモデリング支配域・注意表示)</option>
-                  <option value="unknown">未指定・探索的評価</option>
                 </select>
               </label>
             </div>
@@ -875,7 +875,7 @@
     <footer class="app-footer">
       <p>
         If you use MiRAGE in your research, please cite: Hara, T. (2026).
-        <em>MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</em> (Version 1.13.0). Zenodo.
+        <em>MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</em> (Version 1.14.0). Zenodo.
         <a href="https://doi.org/10.5281/zenodo.21832889" target="_blank" rel="noopener noreferrer">https://doi.org/10.5281/zenodo.21832889</a>
       </p>
       <p>
