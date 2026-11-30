@@ -204,12 +204,15 @@ const MECHANISM_META = {
 
 const ISOFORM_BOUND_GUARANTEE_LABELS = {
   explicit_transcripts_provided: "明示的転写産物プロファイル指定（一意構成）",
-  exact_unique_configuration: "一意構成（共存不確かさなし）",
+  exact_unique_configuration: "一意構成（共存・親和性不確かさなし）",
   exact_charnes_cooper_lfp: "大域保証（固定遊離濃度・Charnes–Cooper線形分数計画）",
   exact_calibrated_survival_ratio_lp: "大域保証（校正連成速度・固定遊離濃度線形計画）",
   exact_coupled_interval_bnb_1d: "大域保証（連成標的枯渇・1次元区間分枝限定法）",
   exact_coupled_kinetic_krawczyk_bnb_1d: "大域保証（連成定常速度・1次元Krawczyk区間分枝限定法）",
+  exact_joint_utr_and_affinity_cartesian: "大域保証（UTR構成×結合親和性 直積厳密評価）",
+  exact_uncoupled_per_gene_affinity_cartesian: "大域保証（非連成モード・遺伝子別UTR×親和性直積厳密評価）",
   sampled_shared_configurations_range_only: "評価した構成間の範囲（大域境界未保証）",
+  sampled_joint_utr_and_affinity_range_only: "評価したUTR×親和性構成間の範囲（大域境界未保証）",
 };
 
 const VALIDATION_MATURITY_LABELS = {
@@ -233,6 +236,11 @@ const ISOFORM_CANDIDATE_1_5X_STATUS_LABELS = {
   robustly_included_1_5x: "1.5×採用保証（全域で|log2FC|≥log2(1.5)）",
   robustly_excluded_1_5x: "1.5×非採用保証（全域で|log2FC|<log2(1.5)）",
   threshold_1_5x_flip_confirmed: "1.5×閾値跨ぎ確認済（許容構成間で採用反転）",
+  affinity_assumption_dependent: "1.5×判定：結合親和性仮定に依存（親和性間で採用反転）",
+  utr_share_assumption_dependent: "1.5×判定：3′UTR構成比仮定に依存（UTR構成間で採用反転）",
+  joint_utr_and_affinity_assumption_dependent: "1.5×判定：UTR構成×結合親和性仮定に依存（採用反転）",
+  undetermined_unbounded_affinity_space: "1.5×判定保留（親和性組合せ大域未保証）",
+  undetermined_joint_utr_affinity_space: "1.5×判定保留（UTR×親和性外側包絡・有限点評価のみ）",
   unresolved: "1.5×閾値判定保留（外側包絡または有限点評価のみ）",
 };
 
@@ -386,7 +394,7 @@ function detectCurrentPresetId() {
     (els.postBindingEfficacyMode?.value || "context_scaled") === "context_scaled" &&
     (els.closeSiteInteractionMode?.value || "none") === "none";
   if (modeVal === "continuous_langmuir" && stdCounts && stdPool && isStdOverlap) {
-    return "paper_benchmark_v1_16";
+    return "paper_benchmark_v1_17";
   }
   if (modeVal === "loading_competition_only" && stdCounts && stdPool && isStdOverlap) {
     return "upregulation_top20_loading_only";
@@ -409,6 +417,8 @@ function detectCurrentPresetId() {
 const PRESET_TASK_NOTES = {
   discrete_stable_da:
     "離散1:1安定マッチング設定：単一分子単位の対応関係・境界較正係数 R・占有上限を明示追跡する基本設定です。",
+  paper_benchmark_v1_17:
+    "完全機構モデル基準設定：AGO2装填競合・標的結合減衰・容量遵守孤立反実仮想帰属・UTR×親和性同時許容範囲を評価する機構対照基準です（課題別の最良順位精度には下の課題別プリセットを選択してください）。",
   paper_benchmark_v1_16:
     "完全機構モデル基準設定：AGO2装填競合・標的結合減衰・容量遵守孤立反実仮想帰属を同時計算する比較基準です（課題別の最良精度には下の課題別プリセットも併用してください）。",
   paper_benchmark_v1_15:
@@ -439,6 +449,7 @@ const PRESET_TASK_NOTES = {
 
 function applyPresetProfile(presetId) {
   if (
+    presetId === "paper_benchmark_v1_17" ||
     presetId === "paper_benchmark_v1_16" ||
     presetId === "paper_benchmark_v1_15" ||
     presetId === "paper_benchmark_v1_14" ||
@@ -2134,7 +2145,7 @@ function renderDoseResponseResult(result) {
     }
     const nmText =
       typeof row.experimentalConcentrationNm === "number"
-        ? `${row.experimentalConcentrationNm} nM (実測範囲内)`
+        ? `${row.experimentalConcentrationNm} nM (実測3段階検証域内)`
         : row.isExtrapolatedConcentration && typeof row.extrapolatedConcentrationEstimateNm === "number"
           ? `NA [外挿参考 ${row.extrapolatedConcentrationEstimateNm} nM]`
           : "未校正";
@@ -2885,12 +2896,28 @@ function renderOptionResult(result) {
       const signTag = item.isoform_sign_status
         ? ` · ${ISOFORM_SIGN_STATUS_LABELS[item.isoform_sign_status] || item.isoform_sign_status}`
         : "";
-      const isoMetaTag = guarTag ? ` (${guarTag}${scopeTag ? ` · ${scopeTag}` : ""}${signTag})` : "";
+      const c15Tag = item.isoform_candidate_1_5x_status
+        ? ` · ${ISOFORM_CANDIDATE_1_5X_STATUS_LABELS[item.isoform_candidate_1_5x_status] || item.isoform_candidate_1_5x_status}`
+        : "";
+      const isoMetaTag = guarTag ? ` (${guarTag}${scopeTag ? ` · ${scopeTag}` : ""}${signTag}${c15Tag})` : "";
+      const utrOnlyDiffers =
+        typeof item.utr_only_min_log2fc === "number" &&
+        typeof item.utr_only_max_log2fc === "number" &&
+        typeof item.isoform_min_log2fc === "number" &&
+        typeof item.isoform_max_log2fc === "number" &&
+        (Math.abs(item.utr_only_min_log2fc - item.isoform_min_log2fc) > 1e-4 ||
+          Math.abs(item.utr_only_max_log2fc - item.isoform_max_log2fc) > 1e-4 ||
+          (item.utr_only_sign_status && item.utr_only_sign_status !== item.isoform_sign_status));
+      const utrCondTag = utrOnlyDiffers
+        ? ` [UTR単独条件付: ${item.utr_only_min_log2fc.toFixed(2)}..${item.utr_only_max_log2fc.toFixed(2)} · ${ISOFORM_SIGN_STATUS_LABELS[item.utr_only_sign_status] || item.utr_only_sign_status || "-"}]`
+        : "";
       const isoRange =
         typeof item.isoform_min_log2fc === "number" &&
         typeof item.isoform_max_log2fc === "number" &&
-        Math.abs(item.isoform_max_log2fc - item.isoform_min_log2fc) > 1e-4
-          ? ` · UTR区間[${item.isoform_min_log2fc.toFixed(2)}, ${item.isoform_max_log2fc.toFixed(2)}]${isoMetaTag}`
+        (Math.abs(item.isoform_max_log2fc - item.isoform_min_log2fc) > 1e-4 ||
+          item.isoform_sign_status === "sign_flip_confirmed" ||
+          utrOnlyDiffers)
+          ? ` · 許容区間[${item.isoform_min_log2fc.toFixed(2)}, ${item.isoform_max_log2fc.toFixed(2)}]${isoMetaTag}${utrCondTag}`
           : "";
       const satHeadR = `操作:${pCh} 同族:${sCh} 他:${oCh} 非線形:${nlCh} TF:${tCh} · Δ占有:${dOccP}${isoRange} · R=${item.correction_R}`;
       row.append(geneCell, mechCell);

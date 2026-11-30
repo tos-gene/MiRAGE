@@ -128,9 +128,9 @@ DEMO_INPUTS = {
     DEMO_HCT116_FASTQ: ROOT_DIR / "data" / "demo" / DEMO_HCT116_FASTQ,
 }
 MIRNA_NAMING_SCHEME = "miRBase/TargetScanHuman-8.0"
-MODEL_VERSION = "1.16.0"
-CODE_PROVENANCE_VERSION = "MiRAGE-1.16.0"
-ANALYSIS_STATE_SCHEMA_VERSION = 17
+MODEL_VERSION = "1.17.0"
+CODE_PROVENANCE_VERSION = "MiRAGE-1.17.0"
+ANALYSIS_STATE_SCHEMA_VERSION = 18
 ACTIVE_SITE_AVAILABILITY_MIN = 1e-6
 MAX_REVERSE_PERMUTATIONS = 2_000
 MAX_EXACT_ISOFORM_LFP_AMBIGUOUS_SITES = 8
@@ -182,6 +182,9 @@ ISOFORM_BOUND_GUARANTEE_LABELS: dict[str, str] = {
     "exact_calibrated_survival_ratio_lp": "基準量校正・生存率比の線形計画による厳密大域境界",
     "exact_coupled_interval_bnb_1d": "1次元連成平衡・区間分枝限定による厳密境界",
     "exact_coupled_kinetic_krawczyk_bnb_1d": "1次元速度連成Krawczyk区間分枝限定による厳密境界",
+    "exact_joint_utr_and_affinity_cartesian": "UTR構成×部位親和性の全許容直積による厳密大域境界",
+    "exact_uncoupled_per_gene_affinity_cartesian": "非連成・遺伝子内部位親和性の全直積による厳密大域境界",
+    "sampled_joint_utr_and_affinity_range_only": "評価したUTR×親和性構成間の達成範囲（大域包含未保証）",
     "sampled_shared_configurations_range_only": "評価した構成間の範囲（大域境界未保証）",
 }
 ISOFORM_SHARE_BOUND_GUARANTEE_LABELS: dict[str, str] = {
@@ -205,7 +208,15 @@ ISOFORM_SIGN_STATUS_LABELS: dict[str, str] = {
 ISOFORM_CANDIDATE_1_5X_STATUS_LABELS: dict[str, str] = {
     "consistent_included": "全許容構成で1.5倍候補（|log2FC|>=0.585）を保証",
     "consistent_excluded": "全許容構成で1.5倍未満（|log2FC|<0.585）を保証",
+    "robustly_included_1_5x": "全許容構成で1.5倍候補（|log2FC|>=0.585）を保証",
+    "robustly_excluded_1_5x": "全許容構成で1.5倍未満（|log2FC|<0.585）を保証",
     "threshold_flip_confirmed": "実在する許容構成間で1.5倍採否が逆転",
+    "threshold_1_5x_flip_confirmed": "実在する許容構成間で1.5倍採否が逆転",
+    "affinity_assumption_dependent": "部位親和性の仮定に依存（許容親和性間で1.5倍採否が逆転）",
+    "utr_share_assumption_dependent": "3'UTR構成比の仮定に依存（許容比率間で1.5倍採否が逆転）",
+    "joint_utr_and_affinity_assumption_dependent": "3'UTR構成比×部位親和性の仮定に依存（1.5倍採否が逆転）",
+    "undetermined_unbounded_affinity_space": "未確定（親和性空間の大域包含未証明）",
+    "undetermined_joint_utr_affinity_space": "未確定（UTR×親和性同時空間の大域包含未証明）",
     "unresolved": "未解決（達成構成では同一採否だが大域包含未証明）",
 }
 ISOFORM_BOUND_SCOPE_LABELS: dict[str, str] = {
@@ -234,6 +245,19 @@ VALID_AGO2_IP_REPLICATE_AGGREGATION_MODES: frozenset[str] = frozenset(
 )
 DEFAULT_AGO2_IP_REPLICATE_AGGREGATION_MODE = "biological_replicates"
 ANALYSIS_PRESET_PROFILES: dict[str, dict[str, Any]] = {
+    "paper_benchmark_v1_17": {
+        "id": "paper_benchmark_v1_17",
+        "label": "完全機構参照設定 v1.17 (Continuous Langmuir · UTR×親和性同時符号検証 · 3段階検証濃度域 · 完全再現入力)",
+        "matchingMode": "continuous_langmuir",
+        "maxMirnaMolecules": 12_000,
+        "maxMrnaMolecules": 250_000,
+        "stoichiometryRatio": 0.048,
+        "activeMirnaFraction": 0.5,
+        "ago2LoadingMode": "calibrated",
+        "ago2PoolMode": "proportional",
+        "repressionStrength": 0.8,
+        "siteOverlapMode": "competitive",
+    },
     "paper_benchmark_v1_16": {
         "id": "paper_benchmark_v1_16",
         "label": "完全機構モデル基準設定 v1.16 (Continuous Langmuir · 親和性×UTR同時検証 · ドナー×バッチ階数識別 · 検証濃度域分離)",
@@ -4527,8 +4551,13 @@ def parse_site_affinity_overrides(
                     sp_a, sp_b = parts[2].split("-", 1)
                 elif len(parts) == 2 and "-" in parts[1]:
                     gn_p = normalize_gene_symbol(parts[0])
-                    ow_p = "*"
-                    sp_a, sp_b = parts[1].split("-", 1)
+                    if ":" in parts[1] and "-" in parts[1].rsplit(":", 1)[1]:
+                        ow_p_raw, coord_p2 = parts[1].rsplit(":", 1)
+                        ow_p = ow_p_raw.strip() or "*"
+                        sp_a, sp_b = coord_p2.split("-", 1)
+                    else:
+                        ow_p = "*"
+                        sp_a, sp_b = parts[1].split("-", 1)
                 else:
                     raise ValueError(f"Invalid siteAffinityOverrides key {ks!r}; expected 'GENE:start-end' or 'GENE|owner|start-end'.")
             elif ":" in ks and "-" in ks.rsplit(":", 1)[1]:
@@ -4561,8 +4590,8 @@ def _serialize_site_affinity_overrides(
         ka_v = float(val_t[0])
         cs_v = float(val_t[1]) if (len(val_t) >= 2 and val_t[1] is not None) else None
         out_s[key_s] = {
-            "kaRel": round(ka_v, 10),
-            "contextScore": round(cs_v, 10) if cs_v is not None else None,
+            "kaRel": ka_v,
+            "contextScore": cs_v,
         }
     return out_s
 
@@ -14414,11 +14443,15 @@ def run_analysis(
         "paper_benchmark_v1_14",
         "paper_benchmark_v1_15",
         "paper_benchmark_v1_16",
+        "paper_benchmark_v1_17",
         "upregulation_top20_loading_only",
         "direct_repression_depletion_only",
     } and _matches_preset(raw_preset):
         resolved_preset_id = raw_preset
         resolved_preset_label = ANALYSIS_PRESET_PROFILES[raw_preset]["label"]
+    elif _matches_preset("paper_benchmark_v1_17"):
+        resolved_preset_id = "paper_benchmark_v1_17"
+        resolved_preset_label = ANALYSIS_PRESET_PROFILES["paper_benchmark_v1_17"]["label"]
     elif _matches_preset("paper_benchmark_v1_16"):
         resolved_preset_id = "paper_benchmark_v1_16"
         resolved_preset_label = ANALYSIS_PRESET_PROFILES["paper_benchmark_v1_16"]["label"]
@@ -17343,6 +17376,14 @@ def _reclassify_and_rebuild_perturbation_tables(
         "isoform_candidate_inclusion_robust",
         "isoform_bound_guarantee",
         "isoform_bound_scope",
+        "utr_only_min_log2fc",
+        "utr_only_max_log2fc",
+        "utr_only_sign_status",
+        "utr_only_direction_robust",
+        "utr_only_candidate_1_5x_status",
+        "utr_only_bound_guarantee",
+        "affinity_min_log2fc",
+        "affinity_max_log2fc",
         "dose_sign_consistent",
         "dose_top20_stable",
         "dose_top20_all_grid",
@@ -17561,6 +17602,7 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
             )
         )
         pert_utr_consolidation_meta: dict[str, dict[str, Any]] = {}
+        parsed_pert_utr_seqs: list[dict[str, Any]] = []
         if raw_pert_utr_seqs is not None and (not isinstance(raw_pert_utr_seqs, str) or raw_pert_utr_seqs.strip()):
             parsed_pert_utr_seqs = parse_utr_sequences_payload(raw_pert_utr_seqs)
             if parsed_pert_utr_seqs:
@@ -19303,7 +19345,21 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
             "topAmbiguousGenes": iso_ambig_genes[:15],
         }
 
-        # Priority 1 (v1.15.0): Multi-site independent vs shared-calibration physical MRE affinity bounds
+        # Preserve UTR-only conditional bounds & sign/1.5x judgments in dedicated `utr_only_*` fields BEFORE joint
+        # `(UTR share, site affinity)` updates so primary `isoform_*` fields never answer a UTR-only question while
+        # reporting a wider joint `(UTR, affinity)` interval (Round-20 Item 1).
+        for row_u0 in data_b_rows:
+            row_u0["utr_only_min_log2fc"] = row_u0.get("isoform_min_log2fc")
+            row_u0["utr_only_max_log2fc"] = row_u0.get("isoform_max_log2fc")
+            row_u0["utr_only_sign_status"] = row_u0.get("isoform_sign_status")
+            row_u0["utr_only_direction_robust"] = row_u0.get("isoform_direction_robust")
+            row_u0["utr_only_candidate_1_5x_status"] = row_u0.get("isoform_candidate_1_5x_status")
+            row_u0["utr_only_bound_guarantee"] = row_u0.get("isoform_bound_guarantee")
+            row_u0["affinity_min_log2fc"] = row_u0.get("isoform_min_log2fc")
+            row_u0["affinity_max_log2fc"] = row_u0.get("isoform_max_log2fc")
+
+        # Priority 1 (v1.15.0 -> v1.17.0): Joint `(UTR share, physical MRE affinity)` bounds, exact per-gene uncoupled
+        # Cartesian enumeration, and replay-verified sign/1.5x witness certification.
         aff_corr_mode_pert = str(payload.get("affinityCorrelationMode") or "independent_per_site").strip().lower()
         pert_site_vars: list[dict[str, Any]] = []
         pert_aff_disc_genes: set[str] = set()
@@ -19345,7 +19401,10 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                                     (float(pr_ad["maxKaRel"]), float(pr_ad["minContextScore"]), pr_ad.get("minLnKd"), "max_bound"),
                                 ]
                             cands_ad.sort(key=lambda t_c: t_c[0])
-                            sk_ad = (str(gn_ad), f"{tx_cls_ad}:{ow_ad}" if tx_cls_ad else str(ow_ad), int(pr_ad["utrStart"]), int(pr_ad["utrEnd"]))
+                            us_ad = int(pr_ad["utrStart"])
+                            ue_ad = int(pr_ad["utrEnd"])
+                            sk_ad = (str(gn_ad), f"{tx_cls_ad}:{ow_ad}" if tx_cls_ad else str(ow_ad), us_ad, ue_ad)
+                            phys_var_key_p = (str(gn_ad), str(ow_ad), us_ad, ue_ad)
                             cal_grp_ad = next(
                                 (str(ev_x.get("affinitySource")) for ev_x in ev_list_ad if str(ev_x.get("affinitySource") or "").startswith("shared_cal:")),
                                 None,
@@ -19358,21 +19417,92 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                                     {"varId": cal_grp_ad, "genes": set(), "sites": [], "isContinuous": bool(pr_ad.get("continuousAffinityInterval"))},
                                 )
                                 grp_e["genes"].add(str(gn_ad))
-                                grp_e["sites"].append((sk_ad, cands_ad))
+                                grp_e["sites"].append((sk_ad, cands_ad, str(ow_ad)))
                             else:
-                                pert_site_vars.append(
-                                    {
-                                        "varId": f"{gn_ad}|{ow_ad}|{pr_ad['utrStart']}-{pr_ad['utrEnd']}",
-                                        "genes": {str(gn_ad)},
-                                        "sites": [(sk_ad, cands_ad)],
-                                        "isContinuous": bool(pr_ad.get("continuousAffinityInterval")) or (aff_corr_mode_pert == "continuous_interval"),
-                                    }
+                                existing_pv_p = next(
+                                    (vx_p for vx_p in pert_site_vars if vx_p.get("physKey") == phys_var_key_p),
+                                    None,
                                 )
+                                if existing_pv_p is not None:
+                                    existing_pv_p["sites"].append((sk_ad, cands_ad, str(ow_ad)))
+                                else:
+                                    pert_site_vars.append(
+                                        {
+                                            "varId": f"{gn_ad}|{ow_ad}|{us_ad}-{ue_ad}",
+                                            "physKey": phys_var_key_p,
+                                            "genes": {str(gn_ad)},
+                                            "sites": [(sk_ad, cands_ad, str(ow_ad))],
+                                            "isContinuous": bool(pr_ad.get("continuousAffinityInterval")) or (aff_corr_mode_pert == "continuous_interval"),
+                                        }
+                                    )
             pert_site_vars.extend(shared_cal_groups_p.values())
+
+        coord_owner_cnt_pert: Counter[tuple[str, int, int]] = Counter()
+        for vp_cnt in pert_site_vars:
+            seen_co_p: set[tuple[str, str, int, int]] = set()
+            for sk_cp, _, ow_cp in vp_cnt["sites"]:
+                co_kp = (sk_cp[0], ow_cp, sk_cp[2], sk_cp[3])
+                if co_kp not in seen_co_p:
+                    seen_co_p.add(co_kp)
+                    coord_owner_cnt_pert[(sk_cp[0], sk_cp[2], sk_cp[3])] += 1
+
+        def _pert_desc_key_for_site(sk_dp: tuple[str, str, int, int], ow_dp: str) -> str:
+            if coord_owner_cnt_pert[(sk_dp[0], sk_dp[2], sk_dp[3])] > 1 and ow_dp:
+                return f"{sk_dp[0]}|{ow_dp}|{sk_dp[2]}-{sk_dp[3]}"
+            return f"{sk_dp[0]}:{sk_dp[2]}-{sk_dp[3]}"
+
+        def _serialize_pert_ov_map(
+            ov_map_in: dict[tuple[str, str, int, int], tuple[float, float | None]],
+        ) -> dict[str, dict[str, float | None]]:
+            merged_ov_p = {**(user_site_aff_overrides or {}), **ov_map_in}
+            out_desc_p: dict[str, dict[str, float | None]] = {}
+            for (gn_s, ow_s_raw, us_s, ue_s), vt_s in sorted(merged_ov_p.items()):
+                # Strip internal `tx_cls:` prefix when serializing public `siteAffinityOverrides` keys
+                ow_clean = ow_s_raw
+                if ":" in ow_s_raw and not ow_s_raw.startswith(("guide:", "fam:")):
+                    _, ow_tail = ow_s_raw.split(":", 1)
+                    if ow_tail.startswith(("guide:", "fam:")) or ow_tail == "*":
+                        ow_clean = ow_tail
+                if ow_clean in {"", "*"}:
+                    k_pub = f"{gn_s}:{us_s}-{ue_s}"
+                elif coord_owner_cnt_pert[(gn_s, us_s, ue_s)] > 1 or (user_site_aff_overrides and (gn_s, ow_s_raw, us_s, ue_s) in user_site_aff_overrides):
+                    k_pub = f"{gn_s}|{ow_clean}|{us_s}-{ue_s}"
+                else:
+                    k_pub = f"{gn_s}:{us_s}-{ue_s}"
+                out_desc_p[k_pub] = {
+                    "kaRel": float(vt_s[0]),
+                    "contextScore": float(vt_s[1]) if (len(vt_s) >= 2 and vt_s[1] is not None) else None,
+                }
+            return out_desc_p
+
+        def _serialize_pert_utr_profiles(
+            prof_p_in: dict[str, list[dict[str, Any]]] | None,
+        ) -> dict[str, list[dict[str, Any]]] | None:
+            if not prof_p_in:
+                return None
+            out_up: dict[str, list[dict[str, Any]]] = {}
+            for gn_up, elist_up in sorted(prof_p_in.items()):
+                rows_up: list[dict[str, Any]] = []
+                for e_up in (elist_up or ()):
+                    src_ids_up = e_up.get("sourceTranscriptIds") or ()
+                    tx_lbl_up = str(src_ids_up[0]) if src_ids_up else str(e_up.get("transcriptId") or "")
+                    rows_up.append(
+                        {
+                            "transcriptId": tx_lbl_up,
+                            "sequenceClassId": str(e_up.get("transcriptId") or ""),
+                            "utrLengthNt": int(e_up.get("utrLengthNt") or 0),
+                            "expressionShare": float(e_up.get("expressionShare") or 0.0),
+                            "isoformType": str(e_up.get("isoformType") or "ale"),
+                        }
+                    )
+                if rows_up:
+                    out_up[gn_up] = rows_up
+            return out_up or None
 
         pert_aff_bounds_by_gene: dict[str, tuple[float, float]] = {}
         affinity_assumption_dependent_genes: list[str] = []
         affinity_undetermined_genes: list[str] = []
+        joint_witnesses_by_gene: dict[str, dict[str, Any]] = {}
         pert_aff_certified = True
         pert_aff_witness_verified = True
         pert_unknown_utr_genes = sorted(
@@ -19386,8 +19516,13 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
             def _eval_pert_aff_assignment(
                 ov_map_p: dict[tuple[str, str, int, int], tuple[float, float | None]],
                 utr_prof_p: dict[str, list[dict[str, Any]]] | None = utr_isoform_profiles,
+                *,
+                inherit_user_aff: bool = True,
             ) -> dict[str, float]:
-                eff_ov_m_p = {**(user_site_aff_overrides or {}), **ov_map_p} if (user_site_aff_overrides or ov_map_p) else None
+                if inherit_user_aff:
+                    eff_ov_m_p = {**(user_site_aff_overrides or {}), **ov_map_p} if (user_site_aff_overrides or ov_map_p) else None
+                else:
+                    eff_ov_m_p = dict(ov_map_p) if ov_map_p else None
                 sim_a_af = simulate_expression_profile(
                     conn,
                     profile_id=int(state["profileId"]),
@@ -19477,101 +19612,365 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                     if isinstance(r_af["log2_fold_change"], (int, float))
                 }
 
-            utr_prof_cands_p: list[dict[str, list[dict[str, Any]]] | None] = [utr_isoform_profiles]
-            if pert_unknown_utr_genes and utr_isoform_profiles:
-                for gn_pu in pert_unknown_utr_genes[:8]:
-                    base_list_pu = utr_isoform_profiles.get(gn_pu) or []
-                    u_sc_pu = (
-                        max(0.0, min(1.0, float(gene_isoform_ratios[gn_pu])))
-                        if (gene_isoform_ratios is not None and gn_pu in gene_isoform_ratios)
-                        else 1.0
-                    )
-                    for v_idx_pu in range(len(base_list_pu)):
-                        prof_v_pu = {k_pu: [dict(x_pu) for x_pu in v_pu] for k_pu, v_pu in utr_isoform_profiles.items()}
-                        for j_pu, e_pu in enumerate(prof_v_pu[gn_pu]):
-                            e_pu["expressionShare"] = u_sc_pu if j_pu == v_idx_pu else 0.0
-                        utr_prof_cands_p.append(prof_v_pu)
+            pert_replay_cache: dict[str, dict[str, float]] = {}
 
-            aff_ov_cands_p: list[dict[tuple[str, str, int, int], tuple[float, float | None]]] = [{}]
+            def _replay_pert_from_public_overrides(repro_ov_p: dict[str, Any]) -> dict[str, float]:
+                ck_p = json.dumps(repro_ov_p, sort_keys=True)
+                if ck_p in pert_replay_cache:
+                    return pert_replay_cache[ck_p]
+                parsed_aff_pub = parse_site_affinity_overrides(repro_ov_p.get("siteAffinityOverrides")) if repro_ov_p.get("siteAffinityOverrides") else {}
+                rebuilt_utr_pub = utr_isoform_profiles
+                if repro_ov_p.get("utrIsoformProfiles") and parsed_pert_utr_seqs:
+                    parsed_utr_pub = parse_utr_isoform_profiles(repro_ov_p["utrIsoformProfiles"])
+                    _, rebuilt_utr_pub, rebuilt_meta_pub = consolidate_gene_utr_sequence_isoforms(
+                        [dict(x) for x in parsed_pert_utr_seqs],
+                        utr_isoform_profiles=parsed_utr_pub,
+                        gene_isoform_ratios=gene_isoform_ratios,
+                    )
+                    if rebuilt_utr_pub:
+                        _annotate_verified_db_sites_on_utr_profiles(
+                            conn,
+                            _pinned_bundle,
+                            rebuilt_utr_pub,
+                            rebuilt_meta_pub,
+                        )
+                res_pub = _eval_pert_aff_assignment(parsed_aff_pub or {}, rebuilt_utr_pub, inherit_user_aff=False)
+                pert_replay_cache[ck_p] = res_pub
+                return res_pub
+
             any_cont_p = any(bool(v["isContinuous"]) for v in pert_site_vars)
             prod_p = 1
             for v_p in pert_site_vars:
-                n_c_v = max(len(c_l) for _, c_l in v_p["sites"])
+                n_c_v = max(len(c_l) for _, c_l, _ in v_p["sites"])
                 prod_p *= max(2, n_c_v)
             is_coupled_p = eff_matching_mode in {"continuous_langmuir", "target_depletion_only"}
-            if pert_site_vars:
-                if not any_cont_p and prod_p <= 32:
-                    pert_aff_certified = True
-                    idx_ranges_p = [range(max(len(c_l) for _, c_l in v_p["sites"])) for v_p in pert_site_vars]
-                    for choice_tup in _it_p_aff.product(*idx_ranges_p):
-                        ov_m: dict[tuple[str, str, int, int], tuple[float, float | None]] = {}
-                        for v_p, ch_i in zip(pert_site_vars, choice_tup):
-                            for sk_s, c_l in v_p["sites"]:
-                                c_sel = c_l[min(ch_i, len(c_l) - 1)]
-                                ov_m[sk_s] = (c_sel[0], c_sel[1])
-                        aff_ov_cands_p.append(ov_m)
-                else:
-                    pert_aff_certified = not is_coupled_p and not any_cont_p and all(
-                        sum(1 for v_p in pert_site_vars if gn_chk in v_p["genes"]) <= 4 for gn_chk in pert_aff_disc_genes
-                    )
-                    for idx_ext in (0, -1):
-                        ov_ext: dict[tuple[str, str, int, int], tuple[float, float | None]] = {
-                            sk_s: (c_l[idx_ext][0], c_l[idx_ext][1]) for v_p in pert_site_vars for sk_s, c_l in v_p["sites"]
-                        }
-                        aff_ov_cands_p.append(ov_ext)
-                    for gn_t in sorted(pert_aff_disc_genes)[:12]:
-                        for self_hi in (True, False):
-                            ov_ap: dict[tuple[str, str, int, int], tuple[float, float | None]] = {}
-                            for v_p in pert_site_vars:
-                                pick_hi = self_hi if (gn_t in v_p["genes"]) else (not self_hi)
-                                for sk_s, c_l in v_p["sites"]:
-                                    c_sel = c_l[-1] if pick_hi else c_l[0]
-                                    ov_ap[sk_s] = (c_sel[0], c_sel[1])
-                            aff_ov_cands_p.append(ov_ap)
 
+            # Partition variables into multi-gene shared groups vs strictly per-gene local physical site variables
+            global_shared_vars_p = [v_p for v_p in pert_site_vars if len(v_p["genes"]) > 1]
+            local_vars_by_gene_p: dict[str, list[dict[str, Any]]] = {}
+            for v_p in pert_site_vars:
+                if len(v_p["genes"]) == 1:
+                    gn_only = next(iter(v_p["genes"]))
+                    local_vars_by_gene_p.setdefault(gn_only, []).append(v_p)
+
+            pert_aff_certified_by_gene: dict[str, bool] = {}
+            pert_aff_guar_by_gene: dict[str, str] = {}
             trial_records_p: list[tuple[dict[tuple[str, str, int, int], tuple[float, float | None]], dict[str, list[dict[str, Any]]] | None, dict[str, float]]] = []
-            if len(utr_prof_cands_p) * len(aff_ov_cands_p) <= 48:
-                for u_cand_p in utr_prof_cands_p:
-                    for a_cand_p in aff_ov_cands_p:
-                        if u_cand_p is utr_isoform_profiles and not a_cand_p:
+
+            if not is_coupled_p:
+                # UNCOUPLED MODES (`loading_competition_only`, `no_competition`):
+                # Free AGO2 `F_m` is completely independent of target site affinities and UTR mixtures on other genes!
+                # Therefore, multiplexing every gene's local `(UTR vertex x site affinity)` Cartesian product across
+                # `K_max = max_g |U_g x A_g| <= 64` global evaluations enumerates 100% of mixed within-gene states!
+                shared_cont_p = any(bool(v["isContinuous"]) for v in global_shared_vars_p)
+                shared_prod_p = 1
+                for v_sh in global_shared_vars_p:
+                    shared_prod_p *= max(2, max(len(c_l) for _, c_l, _ in v_sh["sites"]))
+                shared_combos_p: list[dict[tuple[str, str, int, int], tuple[float, float | None]]] = [{}]
+                if global_shared_vars_p and not shared_cont_p and shared_prod_p <= 8:
+                    shared_combos_p = []
+                    sh_ranges = [range(max(len(c_l) for _, c_l, _ in v_sh["sites"])) for v_sh in global_shared_vars_p]
+                    for sh_tup in _it_p_aff.product(*sh_ranges):
+                        sh_ov: dict[tuple[str, str, int, int], tuple[float, float | None]] = {}
+                        for v_sh, ch_sh in zip(global_shared_vars_p, sh_tup):
+                            for sk_s, c_l, _ in v_sh["sites"]:
+                                c_sel = c_l[min(ch_sh, len(c_l) - 1)]
+                                sh_ov[sk_s] = (c_sel[0], c_sel[1])
+                        shared_combos_p.append(sh_ov)
+
+                local_states_by_gene: dict[str, list[tuple[dict[tuple[str, str, int, int], tuple[float, float | None]], list[dict[str, Any]] | None]]] = {}
+                target_genes_unc = sorted(pert_aff_disc_genes | set(pert_unknown_utr_genes))
+                for gn_u in target_genes_unc:
+                    l_vars_g = local_vars_by_gene_p.get(gn_u) or []
+                    cont_g = shared_cont_p or any(bool(v_l["isContinuous"]) for v_l in l_vars_g)
+                    prod_aff_g = 1
+                    for v_l in l_vars_g:
+                        prod_aff_g *= max(2, max(len(c_l) for _, c_l, _ in v_l["sites"]))
+                    utr_choices_g: list[list[dict[str, Any]] | None] = [None]
+                    if gn_u in pert_unknown_utr_genes and utr_isoform_profiles and utr_isoform_profiles.get(gn_u):
+                        base_u_g = utr_isoform_profiles[gn_u]
+                        u_sc_g = (
+                            max(0.0, min(1.0, float(gene_isoform_ratios[gn_u])))
+                            if (gene_isoform_ratios is not None and gn_u in gene_isoform_ratios)
+                            else 1.0
+                        )
+                        utr_choices_g = []
+                        for v_idx_u in range(len(base_u_g)):
+                            u_copy_g = [dict(x_u) for x_u in base_u_g]
+                            for j_u, e_u in enumerate(u_copy_g):
+                                e_u["expressionShare"] = u_sc_g if j_u == v_idx_u else 0.0
+                            utr_choices_g.append(u_copy_g)
+                    tot_states_g = shared_prod_p * prod_aff_g * max(1, len(utr_choices_g))
+                    if (not cont_g) and tot_states_g <= 64:
+                        pert_aff_certified_by_gene[gn_u] = True
+                        pert_aff_guar_by_gene[gn_u] = (
+                            "exact_joint_utr_and_affinity_cartesian"
+                            if gn_u in pert_unknown_utr_genes
+                            else "exact_uncoupled_per_gene_affinity_cartesian"
+                        )
+                        aff_combos_g: list[dict[tuple[str, str, int, int], tuple[float, float | None]]] = [{}]
+                        if l_vars_g:
+                            aff_combos_g = []
+                            l_ranges = [range(max(len(c_l) for _, c_l, _ in v_l["sites"])) for v_l in l_vars_g]
+                            for l_tup in _it_p_aff.product(*l_ranges):
+                                l_ov: dict[tuple[str, str, int, int], tuple[float, float | None]] = {}
+                                for v_l, ch_l in zip(l_vars_g, l_tup):
+                                    for sk_s, c_l, _ in v_l["sites"]:
+                                        c_sel = c_l[min(ch_l, len(c_l) - 1)]
+                                        l_ov[sk_s] = (c_sel[0], c_sel[1])
+                                aff_combos_g.append(l_ov)
+                        local_states_by_gene[gn_u] = [
+                            (a_c_g, u_c_g) for u_c_g in utr_choices_g for a_c_g in aff_combos_g
+                        ]
+                    else:
+                        pert_aff_certified_by_gene[gn_u] = False
+                        pert_aff_guar_by_gene[gn_u] = "sampled_joint_utr_and_affinity_range_only"
+                        ext_aff_g: list[dict[tuple[str, str, int, int], tuple[float, float | None]]] = []
+                        for idx_e_g in (0, -1):
+                            ext_aff_g.append(
+                                {sk_s: (c_l[idx_e_g][0], c_l[idx_e_g][1]) for v_l in l_vars_g for sk_s, c_l, _ in v_l["sites"]}
+                            )
+                        local_states_by_gene[gn_u] = [
+                            (a_c_g, u_c_g) for u_c_g in utr_choices_g[:4] for a_c_g in (ext_aff_g or [{}])
+                        ]
+
+                pert_aff_certified = all(pert_aff_certified_by_gene.values()) if pert_aff_certified_by_gene else True
+                k_mux = max((len(st_l) for st_l in local_states_by_gene.values()), default=1)
+                for sh_base_ov in shared_combos_p:
+                    for mux_i in range(k_mux):
+                        ov_mux = dict(sh_base_ov)
+                        utr_mux = (
+                            {k_pu: [dict(x_pu) for x_pu in v_pu] for k_pu, v_pu in utr_isoform_profiles.items()}
+                            if (pert_unknown_utr_genes and utr_isoform_profiles)
+                            else utr_isoform_profiles
+                        )
+                        for gn_u, st_list_g in local_states_by_gene.items():
+                            a_sel_g, u_sel_g = st_list_g[mux_i % len(st_list_g)]
+                            ov_mux.update(a_sel_g)
+                            if u_sel_g is not None and utr_mux is not None:
+                                utr_mux[gn_u] = [dict(x_u) for x_u in u_sel_g]
+                        if not ov_mux and utr_mux is utr_isoform_profiles:
                             continue
-                        trial_records_p.append((a_cand_p, u_cand_p, _eval_pert_aff_assignment(a_cand_p, u_cand_p)))
+                        trial_records_p.append((ov_mux, utr_mux, _eval_pert_aff_assignment(ov_mux, utr_mux)))
             else:
-                for u_cand_p in utr_prof_cands_p[1:]:
-                    trial_records_p.append(({}, u_cand_p, _eval_pert_aff_assignment({}, u_cand_p)))
-                for a_cand_p in aff_ov_cands_p[1:]:
-                    trial_records_p.append((a_cand_p, utr_isoform_profiles, _eval_pert_aff_assignment(a_cand_p, utr_isoform_profiles)))
-                for u_cand_p in utr_prof_cands_p[1:5]:
-                    for a_cand_p in aff_ov_cands_p[1:5]:
-                        trial_records_p.append((a_cand_p, u_cand_p, _eval_pert_aff_assignment(a_cand_p, u_cand_p)))
+                # COUPLED MODES (`continuous_langmuir`, `target_depletion_only`)
+                utr_prof_cands_p: list[dict[str, list[dict[str, Any]]] | None] = [utr_isoform_profiles]
+                if pert_unknown_utr_genes and utr_isoform_profiles:
+                    for gn_pu in pert_unknown_utr_genes[:8]:
+                        base_list_pu = utr_isoform_profiles.get(gn_pu) or []
+                        u_sc_pu = (
+                            max(0.0, min(1.0, float(gene_isoform_ratios[gn_pu])))
+                            if (gene_isoform_ratios is not None and gn_pu in gene_isoform_ratios)
+                            else 1.0
+                        )
+                        for v_idx_pu in range(len(base_list_pu)):
+                            prof_v_pu = {k_pu: [dict(x_pu) for x_pu in v_pu] for k_pu, v_pu in utr_isoform_profiles.items()}
+                            for j_pu, e_pu in enumerate(prof_v_pu[gn_pu]):
+                                e_pu["expressionShare"] = u_sc_pu if j_pu == v_idx_pu else 0.0
+                            utr_prof_cands_p.append(prof_v_pu)
 
-            # Standalone replay check on the top discrepant gene's min/max witness
-            if trial_records_p and pert_aff_disc_genes:
-                chk_g_p = sorted(pert_aff_disc_genes)[0]
-                min_tr_p = min(trial_records_p, key=lambda t_r: t_r[2].get(chk_g_p, 0.0))
-                rep_chk_map = _eval_pert_aff_assignment(dict(min_tr_p[0]), min_tr_p[1])
-                pert_aff_witness_verified = abs(rep_chk_map.get(chk_g_p, 0.0) - min_tr_p[2].get(chk_g_p, 0.0)) <= 1e-8
+                aff_ov_cands_p: list[dict[tuple[str, str, int, int], tuple[float, float | None]]] = [{}]
+                if pert_site_vars:
+                    if not any_cont_p and prod_p <= 32:
+                        pert_aff_certified = not bool(pert_unknown_utr_genes)
+                        idx_ranges_p = [range(max(len(c_l) for _, c_l, _ in v_p["sites"])) for v_p in pert_site_vars]
+                        for choice_tup in _it_p_aff.product(*idx_ranges_p):
+                            ov_m: dict[tuple[str, str, int, int], tuple[float, float | None]] = {}
+                            for v_p, ch_i in zip(pert_site_vars, choice_tup):
+                                for sk_s, c_l, _ in v_p["sites"]:
+                                    c_sel = c_l[min(ch_i, len(c_l) - 1)]
+                                    ov_m[sk_s] = (c_sel[0], c_sel[1])
+                            aff_ov_cands_p.append(ov_m)
+                    else:
+                        pert_aff_certified = False
+                        for idx_ext in (0, -1):
+                            ov_ext: dict[tuple[str, str, int, int], tuple[float, float | None]] = {
+                                sk_s: (c_l[idx_ext][0], c_l[idx_ext][1]) for v_p in pert_site_vars for sk_s, c_l, _ in v_p["sites"]
+                            }
+                            aff_ov_cands_p.append(ov_ext)
+                        for gn_t in sorted(pert_aff_disc_genes)[:12]:
+                            l_vars_t = local_vars_by_gene_p.get(gn_t) or []
+                            l_prod_t = 1
+                            for v_lt in l_vars_t:
+                                l_prod_t *= max(2, max(len(c_l) for _, c_l, _ in v_lt["sites"]))
+                            if l_vars_t and l_prod_t <= 8:
+                                l_rng_t = [range(max(len(c_l) for _, c_l, _ in v_lt["sites"])) for v_lt in l_vars_t]
+                                local_assigns_t = list(_it_p_aff.product(*l_rng_t))
+                            else:
+                                local_assigns_t = []
+                            if local_assigns_t:
+                                for comp_hi in (False, True):
+                                    for l_tup_t in local_assigns_t:
+                                        ov_ap: dict[tuple[str, str, int, int], tuple[float, float | None]] = {}
+                                        for v_p in pert_site_vars:
+                                            if gn_t not in v_p["genes"]:
+                                                for sk_s, c_l, _ in v_p["sites"]:
+                                                    c_sel = c_l[-1] if comp_hi else c_l[0]
+                                                    ov_ap[sk_s] = (c_sel[0], c_sel[1])
+                                        for v_lt, ch_lt in zip(l_vars_t, l_tup_t):
+                                            for sk_s, c_l, _ in v_lt["sites"]:
+                                                c_sel = c_l[min(ch_lt, len(c_l) - 1)]
+                                                ov_ap[sk_s] = (c_sel[0], c_sel[1])
+                                        aff_ov_cands_p.append(ov_ap)
+                            else:
+                                for self_hi in (True, False):
+                                    ov_ap = {}
+                                    for v_p in pert_site_vars:
+                                        pick_hi = self_hi if (gn_t in v_p["genes"]) else (not self_hi)
+                                        for sk_s, c_l, _ in v_p["sites"]:
+                                            c_sel = c_l[-1] if pick_hi else c_l[0]
+                                            ov_ap[sk_s] = (c_sel[0], c_sel[1])
+                                    aff_ov_cands_p.append(ov_ap)
+                else:
+                    pert_aff_certified = not bool(pert_unknown_utr_genes)
 
-            pert_utr_encl_ok = (not pert_unknown_utr_genes) or (not is_coupled_p)
+                for row_cp in data_b_rows:
+                    gc_p = str(row_cp["Gene_Symbol"])
+                    pert_aff_certified_by_gene[gc_p] = pert_aff_certified
+                    pert_aff_guar_by_gene[gc_p] = (
+                        "exact_joint_utr_and_affinity_cartesian"
+                        if pert_aff_certified
+                        else "sampled_joint_utr_and_affinity_range_only"
+                    )
+
+                if len(utr_prof_cands_p) * len(aff_ov_cands_p) <= 48:
+                    for u_cand_p in utr_prof_cands_p:
+                        for a_cand_p in aff_ov_cands_p:
+                            if u_cand_p is utr_isoform_profiles and not a_cand_p:
+                                continue
+                            trial_records_p.append((a_cand_p, u_cand_p, _eval_pert_aff_assignment(a_cand_p, u_cand_p)))
+                else:
+                    pert_aff_certified = False
+                    for gc_p in list(pert_aff_certified_by_gene):
+                        pert_aff_certified_by_gene[gc_p] = False
+                        pert_aff_guar_by_gene[gc_p] = "sampled_joint_utr_and_affinity_range_only"
+                    for u_cand_p in utr_prof_cands_p[1:]:
+                        trial_records_p.append(({}, u_cand_p, _eval_pert_aff_assignment({}, u_cand_p)))
+                    for a_cand_p in aff_ov_cands_p[1:]:
+                        trial_records_p.append((a_cand_p, utr_isoform_profiles, _eval_pert_aff_assignment(a_cand_p, utr_isoform_profiles)))
+                    for u_cand_p in utr_prof_cands_p[1:5]:
+                        for a_cand_p in aff_ov_cands_p[1:5]:
+                            trial_records_p.append((a_cand_p, u_cand_p, _eval_pert_aff_assignment(a_cand_p, u_cand_p)))
+
+            pert_utr_encl_ok_global = (not pert_unknown_utr_genes) or (not is_coupled_p)
             for row in data_b_rows:
                 g_ad = str(row["Gene_Symbol"])
                 in_unknown_utr_g = g_ad in pert_unknown_utr_genes
                 if not is_coupled_p and g_ad not in pert_aff_disc_genes and not in_unknown_utr_g:
                     continue
                 mid_ad = float(row.get("log2_fold_change") or 0.0)
-                vals_ad = [mid_ad] + [tm_p.get(g_ad, mid_ad) for _, _, tm_p in trial_records_p]
-                lo_ad = min(vals_ad)
-                hi_ad = max(vals_ad)
-                joint_cert_row = bool(pert_aff_certified and pert_utr_encl_ok and row.get("isoform_threshold_1_5x_robust") != "indeterminate")
+                cand_states_g: list[tuple[dict[tuple[str, str, int, int], tuple[float, float | None]], dict[str, list[dict[str, Any]]] | None, float]] = [
+                    ({}, utr_isoform_profiles, mid_ad)
+                ] + [(a_m, u_m, float(tm_p.get(g_ad, mid_ad))) for a_m, u_m, tm_p in trial_records_p]
+                min_st_g = min(cand_states_g, key=lambda x: x[2])
+                max_st_g = max(cand_states_g, key=lambda x: x[2])
+                lo_ad = float(min_st_g[2])
+                hi_ad = float(max_st_g[2])
+                gene_aff_cert = bool(pert_aff_certified_by_gene.get(g_ad, pert_aff_certified))
+                utr_only_cert_row = row.get("utr_only_threshold_1_5x_robust", row.get("isoform_threshold_1_5x_robust")) != "indeterminate"
+                joint_cert_row = bool(gene_aff_cert and pert_utr_encl_ok_global and utr_only_cert_row)
                 if abs(hi_ad - lo_ad) <= 1e-12 and g_ad not in pert_aff_disc_genes and not in_unknown_utr_g and joint_cert_row:
                     continue
                 pert_aff_bounds_by_gene[g_ad] = (round(lo_ad, 6), round(hi_ad, 6))
                 row["affinity_min_log2fc"] = round(lo_ad, 6)
                 row["affinity_max_log2fc"] = round(hi_ad, 6)
-                joint_lo_ad = min(float(row.get("isoform_min_log2fc", mid_ad)), lo_ad)
-                joint_hi_ad = max(float(row.get("isoform_max_log2fc", mid_ad)), hi_ad)
-                row["isoform_min_log2fc"] = round(joint_lo_ad, 6)
-                row["isoform_max_log2fc"] = round(joint_hi_ad, 6)
+                utr_lo_prev = float(row.get("utr_only_min_log2fc", mid_ad))
+                utr_hi_prev = float(row.get("utr_only_max_log2fc", mid_ad))
+                ach_lo_prev = float(row.get("isoform_achieved_min_log2fc") if row.get("isoform_achieved_min_log2fc") is not None else utr_lo_prev)
+                ach_hi_prev = float(row.get("isoform_achieved_max_log2fc") if row.get("isoform_achieved_max_log2fc") is not None else utr_hi_prev)
+                joint_ach_lo = min(ach_lo_prev, lo_ad)
+                joint_ach_hi = max(ach_hi_prev, hi_ad)
+                joint_lo_ad = min(utr_lo_prev, lo_ad)
+                joint_hi_ad = max(utr_hi_prev, hi_ad)
+                row["isoform_min_log2fc"] = round(joint_lo_ad, 8)
+                row["isoform_max_log2fc"] = round(joint_hi_ad, 8)
+                row["isoform_achieved_min_log2fc"] = round(joint_ach_lo, 8)
+                row["isoform_achieved_max_log2fc"] = round(joint_ach_hi, 8)
+                row["isoform_outer_min_log2fc"] = (math.floor(joint_lo_ad * 1e8) / 1e8) if joint_cert_row else None
+                row["isoform_outer_max_log2fc"] = (math.ceil(joint_hi_ad * 1e8) / 1e8) if joint_cert_row else None
+                row["isoform_bound_guarantee"] = pert_aff_guar_by_gene.get(
+                    g_ad,
+                    "exact_joint_utr_and_affinity_cartesian" if joint_cert_row else "sampled_joint_utr_and_affinity_range_only",
+                )
+
+                # Replay-verify min & max witnesses for affected/sign-flipping/assumption-dependent genes using ONLY public overrides!
+                need_witness_check = bool(
+                    g_ad in pert_aff_disc_genes
+                    or in_unknown_utr_g
+                    or (lo_ad < -1e-6 and hi_ad > 1e-6)
+                    or (min(abs(joint_lo_ad), abs(joint_hi_ad)) < thr_1_5x - 1e-9 and max(abs(joint_lo_ad), abs(joint_hi_ad)) >= thr_1_5x - 1e-9)
+                )
+                replay_both_ok = True
+                if need_witness_check:
+                    min_repro_ov: dict[str, Any] = {}
+                    max_repro_ov: dict[str, Any] = {}
+                    min_aff_ser = _serialize_pert_ov_map(min_st_g[0])
+                    max_aff_ser = _serialize_pert_ov_map(max_st_g[0])
+                    if min_aff_ser:
+                        min_repro_ov["siteAffinityOverrides"] = min_aff_ser
+                    if max_aff_ser:
+                        max_repro_ov["siteAffinityOverrides"] = max_aff_ser
+                    min_utr_ser = _serialize_pert_utr_profiles(min_st_g[1])
+                    max_utr_ser = _serialize_pert_utr_profiles(max_st_g[1])
+                    if min_utr_ser:
+                        min_repro_ov["utrIsoformProfiles"] = min_utr_ser
+                    if max_utr_ser:
+                        max_repro_ov["utrIsoformProfiles"] = max_utr_ser
+                    rep_min_map = _replay_pert_from_public_overrides(min_repro_ov)
+                    rep_max_map = _replay_pert_from_public_overrides(max_repro_ov)
+                    rep_min_v = float(rep_min_map.get(g_ad, mid_ad))
+                    rep_max_v = float(rep_max_map.get(g_ad, mid_ad))
+                    err_min_v = abs(rep_min_v - lo_ad)
+                    err_max_v = abs(rep_max_v - hi_ad)
+                    replay_both_ok = bool(err_min_v <= 1e-8 and err_max_v <= 1e-8)
+                    if not replay_both_ok:
+                        pert_aff_witness_verified = False
+                    min_w_rec = {
+                        "witnessVerified": bool(err_min_v <= 1e-8),
+                        "predictedLog2FC": round(lo_ad, 8),
+                        "replayedPredictedLog2FC": round(rep_min_v, 8),
+                        "replayAbsErrorLog2FC": float(f"{err_min_v:.3e}"),
+                        "reproduciblePayloadOverrides": min_repro_ov,
+                    }
+                    max_w_rec = {
+                        "witnessVerified": bool(err_max_v <= 1e-8),
+                        "predictedLog2FC": round(hi_ad, 8),
+                        "replayedPredictedLog2FC": round(rep_max_v, 8),
+                        "replayAbsErrorLog2FC": float(f"{err_max_v:.3e}"),
+                        "reproduciblePayloadOverrides": max_repro_ov,
+                    }
+                    jw_entry_g: dict[str, Any] = {
+                        "witnessVerified": replay_both_ok,
+                        "enclosureCertified": joint_cert_row,
+                        "minWitness": min_w_rec,
+                        "maxWitness": max_w_rec,
+                    }
+                    if lo_ad < -1e-6 and hi_ad > 1e-6:
+                        jw_entry_g["negativeWitness"] = min_w_rec
+                        jw_entry_g["positiveWitness"] = max_w_rec
+                    joint_witnesses_by_gene[g_ad] = jw_entry_g
+
+                # Update primary `isoform_sign_status` & `isoform_direction_robust` strictly on the JOINT `(UTR, affinity)` domain!
+                if row.get("utr_only_sign_status") == "sign_flip_confirmed":
+                    row["isoform_sign_status"] = "sign_flip_confirmed"
+                    row["isoform_direction_robust"] = False
+                elif lo_ad < -1e-6 and hi_ad > 1e-6 and replay_both_ok:
+                    row["isoform_sign_status"] = "sign_flip_confirmed"
+                    row["isoform_direction_robust"] = False
+                elif joint_ach_lo < -1e-6 and joint_ach_hi > 1e-6:
+                    row["isoform_sign_status"] = "unresolved"
+                    row["isoform_direction_robust"] = False
+                elif joint_cert_row and (
+                    joint_lo_ad > 1e-7
+                    or joint_hi_ad < -1e-7
+                    or (abs(joint_lo_ad) <= 1e-11 and abs(joint_hi_ad) <= 1e-11)
+                ):
+                    row["isoform_sign_status"] = "sign_flip_excluded"
+                    row["isoform_direction_robust"] = True
+                else:
+                    row["isoform_sign_status"] = "unresolved"
+                    row["isoform_direction_robust"] = False
+
                 max_abs_ad = max(abs(joint_lo_ad), abs(joint_hi_ad))
                 min_abs_ad = 0.0 if (joint_lo_ad <= 0.0 <= joint_hi_ad) else min(abs(joint_lo_ad), abs(joint_hi_ad))
                 if min_abs_ad < thr_1_5x - 1e-9 and max_abs_ad >= thr_1_5x - 1e-9:
@@ -19581,25 +19980,67 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                         else ("affinity_assumption_dependent" if bool(pert_site_vars) else "utr_share_assumption_dependent")
                     )
                     row["isoform_threshold_1_5x_robust"] = False
-                    row["isoform_candidate_inclusion_robust"] = False
                     affinity_assumption_dependent_genes.append(g_ad)
                 elif not joint_cert_row:
                     row["isoform_candidate_1_5x_status"] = (
                         "undetermined_unbounded_affinity_space"
-                        if (not pert_aff_certified and pert_utr_encl_ok)
+                        if (not gene_aff_cert and pert_utr_encl_ok_global)
                         else "undetermined_joint_utr_affinity_space"
                     )
                     row["isoform_threshold_1_5x_robust"] = False
-                    row["isoform_candidate_inclusion_robust"] = False
                     affinity_undetermined_genes.append(g_ad)
+                elif min_abs_ad >= thr_1_5x - 1e-9 and (joint_lo_ad * joint_hi_ad > 0.0):
+                    row["isoform_candidate_1_5x_status"] = "robustly_included_1_5x"
+                    row["isoform_threshold_1_5x_robust"] = True
+                else:
+                    row["isoform_candidate_1_5x_status"] = "robustly_excluded_1_5x"
+                    row["isoform_threshold_1_5x_robust"] = True
+
+                row["isoform_candidate_inclusion_robust"] = bool(
+                    row["isoform_direction_robust"] is True and row["isoform_threshold_1_5x_robust"] is True
+                )
+
+            # Synchronize `isoform_cooccurrence_summary` counts with updated joint `(UTR, affinity)` row statuses
+            re_sign_cnts: Counter[str] = Counter()
+            re_c15_cnts: Counter[str] = Counter()
+            re_sign_flips = 0
+            re_cand_flips = 0
+            re_indet = 0
+            re_max_w = float(isoform_cooccurrence_summary.get("maxLog2fcBoundWidth") or 0.0)
+            for r_sync in data_b_rows:
+                if float(r_sync.get("dataA_tpm") or 0.0) <= 0.0:
+                    continue
+                ss_v = str(r_sync.get("isoform_sign_status") or "sign_flip_excluded")
+                c15_v = str(r_sync.get("isoform_candidate_1_5x_status") or "robustly_excluded_1_5x")
+                re_sign_cnts[ss_v] += 1
+                re_c15_cnts[c15_v] += 1
+                if ss_v == "sign_flip_confirmed":
+                    re_sign_flips += 1
+                if r_sync.get("isoform_candidate_inclusion_robust") is False:
+                    re_cand_flips += 1
+                elif r_sync.get("isoform_candidate_inclusion_robust") == "indeterminate":
+                    re_indet += 1
+                w_sync = abs(float(r_sync.get("isoform_max_log2fc") or 0.0) - float(r_sync.get("isoform_min_log2fc") or 0.0))
+                if w_sync > re_max_w:
+                    re_max_w = w_sync
+            isoform_cooccurrence_summary["signFlipCount"] = re_sign_flips
+            isoform_cooccurrence_summary["candidateInclusionFlipCount1_5x"] = re_cand_flips
+            isoform_cooccurrence_summary["indeterminateRobustnessGeneCount"] = re_indet
+            isoform_cooccurrence_summary["maxLog2fcBoundWidth"] = round(re_max_w, 6)
+            isoform_cooccurrence_summary["signStatusCounts"] = dict(re_sign_cnts)
+            isoform_cooccurrence_summary["candidate1_5xStatusCounts"] = dict(re_c15_cnts)
+
         isoform_cooccurrence_summary["affinityDiscrepantGeneCount"] = len(pert_aff_disc_genes)
-        isoform_cooccurrence_summary["affinityEnclosureCertified"] = bool(pert_aff_certified and (not pert_unknown_utr_genes or eff_matching_mode not in {"continuous_langmuir", "target_depletion_only"}))
+        isoform_cooccurrence_summary["affinityEnclosureCertified"] = bool(
+            pert_aff_certified and (not pert_unknown_utr_genes or eff_matching_mode not in {"continuous_langmuir", "target_depletion_only"})
+        )
         isoform_cooccurrence_summary["affinityWitnessVerifiedByReplay"] = pert_aff_witness_verified
         isoform_cooccurrence_summary["affinityAssumptionDependent1_5xGenes"] = sorted(affinity_assumption_dependent_genes)
         isoform_cooccurrence_summary["affinityUndetermined1_5xGenes"] = sorted(affinity_undetermined_genes)
         isoform_cooccurrence_summary["affinityLog2fcBoundsByGene"] = {
             k_ab: [v_ab[0], v_ab[1]] for k_ab, v_ab in sorted(pert_aff_bounds_by_gene.items())
         }
+        isoform_cooccurrence_summary["jointSignAndAffinityWitnessesByGene"] = joint_witnesses_by_gene
 
         # Exogenous/unmeasured fine-grid dose-range stability across [5%, 10%, 15%, 25%, 35%, 45%, 50%] loaded-pool share (Section 7A)
         eval_dose_stability = parse_bool_flag(payload.get("evaluateDoseStability"), default=True)
@@ -20276,6 +20717,14 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
         "isoform_candidate_inclusion_robust",
         "isoform_bound_guarantee",
         "isoform_bound_scope",
+        "utr_only_min_log2fc",
+        "utr_only_max_log2fc",
+        "utr_only_sign_status",
+        "utr_only_direction_robust",
+        "utr_only_candidate_1_5x_status",
+        "utr_only_bound_guarantee",
+        "affinity_min_log2fc",
+        "affinity_max_log2fc",
         "dose_sign_consistent",
         "dose_top20_stable",
         "dose_top20_all_grid",
@@ -20337,6 +20786,14 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
             "isoform_candidate_inclusion_robust",
             "isoform_bound_guarantee",
             "isoform_bound_scope",
+            "utr_only_min_log2fc",
+            "utr_only_max_log2fc",
+            "utr_only_sign_status",
+            "utr_only_direction_robust",
+            "utr_only_candidate_1_5x_status",
+            "utr_only_bound_guarantee",
+            "affinity_min_log2fc",
+            "affinity_max_log2fc",
             "dose_min_log2fc",
             "dose_max_log2fc",
             "dose_sign_consistent",
@@ -21946,20 +22403,69 @@ def evaluate_multistage_dose_calibration_series(
         return best_smax, best_ec50
 
     emp_sh_all_pcts = [float(d["loadedShare"]) * 100.0 for d in dose_means if d["loadedShare"] is not None]
+    occ_obs_type = next(iter(seen_occ_types), None)
+    abs_occ_measured = occ_obs_type == "absolute_occupancy_fraction_0_to_1"
+
+    # Stage-specific empirical domains (Round-20 Item 3):
+    # RNA-response concentration calibration and `validatedEmpiricalDomain` MUST be gated strictly on the 3-stage
+    # supported domain where `loadedShare`, absolute `targetSiteOccupancy` in [0, 1], AND `rnaDrop` are ALL measured!
+    # Adding a high-dose loading-only row (no siteOccupancy, no RNA) expands `doseToLoadingDomain` ONLY, never `validatedEmpiricalDomain`!
+    def _build_stage_domain(rows_st: list[dict[str, float | None]], include_sh: bool = False, include_occ: bool = False, include_rna: bool = False) -> dict[str, Any] | None:
+        if not rows_st:
+            return None
+        d_list = [float(r["doseNm"]) for r in rows_st if r["doseNm"] is not None]
+        out_dom: dict[str, Any] = {
+            "nUniqueDoses": len(d_list),
+            "minDoseNm": round(min(d_list), 6) if d_list else None,
+            "maxDoseNm": round(max(d_list), 6) if d_list else None,
+        }
+        if include_sh:
+            sh_l = [float(r["loadedShare"]) * 100.0 for r in rows_st if r["loadedShare"] is not None]
+            out_dom["minRealizedLoadedSharePct"] = round(min(sh_l), 4) if sh_l else None
+            out_dom["maxRealizedLoadedSharePct"] = round(max(sh_l), 4) if sh_l else None
+        if include_occ:
+            oc_l = [float(r["siteOcc"]) for r in rows_st if r["siteOcc"] is not None]
+            out_dom["minSiteOccupancy"] = round(min(oc_l), 6) if oc_l else None
+            out_dom["maxSiteOccupancy"] = round(max(oc_l), 6) if oc_l else None
+        if include_rna:
+            rn_l = [float(r["rnaDrop"]) for r in rows_st if r["rnaDrop"] is not None]
+            out_dom["minRnaLog2Drop"] = round(min(rn_l), 6) if rn_l else None
+            out_dom["maxRnaLog2Drop"] = round(max(rn_l), 6) if rn_l else None
+        return out_dom
+
+    dose_s0_rows = [d for d in dose_means if d["copies"] is not None]
+    dose_s1_rows = [d for d in dose_means if d["loadedShare"] is not None]
+    dose_s2_rows = [d for d in dose_means if d["loadedShare"] is not None and d["siteOcc"] is not None]
+    dose_s3_rows = [d for d in dose_means if d["siteOcc"] is not None and d["rnaDrop"] is not None]
+    dose_three_stage = [
+        d
+        for d in dose_means
+        if abs_occ_measured and d["loadedShare"] is not None and d["siteOcc"] is not None and d["rnaDrop"] is not None
+    ]
+    stage_domains_audit = {
+        "doseNm_to_intracellularCopies": _build_stage_domain(dose_s0_rows),
+        "doseNm_to_loadedShare": _build_stage_domain(dose_s1_rows, include_sh=True),
+        "loadedShare_to_siteOccupancy": _build_stage_domain(dose_s2_rows, include_sh=True, include_occ=True),
+        "siteOccupancy_to_rnaResponse": _build_stage_domain(dose_s3_rows, include_occ=True, include_rna=True),
+        "threeStageSupportedRnaDomain": _build_stage_domain(dose_three_stage, include_sh=True, include_occ=True, include_rna=True),
+    }
+
+    three_stage_sh_pcts = [float(d["loadedShare"]) * 100.0 for d in dose_three_stage if d["loadedShare"] is not None]
+    sh_pcts_for_domain_chk = three_stage_sh_pcts if three_stage_sh_pcts else emp_sh_all_pcts
     domain_concordant = True
     domain_mismatch_reason: str | None = None
-    if raw_model_pts and emp_sh_all_pcts:
+    if raw_model_pts and sh_pcts_for_domain_chk:
         r_curve_min = raw_model_pts[0][0]
         r_curve_max = raw_model_pts[-1][0]
-        if min(emp_sh_all_pcts) < s0_pct - 2.0:
+        if min(sh_pcts_for_domain_chk) < s0_pct - 2.0:
             domain_concordant = False
             domain_mismatch_reason = (
-                f"Empirical AGO2 loaded share min ({min(emp_sh_all_pcts):.2f}%) is below baseline endogenous share ({s0_pct:.2f}%)."
+                f"Empirical AGO2 loaded share min ({min(sh_pcts_for_domain_chk):.2f}%) is below baseline endogenous share ({s0_pct:.2f}%)."
             )
-        elif max(emp_sh_all_pcts) < r_curve_min - 3.0 or min(emp_sh_all_pcts) > r_curve_max + 3.0:
+        elif max(sh_pcts_for_domain_chk) < r_curve_min - 3.0 or min(sh_pcts_for_domain_chk) > r_curve_max + 3.0:
             domain_concordant = False
             domain_mismatch_reason = (
-                f"Empirical AGO2 loaded share range [{min(emp_sh_all_pcts):.2f}%, {max(emp_sh_all_pcts):.2f}%] "
+                f"Empirical AGO2 loaded share range [{min(sh_pcts_for_domain_chk):.2f}%, {max(sh_pcts_for_domain_chk):.2f}%] "
                 f"does not overlap model {used_share_axis} curve [{r_curve_min:.2f}%, {r_curve_max:.2f}%]."
             )
 
@@ -21967,12 +22473,18 @@ def evaluate_multistage_dose_calibration_series(
     fitted_params_out: dict[str, float] | None = None
     heldout_audit: dict[str, Any] = {"status": "not_evaluated", "evaluated": False, "passed": False}
 
-    dose_full_sh_rna = [
-        d for d in dose_means if d["loadedShare"] is not None and d["rnaDrop"] is not None
-    ]
+    dose_full_sh_rna = (
+        list(dose_three_stage)
+        if dose_three_stage
+        else [d for d in dose_means if d["loadedShare"] is not None and d["rnaDrop"] is not None]
+    )
     if len(model_pts) >= 2 and len(p_dose_rna) >= 3:
         m_net_slope = model_pts[-1][1] - model_pts[0][1]
-        emp_net_slope = p_dose_rna[-1][1] - p_dose_rna[0][1]
+        emp_net_slope = (
+            (float(dose_full_sh_rna[-1]["rnaDrop"]) - float(dose_full_sh_rna[0]["rnaDrop"]))
+            if len(dose_full_sh_rna) >= 3
+            else (p_dose_rna[-1][1] - p_dose_rna[0][1])
+        )
         if len(dose_full_sh_rna) >= 3:
             emp_y_seq = [float(d["rnaDrop"]) for d in dose_full_sh_rna]
             mod_y_at_emp_sh = [_interp_model_drop(float(d["loadedShare"]) * 100.0) for d in dose_full_sh_rna]
@@ -22002,9 +22514,19 @@ def evaluate_multistage_dose_calibration_series(
             "concordant": mod_conc_ok,
         }
 
-        pts_full_rows = [
-            p for p in clean_pts if p["loadedShare"] is not None and p["rnaMeanDirectLog2Drop"] is not None
-        ]
+        pts_full_rows = (
+            [
+                p
+                for p in clean_pts
+                if p["loadedShare"] is not None
+                and p["siteOccupancyDelta"] is not None
+                and p["rnaMeanDirectLog2Drop"] is not None
+            ]
+            if abs_occ_measured
+            else [
+                p for p in clean_pts if p["loadedShare"] is not None and p["rnaMeanDirectLog2Drop"] is not None
+            ]
+        )
         unique_full_doses = sorted({float(p["doseKey"]) for p in pts_full_rows})
         if len(unique_full_doses) >= 3 and domain_concordant:
             dose_level_pairs = [
@@ -22021,6 +22543,59 @@ def evaluate_multistage_dose_calibration_series(
             ho_preds: list[dict[str, Any]] = []
             fold_param_records: list[dict[str, float]] = []
             same_dose_leak_blocked = False
+
+            def _eval_ho_fold_pred(
+                dk_ho_f: float,
+                ho_grp_f: list[dict[str, Any]],
+                tr_pairs_f: list[tuple[float, float]],
+                sm_tr_f: float,
+                ec_tr_f: float,
+            ) -> dict[str, Any]:
+                sh_obs_f = math.fsum(float(x["loadedShare"]) * 100.0 for x in ho_grp_f) / len(ho_grp_f)
+                rna_obs_f = math.fsum(float(x["rnaMeanDirectLog2Drop"]) for x in ho_grp_f) / len(ho_grp_f)
+                sh_hat_f = s0_pct + (sm_tr_f - s0_pct) * dk_ho_f / (ec_tr_f + dk_ho_f)
+                rna_hat_f = _interp_model_drop(sh_hat_f)
+                # Inverse concentration estimation & 95% PI coverage on unseen dose/culture (Round-20 Item 3)
+                tr_res_sq = [
+                    ((s0_pct + (sm_tr_f - s0_pct) * c_t / (ec_tr_f + c_t)) - s_t) ** 2 for c_t, s_t in tr_pairs_f
+                ]
+                df_tr_f = max(1, len(tr_pairs_f) - 2)
+                sd_tr_sh = math.sqrt(math.fsum(tr_res_sq) / float(df_tr_f)) if tr_res_sq else 0.5
+                t_crit_tr = _student_t_crit_975(df_tr_f)
+                half_w_sh = max(0.25, t_crit_tr * max(0.05, sd_tr_sh) * math.sqrt(1.0 + 1.0 / max(1, len(tr_pairs_f))))
+                c_inv_hat: float | None = None
+                if s0_pct + 1e-6 < sh_obs_f < sm_tr_f - 1e-6:
+                    c_inv_hat = ec_tr_f * (sh_obs_f - s0_pct) / (sm_tr_f - sh_obs_f)
+                sh_lo_inv = max(s0_pct + 1e-6, sh_obs_f - half_w_sh)
+                sh_hi_inv = sh_obs_f + half_w_sh
+                pi_inv_lo = (
+                    0.0
+                    if sh_obs_f - half_w_sh <= s0_pct + 1e-6
+                    else (ec_tr_f * (sh_lo_inv - s0_pct) / max(1e-6, sm_tr_f - sh_lo_inv))
+                )
+                pi_inv_hi = (
+                    None
+                    if sh_hi_inv >= sm_tr_f - 1e-6
+                    else (ec_tr_f * (sh_hi_inv - s0_pct) / (sm_tr_f - sh_hi_inv))
+                )
+                inv_cov = bool(
+                    dk_ho_f >= pi_inv_lo - 1e-6 and (pi_inv_hi is None or dk_ho_f <= pi_inv_hi + 1e-6)
+                )
+                return {
+                    "doseNm": dk_ho_f,
+                    "replicateRowCountHeldOut": len(ho_grp_f),
+                    "observedLoadedSharePct": round(sh_obs_f, 4),
+                    "predictedLoadedSharePct": round(sh_hat_f, 4),
+                    "absErrorLoadedSharePct": round(abs(sh_hat_f - sh_obs_f), 4),
+                    "observedRnaLog2Drop": round(rna_obs_f, 6),
+                    "predictedRnaLog2Drop": round(rna_hat_f, 6),
+                    "absErrorRnaLog2FC": round(abs(rna_hat_f - rna_obs_f), 6),
+                    "predictedInverseDoseNm": round(c_inv_hat, 6) if c_inv_hat is not None else None,
+                    "absErrorInverseDoseNm": round(abs(c_inv_hat - dk_ho_f), 6) if c_inv_hat is not None else None,
+                    "inverseDosePredictionInterval95Nm": [round(pi_inv_lo, 6), round(pi_inv_hi, 6) if pi_inv_hi is not None else None],
+                    "inverseDoseCoveredByPi95": inv_cov,
+                }
+
             if explicit_ho_doses:
                 # Hold out ALL replicates sharing ANY held-out dose OR any held-out `cultureId`!
                 ho_dose_set = set(explicit_ho_doses)
@@ -22043,22 +22618,7 @@ def evaluate_multistage_dose_calibration_series(
                     fold_param_records.append({"sMaxPct": round(sm_tr, 4), "ec50Nm": round(ec_tr, 6)})
                     for dk_ho in explicit_ho_doses:
                         ho_grp = [p for p in pts_full_rows if float(p["doseKey"]) == dk_ho]
-                        sh_obs_ho = math.fsum(float(x["loadedShare"]) * 100.0 for x in ho_grp) / len(ho_grp)
-                        rna_obs_ho = math.fsum(float(x["rnaMeanDirectLog2Drop"]) for x in ho_grp) / len(ho_grp)
-                        sh_hat_ho = s0_pct + (sm_tr - s0_pct) * dk_ho / (ec_tr + dk_ho)
-                        rna_hat_ho = _interp_model_drop(sh_hat_ho)
-                        ho_preds.append(
-                            {
-                                "doseNm": dk_ho,
-                                "replicateRowCountHeldOut": len(ho_grp),
-                                "observedLoadedSharePct": round(sh_obs_ho, 4),
-                                "predictedLoadedSharePct": round(sh_hat_ho, 4),
-                                "absErrorLoadedSharePct": round(abs(sh_hat_ho - sh_obs_ho), 4),
-                                "observedRnaLog2Drop": round(rna_obs_ho, 6),
-                                "predictedRnaLog2Drop": round(rna_hat_ho, 6),
-                                "absErrorRnaLog2FC": round(abs(rna_hat_ho - rna_obs_ho), 6),
-                            }
-                        )
+                        ho_preds.append(_eval_ho_fold_pred(dk_ho, ho_grp, tr_pairs, sm_tr, ec_tr))
                     ho_scheme = "explicit_unseen_dose_and_culture_holdout"
                 else:
                     ho_scheme = "insufficient_unique_training_doses_min_3_required"
@@ -22083,22 +22643,7 @@ def evaluate_multistage_dose_calibration_series(
                     tr_pairs = [(dk_t, math.fsum(vs_t) / len(vs_t)) for dk_t, vs_t in sorted(tr_by_d.items())]
                     sm_tr, ec_tr = _fit_langmuir_dose_to_realized_share(tr_pairs, s0_pct)
                     fold_param_records.append({"heldOutDoseNm": dk_ho, "sMaxPct": round(sm_tr, 4), "ec50Nm": round(ec_tr, 6)})
-                    sh_obs_ho = math.fsum(float(x["loadedShare"]) * 100.0 for x in ho_grp) / len(ho_grp)
-                    rna_obs_ho = math.fsum(float(x["rnaMeanDirectLog2Drop"]) for x in ho_grp) / len(ho_grp)
-                    sh_hat_ho = s0_pct + (sm_tr - s0_pct) * dk_ho / (ec_tr + dk_ho)
-                    rna_hat_ho = _interp_model_drop(sh_hat_ho)
-                    ho_preds.append(
-                        {
-                            "doseNm": dk_ho,
-                            "replicateRowCountHeldOut": len(ho_grp),
-                            "observedLoadedSharePct": round(sh_obs_ho, 4),
-                            "predictedLoadedSharePct": round(sh_hat_ho, 4),
-                            "absErrorLoadedSharePct": round(abs(sh_hat_ho - sh_obs_ho), 4),
-                            "observedRnaLog2Drop": round(rna_obs_ho, 6),
-                            "predictedRnaLog2Drop": round(rna_hat_ho, 6),
-                            "absErrorRnaLog2FC": round(abs(rna_hat_ho - rna_obs_ho), 6),
-                        }
-                    )
+                    ho_preds.append(_eval_ho_fold_pred(dk_ho, ho_grp, tr_pairs, sm_tr, ec_tr))
                 if not valid_all_folds:
                     ho_preds = []
                     fold_param_records = []
@@ -22111,6 +22656,8 @@ def evaluate_multistage_dose_calibration_series(
                 rmse_sh = math.sqrt(math.fsum(float(x["absErrorLoadedSharePct"]) ** 2 for x in ho_preds) / len(ho_preds))
                 max_err_rna = max(float(x["absErrorRnaLog2FC"]) for x in ho_preds)
                 max_err_sh = max(float(x["absErrorLoadedSharePct"]) for x in ho_preds)
+                inv_errs = [float(x["absErrorInverseDoseNm"]) for x in ho_preds if x.get("absErrorInverseDoseNm") is not None]
+                inv_cov_rate = math.fsum(1.0 if bool(x.get("inverseDoseCoveredByPi95")) else 0.0 for x in ho_preds) / len(ho_preds)
                 heldout_audit = {
                     "status": "evaluated",
                     "evaluated": True,
@@ -22123,6 +22670,9 @@ def evaluate_multistage_dose_calibration_series(
                     "heldOutRmseLoadedSharePct": round(rmse_sh, 4),
                     "heldOutMaxAbsErrorRnaLog2FC": round(max_err_rna, 6),
                     "heldOutMaxAbsErrorLoadedSharePct": round(max_err_sh, 4),
+                    "heldOutInverseDoseMaeNm": round(math.fsum(inv_errs) / len(inv_errs), 6) if inv_errs else None,
+                    "heldOutInverseDoseMaxAbsErrorNm": round(max(inv_errs), 6) if inv_errs else None,
+                    "heldOutInverseDosePi95Coverage": round(inv_cov_rate, 4),
                     "passed": bool(mae_rna <= 0.20 and mae_sh <= 10.0 and max_err_rna <= 0.30 and max_err_sh <= 15.0),
                     "foldParameters": fold_param_records,
                     "predictions": ho_preds,
@@ -22153,17 +22703,10 @@ def evaluate_multistage_dose_calibration_series(
                 "passed": False,
             }
 
-    site_occupancy_measured = any(p_x["siteOccupancyDelta"] is not None for p_x in clean_pts)
-    all_three_observables_present = bool(
-        sum(
-            1
-            for p_x in clean_pts
-            if p_x["loadedShare"] is not None and p_x["siteOccupancyDelta"] is not None and p_x["rnaMeanDirectLog2Drop"] is not None
-        )
-        >= 3
-    )
+    site_occupancy_measured = any(p_x["siteOccupancyDelta"] is not None for p_x in clean_pts) and abs_occ_measured
+    all_three_observables_present = len(dose_three_stage) >= 2
     stages_all_measured_and_monotone = bool(
-        st1.get("passed") is True and st2.get("passed") is True and st3.get("passed") is True
+        abs_occ_measured and st1.get("passed") is True and st2.get("passed") is True and st3.get("passed") is True
     )
     if not site_occupancy_measured and obs_dose_dep:
         final_status = "observational_dose_dependence_only"
@@ -22176,12 +22719,13 @@ def evaluate_multistage_dose_calibration_series(
         is_exp_calibrated = False
     elif (
         stages_all_measured_and_monotone
+        and len(dose_three_stage) >= 4
         and bool(model_concordance_audit.get("concordant"))
         and bool(heldout_audit.get("passed"))
     ):
         final_status = "experimentally_calibrated_with_heldout_validation"
         is_exp_calibrated = True
-    elif (stages_all_measured_and_monotone or (all_three_observables_present and len(unique_dose_keys) < 4)) and not bool(heldout_audit.get("evaluated")):
+    elif (stages_all_measured_and_monotone or (all_three_observables_present and len(dose_three_stage) < 4)) and not bool(heldout_audit.get("evaluated")):
         final_status = "insufficient_unique_doses_for_heldout_validation"
         is_exp_calibrated = False
     elif obs_dose_dep:
@@ -22194,15 +22738,17 @@ def evaluate_multistage_dose_calibration_series(
         final_status = "partially_evaluated_missing_observables"
         is_exp_calibrated = False
 
-    occ_obs_type = next(iter(seen_occ_types), None)
+    three_stage_doses = [float(d["doseNm"]) for d in dose_three_stage if d["doseNm"] is not None]
     validated_emp_domain = (
         {
-            "minDoseNm": round(min(unique_dose_keys), 6),
-            "maxDoseNm": round(max(unique_dose_keys), 6),
-            "minRealizedLoadedSharePct": round(min(emp_sh_all_pcts), 4) if emp_sh_all_pcts else None,
-            "maxRealizedLoadedSharePct": round(max(emp_sh_all_pcts), 4) if emp_sh_all_pcts else None,
+            "domainBasis": "three_stage_jointly_measured_loading_occupancy_and_rna",
+            "nThreeStageUniqueDoses": len(three_stage_doses),
+            "minDoseNm": round(min(three_stage_doses), 6),
+            "maxDoseNm": round(max(three_stage_doses), 6),
+            "minRealizedLoadedSharePct": round(min(three_stage_sh_pcts), 4) if three_stage_sh_pcts else None,
+            "maxRealizedLoadedSharePct": round(max(three_stage_sh_pcts), 4) if three_stage_sh_pcts else None,
         }
-        if is_exp_calibrated
+        if (is_exp_calibrated and three_stage_doses)
         else None
     )
     return {
@@ -22214,9 +22760,11 @@ def evaluate_multistage_dose_calibration_series(
         "passed": is_exp_calibrated,
         "pointCount": len(clean_pts),
         "uniqueDoseCount": len(unique_dose_keys),
+        "threeStageSupportedUniqueDoseCount": len(three_stage_doses),
         "calibratedShareAxis": used_share_axis,
         "siteOccupancyObservableType": occ_obs_type,
         "validatedEmpiricalDomain": validated_emp_domain,
+        "stageDomains": stage_domains_audit,
         "baselineEndogenousLoadedSharePct": round(s0_pct, 4),
         "poolShareToRealizedShareFormula": share_transform_formula,
         "observableUnits": observable_units,
@@ -22282,27 +22830,41 @@ def verify_specific_mediation_pathway(
         model_target_gene: str,
         model_pert_mirna: str,
         model_guides: list[str],
-        model_sites: list[tuple[str, str, int, int]],
-    ) -> tuple[dict[str, Any], dict[str, Any], bool, str]:
+        model_sites: list[Any],
+    ) -> tuple[dict[str, Any], dict[str, Any], bool, bool, str, str]:
+        req_sc_norm = str(intervention_scope or "auto").strip().lower()
+        eff_med_scope = "site_only" if (req_sc_norm == "site_only" or bool(model_sites)) else "guide_only"
         decl_audit: dict[str, Any] = {
             "supplied": exp_supplied,
             "booleanClaimsAllTrue": bool_claims_all_true,
             "declaredTargetGene": exp_dict.get("targetGene") if exp_supplied else None,
             "declaredPerturbedMirna": exp_dict.get("perturbedMirna") if exp_supplied else None,
+            "declaredTranscriptId": exp_dict.get("transcriptId") if exp_supplied else None,
+            "declaredCoordinateSystem": exp_dict.get("coordinateSystem") if exp_supplied else None,
             "declaredMediatorGuides": list(exp_dict.get("mediatorGuides") or []) if exp_supplied else [],
             "declaredMediatorSites": list(exp_dict.get("mediatorSites") or []) if exp_supplied else [],
+            "independentBiologicalUnits": exp_dict.get("independentBiologicalUnits") if exp_supplied else None,
+            "designPairing": exp_dict.get("designPairing") if exp_supplied else None,
+            "residualDf": exp_dict.get("residualDf") if exp_supplied else None,
             "quantitativeMeasurementsProvided": False,
         }
         if not exp_supplied:
             conc_audit = {
                 "evaluated": False,
+                "effectiveMediationScope": eff_med_scope,
+                "mediationScopeVerified": "none",
                 "modelMediationPassed": passed_model_in,
                 "identityMatched": False,
+                "siteSpecificIdentityMatched": False,
+                "coordinateSystemMatched": False,
                 "quantitativeDeletionAndRestorationPassed": False,
+                "declaredExperimentConcordantWithModel": False,
+                "siteSpecificExperimentalSupport": False,
+                "userFacingConcordanceLabel": "実験データ未入力（計算機モデル内の介入依存性のみ）",
                 "concordant": False,
                 "rejectionReasons": ["no_experimental_evidence_supplied"],
             }
-            return decl_audit, conc_audit, False, "computational_in_model_dependency_only"
+            return decl_audit, conc_audit, False, False, "computational_in_model_dependency_only", "none"
 
         reasons: list[str] = []
         if not passed_model_in:
@@ -22316,27 +22878,105 @@ def verify_specific_mediation_pathway(
         if not gene_ok:
             reasons.append("target_gene_identity_missing_or_mismatched")
 
+        # Require BOTH model and declared perturbed miRNA to be non-empty and identical (Round-20 Item 7: never `not mod_pert`!)
         decl_pert = str(exp_dict.get("perturbedMirna") or "").strip()
         mod_pert = str(model_pert_mirna or "").strip()
-        pert_ok = bool(decl_pert and (not mod_pert or decl_pert == mod_pert))
+        pert_ok = bool(decl_pert and mod_pert and decl_pert == mod_pert)
         if not pert_ok:
             reasons.append("perturbed_mirna_identity_missing_or_mismatched")
 
+        def _parse_site_spec(s_raw: Any) -> tuple[str, str, int, int, str, str] | None:
+            if isinstance(s_raw, dict):
+                g_m = str(s_raw.get("guide") or s_raw.get("mirna") or "").strip()
+                gn_m = normalize_gene_symbol(str(s_raw.get("gene") or s_raw.get("targetGene") or ""))
+                us_m = int(s_raw.get("utrStart") or s_raw.get("start") or 0)
+                ue_m = int(s_raw.get("utrEnd") or s_raw.get("end") or 0)
+                tx_m = str(s_raw.get("transcriptId") or "").split(".", 1)[0].strip()
+                cs_m = str(s_raw.get("coordinateSystem") or "").strip().lower()
+                return (g_m, gn_m, us_m, ue_m, tx_m, cs_m) if (g_m and gn_m and us_m >= 1 and ue_m >= us_m) else None
+            if isinstance(s_raw, (list, tuple)) and len(s_raw) >= 4:
+                g_m = str(s_raw[0]).strip()
+                gn_m = normalize_gene_symbol(str(s_raw[1]))
+                us_m = int(s_raw[2])
+                ue_m = int(s_raw[3])
+                tx_m = str(s_raw[4] or "").split(".", 1)[0].strip() if len(s_raw) >= 5 else ""
+                cs_m = str(s_raw[5] or "").strip().lower() if len(s_raw) >= 6 else ""
+                return (g_m, gn_m, us_m, ue_m, tx_m, cs_m) if (g_m and gn_m and us_m >= 1 and ue_m >= us_m) else None
+            return None
+
         decl_g_set = {str(x).strip() for x in (exp_dict.get("mediatorGuides") or ()) if str(x).strip()}
         mod_g_set = {str(x).strip() for x in model_guides if str(x).strip()}
-        decl_s_norm = {
-            (str(s[0]), normalize_gene_symbol(str(s[1])), int(s[2]), int(s[3]))
-            for s in (exp_dict.get("mediatorSites") or ())
-            if isinstance(s, (list, tuple)) and len(s) >= 4
-        }
-        mod_s_norm = {(str(s[0]), normalize_gene_symbol(str(s[1])), int(s[2]), int(s[3])) for s in model_sites}
-        mediator_id_ok = bool(
-            (mod_g_set and decl_g_set == mod_g_set)
-            or (mod_s_norm and decl_s_norm == mod_s_norm)
-        )
-        if not mediator_id_ok:
-            reasons.append("mediator_guide_or_site_identity_missing_or_mismatched")
+        decl_s_parsed = [p for p in (_parse_site_spec(s) for s in (exp_dict.get("mediatorSites") or ())) if p is not None]
+        mod_s_parsed = [p for p in (_parse_site_spec(s) for s in model_sites) if p is not None]
+        decl_s_core = {(p[0], p[1], p[2], p[3]) for p in decl_s_parsed}
+        mod_s_core = {(p[0], p[1], p[2], p[3]) for p in mod_s_parsed}
+
+        mod_tx_top = str((perturbation_payload or {}).get("transcriptId") or exp_dict.get("modelTranscriptId") or "").split(".", 1)[0].strip()
+        decl_tx_top = str(exp_dict.get("transcriptId") or "").split(".", 1)[0].strip()
+        mod_cs_top = str((perturbation_payload or {}).get("coordinateSystem") or exp_dict.get("modelCoordinateSystem") or "").strip().lower()
+        decl_cs_top = str(exp_dict.get("coordinateSystem") or "").strip().lower()
+
+        coord_sys_ok = True
+        site_id_ok = False
+        if eff_med_scope == "site_only":
+            # Under `site_only` (or whenever model sites are evaluated), guide-set equality NEVER substitutes for exact site equality!
+            all_sites_on_target_gene = bool(
+                mod_s_core
+                and mod_gene
+                and all(p[1] == mod_gene for p in mod_s_core)
+                and decl_s_core
+                and all(p[1] == mod_gene for p in decl_s_core)
+            )
+            if not all_sites_on_target_gene:
+                reasons.append("mediator_site_gene_missing_or_mismatched_with_target_gene")
+            if not (mod_s_core and decl_s_core == mod_s_core):
+                reasons.append("mediator_site_coordinates_or_guide_mismatched")
+            if mod_g_set and decl_g_set and decl_g_set != mod_g_set:
+                reasons.append("declared_mediator_guides_conflict_with_model_guides")
+            # Enforce transcriptId / coordinateSystem concordance whenever supplied on either side or per-site
+            mod_tx_set = {p[4] for p in mod_s_parsed if p[4]} | ({mod_tx_top} if mod_tx_top else set())
+            decl_tx_set = {p[4] for p in decl_s_parsed if p[4]} | ({decl_tx_top} if decl_tx_top else set())
+            if mod_tx_set or decl_tx_set:
+                if not (mod_tx_set and decl_tx_set and mod_tx_set == decl_tx_set):
+                    coord_sys_ok = False
+                    reasons.append("transcript_id_missing_or_mismatched")
+            mod_cs_set = {p[5] for p in mod_s_parsed if p[5]} | ({mod_cs_top} if mod_cs_top else set())
+            decl_cs_set = {p[5] for p in decl_s_parsed if p[5]} | ({decl_cs_top} if decl_cs_top else set())
+            if mod_cs_set or decl_cs_set:
+                if not (mod_cs_set and decl_cs_set and mod_cs_set == decl_cs_set):
+                    coord_sys_ok = False
+                    reasons.append("coordinate_system_missing_or_mismatched")
+            site_id_ok = bool(
+                all_sites_on_target_gene
+                and mod_s_core
+                and decl_s_core == mod_s_core
+                and coord_sys_ok
+                and (not (mod_g_set and decl_g_set) or decl_g_set == mod_g_set)
+            )
+            mediator_id_ok = site_id_ok
+        else:
+            # `guide_only`: evaluate strictly as guide-level dependency (`siteSpecificExperimentalSupport = False`!)
+            mediator_id_ok = bool(mod_g_set and decl_g_set == mod_g_set)
+            if not mediator_id_ok:
+                reasons.append("mediator_guide_identity_missing_or_mismatched")
+            if decl_s_core and mod_gene and any(p[1] != mod_gene for p in decl_s_core):
+                mediator_id_ok = False
+                reasons.append("declared_site_on_different_target_gene")
+
         identity_ok = bool(gene_ok and pert_ok and mediator_id_ok)
+
+        # Link quantitative SEs to independent biological units / residual DF / paired covariance when supplied
+        bio_units_ok = True
+        raw_n_units = exp_dict.get("independentBiologicalUnits")
+        raw_res_df = exp_dict.get("residualDf")
+        if raw_n_units is not None:
+            if isinstance(raw_n_units, bool) or int(raw_n_units) < 2:
+                bio_units_ok = False
+                reasons.append("insufficient_independent_biological_units_min_2_required")
+        if raw_res_df is not None:
+            if isinstance(raw_res_df, bool) or int(raw_res_df) < 1:
+                bio_units_ok = False
+                reasons.append("insufficient_experimental_residual_df_min_1_required")
 
         raw_ei = exp_dict.get("intactEffectLog2FC")
         raw_ei_se = exp_dict.get("intactEffectSeLog2FC")
@@ -22350,7 +22990,7 @@ def verify_specific_mediation_pathway(
         )
         decl_audit["quantitativeMeasurementsProvided"] = quant_present
         quant_ok = False
-        if quant_present:
+        if quant_present and bio_units_ok:
             ei, ei_se = float(raw_ei), float(raw_ei_se)
             ed, ed_se = float(raw_ed), float(raw_ed_se)
             er, er_se = float(raw_er), float(raw_er_se)
@@ -22363,39 +23003,99 @@ def verify_specific_mediation_pathway(
             if ei_se <= 0.0 or ed_se <= 0.0 or er_se <= 0.0:
                 reasons.append("non_positive_experimental_standard_error")
             else:
-                same_sign_intact = (ei * model_intact_lfc) > 0.0 and abs(ei) >= float(min_detectable_abs_log2fc)
-                z_intact = abs(ei) / ei_se
-                del_drop = ei - ed if ei > 0.0 else ed - ei
-                z_del = del_drop / math.sqrt(ei_se * ei_se + ed_se * ed_se)
-                rest_gain = er - ed if ei > 0.0 else ed - er
-                z_rest = rest_gain / math.sqrt(er_se * er_se + ed_se * ed_se)
-                del_collapsed = abs(ed) <= 0.50 * abs(ei)
-                rest_recovered = (er * ei) > 0.0 and abs(er) >= 0.50 * abs(ei)
-                quant_ok = bool(
-                    same_sign_intact and z_intact >= 1.96 and del_collapsed and z_del >= 1.96 and rest_recovered and z_rest >= 1.96
-                )
-                if not quant_ok:
-                    reasons.append("quantitative_deletion_or_restoration_criteria_failed")
-        else:
+                raw_del_c_se = exp_dict.get("deletionContrastSeLog2FC")
+                raw_rest_c_se = exp_dict.get("restorationContrastSeLog2FC")
+                raw_cov_id = exp_dict.get("intactDeletionCovarianceLog2FC")
+                raw_cov_rd = exp_dict.get("restoredDeletionCovarianceLog2FC")
+                cov_valid = True
+                if raw_del_c_se is not None:
+                    se_del_c = float(raw_del_c_se)
+                    if se_del_c <= 0.0 or not math.isfinite(se_del_c):
+                        cov_valid = False
+                elif raw_cov_id is not None:
+                    cov_id_f = float(raw_cov_id)
+                    var_del_c = ei_se * ei_se + ed_se * ed_se - 2.0 * cov_id_f
+                    if abs(cov_id_f) > ei_se * ed_se + 1e-12 or var_del_c <= 0.0:
+                        cov_valid = False
+                        se_del_c = 0.0
+                    else:
+                        se_del_c = math.sqrt(var_del_c)
+                else:
+                    se_del_c = math.sqrt(ei_se * ei_se + ed_se * ed_se)
+
+                if raw_rest_c_se is not None:
+                    se_rest_c = float(raw_rest_c_se)
+                    if se_rest_c <= 0.0 or not math.isfinite(se_rest_c):
+                        cov_valid = False
+                elif raw_cov_rd is not None:
+                    cov_rd_f = float(raw_cov_rd)
+                    var_rest_c = er_se * er_se + ed_se * ed_se - 2.0 * cov_rd_f
+                    if abs(cov_rd_f) > er_se * ed_se + 1e-12 or var_rest_c <= 0.0:
+                        cov_valid = False
+                        se_rest_c = 0.0
+                    else:
+                        se_rest_c = math.sqrt(var_rest_c)
+                else:
+                    se_rest_c = math.sqrt(er_se * er_se + ed_se * ed_se)
+
+                if not cov_valid:
+                    reasons.append("invalid_contrast_covariance_or_se")
+                else:
+                    crit_z = _student_t_crit_975(int(raw_res_df)) if (raw_res_df is not None and int(raw_res_df) >= 1) else 1.96
+                    same_sign_intact = (ei * model_intact_lfc) > 0.0 and abs(ei) >= float(min_detectable_abs_log2fc)
+                    z_intact = abs(ei) / ei_se
+                    del_drop = ei - ed if ei > 0.0 else ed - ei
+                    z_del = del_drop / se_del_c
+                    rest_gain = er - ed if ei > 0.0 else ed - er
+                    z_rest = rest_gain / se_rest_c
+                    del_collapsed = abs(ed) <= 0.50 * abs(ei)
+                    rest_recovered = (er * ei) > 0.0 and abs(er) >= 0.50 * abs(ei)
+                    quant_ok = bool(
+                        same_sign_intact and z_intact >= crit_z and del_collapsed and z_del >= crit_z and rest_recovered and z_rest >= crit_z
+                    )
+                    if not quant_ok:
+                        reasons.append("quantitative_deletion_or_restoration_criteria_failed")
+        elif not quant_present:
             reasons.append("missing_quantitative_deletion_restoration_effect_and_se")
 
-        concordant_all = bool(passed_model_in and bool_claims_all_true and identity_ok and quant_ok)
+        concordant_all = bool(passed_model_in and bool_claims_all_true and identity_ok and bio_units_ok and quant_ok)
+        site_specific_ok = bool(concordant_all and eff_med_scope == "site_only" and site_id_ok)
+        scope_verified = (
+            "site_specific"
+            if site_specific_ok
+            else ("guide_level_only" if concordant_all else "none")
+        )
+        ui_label = (
+            "申告された実験結果とモデルが整合（部位特異的）"
+            if site_specific_ok
+            else ("申告された実験結果とモデルが整合（ガイド単位）" if concordant_all else "申告された実験結果とモデルが不整合または未検証")
+        )
         conc_audit = {
             "evaluated": True,
+            "effectiveMediationScope": eff_med_scope,
+            "mediationScopeVerified": scope_verified,
             "modelMediationPassed": passed_model_in,
             "booleanAssayFlagsPassed": bool_claims_all_true,
             "identityMatched": identity_ok,
+            "siteSpecificIdentityMatched": site_id_ok,
+            "coordinateSystemMatched": coord_sys_ok,
+            "biologicalUnitDesignValid": bio_units_ok,
             "quantitativeDeletionAndRestorationPassed": quant_ok,
+            "declaredExperimentConcordantWithModel": concordant_all,
+            "siteSpecificExperimentalSupport": site_specific_ok,
+            "userFacingConcordanceLabel": ui_label,
             "concordant": concordant_all,
             "rejectionReasons": reasons,
         }
-        if concordant_all:
-            tier_out = "blinded_wetlab_and_model_quantitatively_concordant"
+        if site_specific_ok:
+            tier_out = "declared_experiment_concordant_with_model_site_specific"
+        elif concordant_all:
+            tier_out = "declared_experiment_concordant_with_model_guide_level_only"
         elif not passed_model_in:
             tier_out = "unverified_declared_claim_contradicts_failed_model_mediation"
         else:
             tier_out = "computational_in_model_dependency_with_unquantified_or_unmatched_claim"
-        return decl_audit, conc_audit, concordant_all, tier_out
+        return decl_audit, conc_audit, concordant_all, site_specific_ok, tier_out, scope_verified
 
     req_scope_m = str(intervention_scope or "auto").strip().lower()
     if req_scope_m == "site_only" and not candidate_mediator_sites:
@@ -22465,7 +23165,7 @@ def verify_specific_mediation_pathway(
         restored_exact = abs(restored_v - intact_v) <= 1e-12
         passed_scalar = bool(collapsed_ratio <= 0.05 and unrel_preserved and restored_exact)
         pert_m_sc = str((perturbation_payload or {}).get("mirna") or "")
-        decl_sc, conc_sc, exp_proven_sc, tier_sc = _evaluate_experimental_concordance(
+        decl_sc, conc_sc, exp_proven_sc, site_sup_sc, tier_sc, scope_ver_sc = _evaluate_experimental_concordance(
             passed_model_in=passed_scalar,
             model_intact_lfc=intact_v,
             model_target_gene=target_gene,
@@ -22502,7 +23202,11 @@ def verify_specific_mediation_pathway(
             "modelMediationVerification": model_verif_sc,
             "declaredExperimentalEvidenceAudit": decl_sc,
             "modelExperimentConcordanceAudit": conc_sc,
-            "experimentalIntracellularMediationProven": exp_proven_sc,
+            "mediationScopeVerified": scope_ver_sc,
+            "declaredExperimentConcordantWithModel": exp_proven_sc,
+            "siteSpecificExperimentalSupport": site_sup_sc,
+            "userFacingConcordanceLabel": conc_sc.get("userFacingConcordanceLabel"),
+            "experimentalIntracellularMediationProven": (site_sup_sc if req_scope_m == "site_only" else exp_proven_sc),
             "evidenceTier": tier_sc if exp_supplied else "computational_in_model_dependency_only",
             "passed": passed_scalar,
         }
@@ -22633,7 +23337,7 @@ def verify_specific_mediation_pathway(
     )
 
     pert_m_live = str((perturbation_payload or {}).get("mirna") or "")
-    decl_lv, conc_lv, exp_proven_lv, tier_lv = _evaluate_experimental_concordance(
+    decl_lv, conc_lv, exp_proven_lv, site_sup_lv, tier_lv, scope_ver_lv = _evaluate_experimental_concordance(
         passed_model_in=passed_med,
         model_intact_lfc=intact_v,
         model_target_gene=target_gene,
@@ -22647,7 +23351,7 @@ def verify_specific_mediation_pathway(
         "targetGene": target_gene,
         "perturbedMirna": pert_m_live or None,
         "candidateMediatorGuides": list(candidate_mediator_guides or []),
-        "candidateMediatorSites": [list(st) for st in (candidate_mediator_sites or [])],
+        "candidateMediatorSites": [list(st) if isinstance(st, (list, tuple)) else st for st in (candidate_mediator_sites or [])],
         "intactAttributionLog2FC": round(intact_v, 8),
         "mediatorKnockoutAttributionLog2FC": round(med_ko_v, 8),
         "unrelatedControlKnockoutAttributionLog2FC": round(unrel_v, 8),
@@ -22661,7 +23365,7 @@ def verify_specific_mediation_pathway(
         "targetGene": target_gene,
         "channelColumn": channel_column,
         "candidateMediatorGuides": list(candidate_mediator_guides or []),
-        "candidateMediatorSites": [list(st) for st in (candidate_mediator_sites or [])],
+        "candidateMediatorSites": [list(st) if isinstance(st, (list, tuple)) else st for st in (candidate_mediator_sites or [])],
         "unrelatedControlGuides": list(unrelated_control_guides or []),
         "intactAttributionLog2FC": round(intact_v, 8),
         "mediatorKnockoutAttributionLog2FC": round(med_ko_v, 8),
@@ -22677,7 +23381,11 @@ def verify_specific_mediation_pathway(
         "modelMediationVerification": model_verif_lv,
         "declaredExperimentalEvidenceAudit": decl_lv,
         "modelExperimentConcordanceAudit": conc_lv,
-        "experimentalIntracellularMediationProven": exp_proven_lv,
+        "mediationScopeVerified": scope_ver_lv,
+        "declaredExperimentConcordantWithModel": exp_proven_lv,
+        "siteSpecificExperimentalSupport": site_sup_lv,
+        "userFacingConcordanceLabel": conc_lv.get("userFacingConcordanceLabel"),
+        "experimentalIntracellularMediationProven": (site_sup_lv if (req_scope_m == "site_only" or bool(candidate_mediator_sites)) else exp_proven_lv),
         "evidenceTier": tier_lv if exp_supplied else "computational_in_model_dependency_only",
         "passed": passed_med,
     }
@@ -29237,12 +29945,16 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
             base_cal_iso: dict[str, dict[str, Any]] | None = None,
             affinity_bound_mode: str = "adopted",
             site_affinity_overrides: dict[tuple[str, str, int, int], tuple[float, float | None]] | None = None,
+            inherit_user_overrides: bool = True,
         ) -> dict[str, Any]:
-            eff_aff_ov_iso = (
-                {**(user_site_aff_overrides or {}), **(site_affinity_overrides or {})}
-                if (user_site_aff_overrides or site_affinity_overrides)
-                else None
-            )
+            if inherit_user_overrides:
+                eff_aff_ov_iso = (
+                    {**(user_site_aff_overrides or {}), **(site_affinity_overrides or {})}
+                    if (user_site_aff_overrides or site_affinity_overrides)
+                    else None
+                )
+            else:
+                eff_aff_ov_iso = dict(site_affinity_overrides) if site_affinity_overrides else None
             split_w = isomir_weights(
                 source_weights,
                 original,
@@ -29486,6 +30198,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
             prof_trial_in: dict[str, list[dict[str, Any]]],
             *,
             site_aff_ov_in: dict[tuple[str, str, int, int], tuple[float, float | None]] | None = None,
+            inherit_user_overrides: bool = True,
         ) -> tuple[
             dict[str, float],
             dict[str, float],
@@ -29498,17 +30211,17 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
             dict[str, dict[str, float]],
         ]:
             sim_c_t = _run_isomir_scenario_sim(
-                "coexist", prof_trial_in, is_base_iso=True, site_affinity_overrides=site_aff_ov_in
+                "coexist", prof_trial_in, is_base_iso=True, site_affinity_overrides=site_aff_ov_in, inherit_user_overrides=inherit_user_overrides
             )
             cal_c_t = sim_c_t.get("baseline_subpop_calibration_by_gene")
             sim_n_t = _run_isomir_scenario_sim(
-                "neither", prof_trial_in, base_cal_iso=cal_c_t, site_affinity_overrides=site_aff_ov_in
+                "neither", prof_trial_in, base_cal_iso=cal_c_t, site_affinity_overrides=site_aff_ov_in, inherit_user_overrides=inherit_user_overrides
             )
             sim_o_t = _run_isomir_scenario_sim(
-                "only_original", prof_trial_in, base_cal_iso=cal_c_t, site_affinity_overrides=site_aff_ov_in
+                "only_original", prof_trial_in, base_cal_iso=cal_c_t, site_affinity_overrides=site_aff_ov_in, inherit_user_overrides=inherit_user_overrides
             )
             sim_a_t = _run_isomir_scenario_sim(
-                "only_isomir_a", prof_trial_in, base_cal_iso=cal_c_t, site_affinity_overrides=site_aff_ov_in
+                "only_isomir_a", prof_trial_in, base_cal_iso=cal_c_t, site_affinity_overrides=site_aff_ov_in, inherit_user_overrides=inherit_user_overrides
             )
             t_sims = {
                 "coexist": sim_c_t,
@@ -29892,8 +30605,10 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
 
         aff_trials_iso: list[dict[str, Any]] = []
         iso_aff_certified_global = True
+        iso_aff_certified_by_gene: dict[str, bool] = {}
         iso_aff_guarantee_label = "not_applicable_single_affinity"
         joint_utr_aff_cartesian_complete = True
+        base_user_aff_serialized_iso = _serialize_site_affinity_overrides(user_site_aff_overrides) or {}
         if iso_site_vars:
             def _eval_iso_aff_trial(
                 lbl_af: str,
@@ -29995,6 +30710,8 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
             aff_specs_list: list[tuple[str, dict[tuple[str, str, int, int], tuple[float, float | None]], dict[str, Any]]] = []
             if not any_cont_iso and prod_iso <= 32:
                 iso_aff_certified_global = True
+                for gn_c in discrepant_genes_iso:
+                    iso_aff_certified_by_gene[gn_c] = True
                 iso_aff_guarantee_label = "exact_discrete_cartesian_combinations"
                 idx_ranges_iso = [range(max(len(c_l) for _, c_l, _ in v_i["sites"])) for v_i in iso_site_vars]
                 for c_idx_iso, ch_tup in enumerate(_itertools.product(*idx_ranges_iso)):
@@ -30005,21 +30722,106 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                             c_sel = c_l[min(ch_k, len(c_l) - 1)]
                             ov_map_c[sk_s] = (c_sel[0], c_sel[1])
                             desc_map_c[_desc_key_for_site(sk_s, ow_s)] = {
-                                "kaRel": round(c_sel[0], 8),
-                                "contextScore": round(c_sel[1], 8),
+                                "kaRel": float(c_sel[0]),
+                                "contextScore": float(c_sel[1]),
                                 "predictedLnKd": c_sel[2],
                                 "source": c_sel[3],
                             }
                     aff_specs_list.append((f"cartesian_affinity_{c_idx_iso}", ov_map_c, desc_map_c))
-            else:
-                iso_aff_certified_global = (not is_coupled_iso) and (not any_cont_iso) and all(
-                    sum(1 for v_i in iso_site_vars if gn_c in v_i["genes"]) == 1 for gn_c in discrepant_genes_iso
-                )
+            elif not is_coupled_iso:
+                # UNCOUPLED (`loading_competition_only`, `no_competition`): multiplex each gene's full local Cartesian product!
+                shared_vars_iso = [v_i for v_i in iso_site_vars if len(v_i["genes"]) > 1]
+                local_vars_iso: dict[str, list[dict[str, Any]]] = {}
+                for v_i in iso_site_vars:
+                    if len(v_i["genes"]) == 1:
+                        local_vars_iso.setdefault(next(iter(v_i["genes"])), []).append(v_i)
+                sh_cont_i = any(bool(v_i["isContinuous"]) for v_i in shared_vars_iso)
+                sh_prod_i = 1
+                for v_i in shared_vars_iso:
+                    sh_prod_i *= max(2, max(len(c_l) for _, c_l, _ in v_i["sites"]))
+                sh_specs_i: list[tuple[dict[tuple[str, str, int, int], tuple[float, float | None]], dict[str, Any]]] = [({}, {})]
+                if shared_vars_iso and not sh_cont_i and sh_prod_i <= 8:
+                    sh_specs_i = []
+                    sh_rng_i = [range(max(len(c_l) for _, c_l, _ in v_i["sites"])) for v_i in shared_vars_iso]
+                    for sh_tp in _itertools.product(*sh_rng_i):
+                        ov_sh_i: dict[tuple[str, str, int, int], tuple[float, float | None]] = {}
+                        dc_sh_i: dict[str, Any] = {}
+                        for v_i, ch_i in zip(shared_vars_iso, sh_tp):
+                            for sk_s, c_l, ow_s in v_i["sites"]:
+                                c_sel = c_l[min(ch_i, len(c_l) - 1)]
+                                ov_sh_i[sk_s] = (c_sel[0], c_sel[1])
+                                dc_sh_i[_desc_key_for_site(sk_s, ow_s)] = {
+                                    "kaRel": float(c_sel[0]),
+                                    "contextScore": float(c_sel[1]),
+                                    "predictedLnKd": c_sel[2],
+                                    "source": c_sel[3],
+                                }
+                        sh_specs_i.append((ov_sh_i, dc_sh_i))
+                local_specs_by_g: dict[str, list[tuple[dict[tuple[str, str, int, int], tuple[float, float | None]], dict[str, Any]]]] = {}
+                for gn_c in sorted(discrepant_genes_iso):
+                    l_vs = local_vars_iso.get(gn_c) or []
+                    l_cont = sh_cont_i or any(bool(vx["isContinuous"]) for vx in l_vs)
+                    l_prod = 1
+                    for vx in l_vs:
+                        l_prod *= max(2, max(len(c_l) for _, c_l, _ in vx["sites"]))
+                    if (not l_cont) and (sh_prod_i * l_prod <= 64):
+                        iso_aff_certified_by_gene[gn_c] = True
+                        l_rng = [range(max(len(c_l) for _, c_l, _ in vx["sites"])) for vx in l_vs]
+                        g_sp: list[tuple[dict[tuple[str, str, int, int], tuple[float, float | None]], dict[str, Any]]] = []
+                        for l_tp in _itertools.product(*l_rng):
+                            ov_g: dict[tuple[str, str, int, int], tuple[float, float | None]] = {}
+                            dc_g: dict[str, Any] = {}
+                            for vx, ch_x in zip(l_vs, l_tp):
+                                for sk_s, c_l, ow_s in vx["sites"]:
+                                    c_sel = c_l[min(ch_x, len(c_l) - 1)]
+                                    ov_g[sk_s] = (c_sel[0], c_sel[1])
+                                    dc_g[_desc_key_for_site(sk_s, ow_s)] = {
+                                        "kaRel": float(c_sel[0]),
+                                        "contextScore": float(c_sel[1]),
+                                        "predictedLnKd": c_sel[2],
+                                        "source": c_sel[3],
+                                    }
+                            g_sp.append((ov_g, dc_g))
+                        local_specs_by_g[gn_c] = g_sp or [({}, {})]
+                    else:
+                        iso_aff_certified_by_gene[gn_c] = False
+                        g_sp = []
+                        for ix_e in (0, -1):
+                            ov_g = {}
+                            dc_g = {}
+                            for vx in l_vs:
+                                for sk_s, c_l, ow_s in vx["sites"]:
+                                    c_sel = c_l[ix_e]
+                                    ov_g[sk_s] = (c_sel[0], c_sel[1])
+                                    dc_g[_desc_key_for_site(sk_s, ow_s)] = {
+                                        "kaRel": float(c_sel[0]),
+                                        "contextScore": float(c_sel[1]),
+                                        "predictedLnKd": c_sel[2],
+                                        "source": c_sel[3],
+                                    }
+                            g_sp.append((ov_g, dc_g))
+                        local_specs_by_g[gn_c] = g_sp or [({}, {})]
+                iso_aff_certified_global = all(iso_aff_certified_by_gene.values()) if iso_aff_certified_by_gene else True
                 iso_aff_guarantee_label = (
-                    "exact_uncoupled_per_gene_extremes"
+                    "exact_uncoupled_per_gene_cartesian"
                     if iso_aff_certified_global
                     else "explored_inner_saddle_no_global_enclosure"
                 )
+                k_mux_i = max((len(v_sp) for v_sp in local_specs_by_g.values()), default=1)
+                for sh_idx_i, (ov_sh_b, dc_sh_b) in enumerate(sh_specs_i):
+                    for m_i in range(k_mux_i):
+                        ov_m_i = dict(ov_sh_b)
+                        dc_m_i = dict(dc_sh_b)
+                        for gn_c, v_sp in local_specs_by_g.items():
+                            ov_add, dc_add = v_sp[m_i % len(v_sp)]
+                            ov_m_i.update(ov_add)
+                            dc_m_i.update(dc_add)
+                        aff_specs_list.append((f"uncoupled_mux_{sh_idx_i}_{m_i}", ov_m_i, dc_m_i))
+            else:
+                iso_aff_certified_global = False
+                for gn_c in discrepant_genes_iso:
+                    iso_aff_certified_by_gene[gn_c] = False
+                iso_aff_guarantee_label = "explored_inner_saddle_no_global_enclosure"
                 seen_ov_sigs: set[str] = set()
 
                 def _add_ov_spec(lbl_s: str, pick_hi_fn: Any) -> None:
@@ -30031,8 +30833,8 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                             c_sel = c_l[-1] if use_hi else c_l[0]
                             ov_s[sk_s] = (c_sel[0], c_sel[1])
                             desc_s[_desc_key_for_site(sk_s, ow_s)] = {
-                                "kaRel": round(c_sel[0], 8),
-                                "contextScore": round(c_sel[1], 8),
+                                "kaRel": float(c_sel[0]),
+                                "contextScore": float(c_sel[1]),
                                 "predictedLnKd": c_sel[2],
                                 "source": c_sel[3],
                             }
@@ -30043,14 +30845,13 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
 
                 _add_ov_spec("all_min_affinity", lambda _v: False)
                 _add_ov_spec("all_max_affinity", lambda _v: True)
-                if is_coupled_iso:
-                    focus_genes_af = sorted(
-                        (orig_targets | iso_targets) & expressed_genes,
-                        key=lambda g_f: (0 if g_f in discrepant_genes_iso else 1, -float(baseline_tpm.get(g_f, 0.0)), g_f),
-                    )[:12]
-                    for g_foc in focus_genes_af:
-                        _add_ov_spec(f"antiphase_{g_foc}_self_max_comp_min", lambda v_x, gf=g_foc: gf in v_x["genes"])
-                        _add_ov_spec(f"antiphase_{g_foc}_self_min_comp_max", lambda v_x, gf=g_foc: gf not in v_x["genes"])
+                focus_genes_af = sorted(
+                    (orig_targets | iso_targets) & expressed_genes,
+                    key=lambda g_f: (0 if g_f in discrepant_genes_iso else 1, -float(baseline_tpm.get(g_f, 0.0)), g_f),
+                )[:12]
+                for g_foc in focus_genes_af:
+                    _add_ov_spec(f"antiphase_{g_foc}_self_max_comp_min", lambda v_x, gf=g_foc: gf in v_x["genes"])
+                    _add_ov_spec(f"antiphase_{g_foc}_self_min_comp_max", lambda v_x, gf=g_foc: gf not in v_x["genes"])
 
             # Evaluate all affinity assignments on the nominal UTR profile AND jointly across UTR simplex profiles!
             for lbl_af0, ov_af0, desc_af0 in aff_specs_list:
@@ -30118,33 +30919,29 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
         utr_scan_summary["physicalSiteConsolidation"]["affinityBoundGuarantee"] = iso_aff_guarantee_label
         utr_scan_summary["physicalSiteConsolidation"]["affinityEnclosureCertified"] = iso_aff_certified_global
 
-        # Mandatory standalone replay verifier for joint `(UTR share vector, site affinity override)` witnesses (Round-19 Item 1):
-        # Reconstructs `utrIsoformProfiles` AND `siteAffinityOverrides` strictly from serialized witness inputs and solves forward equilibrium!
+        # Mandatory standalone replay verifier for joint `(UTR share vector, site affinity override)` witnesses (Round-20 Item 2):
+        # Evaluates `{**orig_payload, **reproduciblePayloadOverrides}` semantics strictly WITHOUT secretly inheriting
+        # `user_site_aff_overrides` or `user_utr_isoform_profiles` when overridden in `reproduciblePayloadOverrides`!
         witness_replay_cache: dict[str, tuple[dict[str, float], dict[str, float], bool, float, float]] = {}
 
         def _replay_verify_witness_state(
-            share_vec_in: dict[str, dict[str, float]] | None,
-            site_aff_in: dict[str, Any] | None = None,
+            repro_payload_overrides: dict[str, Any],
         ) -> tuple[dict[str, float], dict[str, float], bool, float, float]:
             nonlocal conn
-            cache_k_rep = json.dumps(
-                {"shares": share_vec_in or {}, "affinities": site_aff_in or {}},
-                sort_keys=True,
-            )
+            cache_k_rep = json.dumps(repro_payload_overrides or {}, sort_keys=True)
             if cache_k_rep in witness_replay_cache:
                 return witness_replay_cache[cache_k_rep]
-            parsed_w_utr = parse_utr_isoform_profiles(share_vec_in) if share_vec_in else None
-            parsed_w_aff = parse_site_affinity_overrides(site_aff_in) if site_aff_in else None
-            merged_w_utr: dict[str, list[dict[str, Any]]] | None
-            if user_utr_isoform_profiles and parsed_w_utr:
-                merged_w_utr = {**user_utr_isoform_profiles, **parsed_w_utr}
-            elif parsed_w_utr:
-                merged_w_utr = parsed_w_utr
+            if "utrIsoformProfiles" in repro_payload_overrides:
+                eff_w_utr = parse_utr_isoform_profiles(repro_payload_overrides["utrIsoformProfiles"])
             else:
-                merged_w_utr = user_utr_isoform_profiles
+                eff_w_utr = user_utr_isoform_profiles
+            if "siteAffinityOverrides" in repro_payload_overrides:
+                eff_w_aff = parse_site_affinity_overrides(repro_payload_overrides["siteAffinityOverrides"])
+            else:
+                eff_w_aff = user_site_aff_overrides
             _, rebuilt_prof_w, rebuilt_meta_w = consolidate_gene_utr_sequence_isoforms(
                 [dict(x) for x in raw_utr_seq_entries_orig],
-                utr_isoform_profiles=merged_w_utr,
+                utr_isoform_profiles=eff_w_utr,
                 gene_isoform_ratios=gene_isoform_ratios,
             )
             with _open_pinned_reference_snapshot(db_path) as (conn_rep, _, _):
@@ -30161,7 +30958,8 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                         )
                     lo_rep, la_rep, _, _, _, conv_rep, ar_rep, mr_rep, _ = _eval_trial_profile_lfcs(
                         rebuilt_prof_w or {},
-                        site_aff_ov_in=parsed_w_aff,
+                        site_aff_ov_in=eff_w_aff,
+                        inherit_user_overrides=False,
                     )
                 finally:
                     conn = prev_conn_rep
@@ -30474,7 +31272,11 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
         utr_enclosure_ok_g = bool(
             share_guar in {"not_applicable_single_or_explicit_utr", "exact_uncoupled_simplex_vertices"}
         )
-        aff_enclosure_ok_g = bool(iso_aff_certified_global) if has_aff_effect_g else True
+        aff_enclosure_ok_g = (
+            bool(iso_aff_certified_by_gene.get(gsym, iso_aff_certified_global))
+            if has_aff_effect_g
+            else True
+        )
         joint_product_ok_g = bool(not (has_utr_effect_g and has_aff_effect_g) or joint_utr_aff_cartesian_complete)
         has_certified_global_enclosure = bool(
             utr_enclosure_ok_g
@@ -30492,16 +31294,34 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
             uncertified_axes.append("joint_utr_x_affinity_subsampled")
         cond_assumptions_note = ";".join(uncertified_axes) if uncertified_axes else "certified_admissible_domain_enclosed"
 
+        def _build_repro_utr_profiles_merged(
+            sv_w: dict[str, dict[str, float]],
+        ) -> dict[str, list[dict[str, Any]]] | None:
+            merged_u: dict[str, list[dict[str, Any]]] = {}
+            if user_utr_isoform_profiles:
+                for gn_uu, el_uu in sorted(user_utr_isoform_profiles.items()):
+                    merged_u[str(gn_uu)] = [dict(x_uu) for x_uu in (el_uu or ())]
+            if sv_w:
+                snap_prof = _build_reproducible_profiles_from_snapshot(sv_w)
+                for gn_su, el_su in sorted(snap_prof.items()):
+                    merged_u[str(gn_su)] = el_su
+            return merged_u or None
+
         def _build_repro_payload_overrides(
             sv_w: dict[str, dict[str, float]],
             af_w: dict[str, Any],
         ) -> dict[str, Any]:
+            """Build COMPLETE effective overrides merging user-fixed affinities/UTR profiles + explored witness choices (Round-20 Item 2)."""
             ov_p: dict[str, Any] = {}
-            if sv_w:
-                ov_p["utrIsoformProfiles"] = _build_reproducible_profiles_from_snapshot(sv_w)
-            if af_w:
-                ov_p["siteAffinityOverrides"] = af_w
+            merged_utr_out = _build_repro_utr_profiles_merged(sv_w)
+            if merged_utr_out:
+                ov_p["utrIsoformProfiles"] = merged_utr_out
+            merged_aff_out = {**base_user_aff_serialized_iso, **(af_w or {})}
+            if merged_aff_out:
+                ov_p["siteAffinityOverrides"] = merged_aff_out
             return ov_p
+
+        thr_1_5x_iso = math.log2(1.5)
 
         selectivity_witness_audit: dict[str, Any] | None = None
         if (
@@ -30514,8 +31334,10 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
             pos_sv = dict(pos_witness.get("shareVector") or {})
             neg_af = dict(neg_witness.get("siteAffinities") or {})
             pos_af = dict(pos_witness.get("siteAffinities") or {})
-            neg_rep_lo, neg_rep_la, neg_rep_conv, neg_rep_ar, neg_rep_mr = _replay_verify_witness_state(neg_sv, neg_af)
-            pos_rep_lo, pos_rep_la, pos_rep_conv, pos_rep_ar, pos_rep_mr = _replay_verify_witness_state(pos_sv, pos_af)
+            neg_repro_ov = _build_repro_payload_overrides(neg_sv, neg_af)
+            pos_repro_ov = _build_repro_payload_overrides(pos_sv, pos_af)
+            neg_rep_lo, neg_rep_la, neg_rep_conv, neg_rep_ar, neg_rep_mr = _replay_verify_witness_state(neg_repro_ov)
+            pos_rep_lo, pos_rep_la, pos_rep_conv, pos_rep_ar, pos_rep_mr = _replay_verify_witness_state(pos_repro_ov)
             neg_rep_sel = float(neg_rep_la.get(gsym, 0.0)) - float(neg_rep_lo.get(gsym, 0.0))
             pos_rep_sel = float(pos_rep_la.get(gsym, 0.0)) - float(pos_rep_lo.get(gsym, 0.0))
             neg_rep_err = abs(neg_rep_sel - float(neg_witness["sel"]))
@@ -30534,8 +31356,8 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                 "standaloneReplayToleranceLog2FC": 1e-8,
                 "negativeWitnessShareByGene": neg_sv,
                 "positiveWitnessShareByGene": pos_sv,
-                "negativeWitnessSiteAffinities": neg_af,
-                "positiveWitnessSiteAffinities": pos_af,
+                "negativeWitnessSiteAffinities": neg_repro_ov.get("siteAffinityOverrides", {}),
+                "positiveWitnessSiteAffinities": pos_repro_ov.get("siteAffinityOverrides", {}),
                 "negativeWitnessSelectivityDeltaUnrounded": float(neg_witness["sel"]),
                 "positiveWitnessSelectivityDeltaUnrounded": float(pos_witness["sel"]),
                 "replayedNegativeWitnessSelectivityDeltaUnrounded": float(neg_rep_sel),
@@ -30551,9 +31373,9 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                     "maxAgo2Residual": max(float(neg_witness["ago2Res"]), float(neg_rep_ar)),
                     "maxMrnaSteadyStateResidual": max(float(neg_witness["mrnaRes"]), float(neg_rep_mr)),
                     "unknownGeneIsoformShares": neg_sv,
-                    "siteAffinities": neg_af,
-                    "reproducibleUtrIsoformProfiles": _build_reproducible_profiles_from_snapshot(neg_sv),
-                    "reproduciblePayloadOverrides": _build_repro_payload_overrides(neg_sv, neg_af),
+                    "siteAffinities": neg_repro_ov.get("siteAffinityOverrides", {}),
+                    "reproducibleUtrIsoformProfiles": neg_repro_ov.get("utrIsoformProfiles") or {},
+                    "reproduciblePayloadOverrides": neg_repro_ov,
                 },
                 "positiveWitness": {
                     "trialLabel": str(pos_witness["label"]),
@@ -30566,9 +31388,9 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                     "maxAgo2Residual": max(float(pos_witness["ago2Res"]), float(pos_rep_ar)),
                     "maxMrnaSteadyStateResidual": max(float(pos_witness["mrnaRes"]), float(pos_rep_mr)),
                     "unknownGeneIsoformShares": pos_sv,
-                    "siteAffinities": pos_af,
-                    "reproducibleUtrIsoformProfiles": _build_reproducible_profiles_from_snapshot(pos_sv),
-                    "reproduciblePayloadOverrides": _build_repro_payload_overrides(pos_sv, pos_af),
+                    "siteAffinities": pos_repro_ov.get("siteAffinityOverrides", {}),
+                    "reproducibleUtrIsoformProfiles": pos_repro_ov.get("utrIsoformProfiles") or {},
+                    "reproduciblePayloadOverrides": pos_repro_ov,
                 },
             }
         elif has_certified_global_enclosure and (
@@ -30577,8 +31399,6 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
             sel_dir_status = "sign_flip_excluded"
         else:
             sel_dir_status = "unresolved"
-
-        thr_1_5x_iso = math.log2(1.5)
 
         def _joint_15_status(vmin: float, vmax: float) -> str:
             min_abs_v = 0.0 if (vmin <= 0.0 <= vmax) else min(abs(vmin), abs(vmax))
@@ -30632,22 +31452,53 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
             )
             aff_guar_g = iso_aff_guarantee_label
 
-            # Standalone replay verification of BOTH canonical min & max witnesses from `(shareVector, siteAffinities)`!
-            min_rep_lo, _, min_rep_conv, min_rep_ar, min_rep_mr = _replay_verify_witness_state(min_orig_w[2], min_orig_w[1])
-            max_rep_lo, _, max_rep_conv, max_rep_ar, max_rep_mr = _replay_verify_witness_state(max_orig_w[2], max_orig_w[1])
+            # Standalone public-equivalent replay verification of ALL FOUR extrema (`canonicalMin/Max`, `isomirMin/Max`)
+            # using ONLY emitted `reproduciblePayloadOverrides` (checking `<= 1e-8` log2FC AND 0 `1.5x`-status mismatches!)
+            min_orig_ov = _build_repro_payload_overrides(min_orig_w[2], min_orig_w[1])
+            max_orig_ov = _build_repro_payload_overrides(max_orig_w[2], max_orig_w[1])
+            min_iso_ov = _build_repro_payload_overrides(min_iso_w[2], min_iso_w[1])
+            max_iso_ov = _build_repro_payload_overrides(max_iso_w[2], max_iso_w[1])
+            min_rep_lo, _, min_rep_conv, min_rep_ar, min_rep_mr = _replay_verify_witness_state(min_orig_ov)
+            max_rep_lo, _, max_rep_conv, max_rep_ar, max_rep_mr = _replay_verify_witness_state(max_orig_ov)
+            _, min_rep_la, min_iso_conv, min_iso_ar, min_iso_mr = _replay_verify_witness_state(min_iso_ov)
+            _, max_rep_la, max_iso_conv, max_iso_ar, max_iso_mr = _replay_verify_witness_state(max_iso_ov)
             min_orig_rep_v = float(min_rep_lo.get(gsym, 0.0))
             max_orig_rep_v = float(max_rep_lo.get(gsym, 0.0))
+            min_iso_rep_v = float(min_rep_la.get(gsym, 0.0))
+            max_iso_rep_v = float(max_rep_la.get(gsym, 0.0))
             min_orig_rep_err = abs(min_orig_rep_v - float(min_orig_w[3]))
             max_orig_rep_err = abs(max_orig_rep_v - float(max_orig_w[3]))
+            min_iso_rep_err = abs(min_iso_rep_v - float(min_iso_w[3]))
+            max_iso_rep_err = abs(max_iso_rep_v - float(max_iso_w[3]))
+
+            def _meets_15_pt(val_x: float) -> bool:
+                return abs(val_x) >= thr_1_5x_iso - 1e-9
+
+            mismatch_15_cnt = sum(
+                1
+                for pred_x, rep_x in (
+                    (float(min_orig_w[3]), min_orig_rep_v),
+                    (float(max_orig_w[3]), max_orig_rep_v),
+                    (float(min_iso_w[3]), min_iso_rep_v),
+                    (float(max_iso_w[3]), max_iso_rep_v),
+                )
+                if abs(abs(pred_x) - thr_1_5x_iso) > 1e-9 and (_meets_15_pt(pred_x) != _meets_15_pt(rep_x))
+            )
             aff_replay_ok = bool(
                 min_rep_conv
                 and max_rep_conv
+                and min_iso_conv
+                and max_iso_conv
                 and min_orig_rep_err <= 1e-8
                 and max_orig_rep_err <= 1e-8
+                and min_iso_rep_err <= 1e-8
+                and max_iso_rep_err <= 1e-8
+                and mismatch_15_cnt == 0
             )
             affinity_witness_audit = {
                 "witnessVerified": aff_replay_ok,
                 "standaloneReplayToleranceLog2FC": 1e-8,
+                "candidate1_5xReplayMismatchCount": mismatch_15_cnt,
                 "affinityEnclosureCertified": bool(has_certified_global_enclosure),
                 "affinityBoundGuarantee": aff_guar_g,
                 "conditionalAssumptionsNote": cond_assumptions_note,
@@ -30656,22 +31507,48 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                     "predictedLog2FC": round(float(min_orig_w[3]), 9),
                     "replayedPredictedLog2FC": round(min_orig_rep_v, 9),
                     "replayAbsErrorLog2FC": float(f"{min_orig_rep_err:.3e}"),
+                    "replay1_5xConsistent": bool(_meets_15_pt(float(min_orig_w[3])) == _meets_15_pt(min_orig_rep_v)),
                     "maxAgo2Residual": float(min_rep_ar),
                     "maxMrnaSteadyStateResidual": float(min_rep_mr),
                     "unknownGeneIsoformShares": min_orig_w[2],
-                    "siteAffinities": min_orig_w[1],
-                    "reproduciblePayloadOverrides": _build_repro_payload_overrides(min_orig_w[2], min_orig_w[1]),
+                    "siteAffinities": min_orig_ov.get("siteAffinityOverrides", {}),
+                    "reproduciblePayloadOverrides": min_orig_ov,
                 },
                 "canonicalMaxWitness": {
                     "trialLabel": max_orig_w[0],
                     "predictedLog2FC": round(float(max_orig_w[3]), 9),
                     "replayedPredictedLog2FC": round(max_orig_rep_v, 9),
                     "replayAbsErrorLog2FC": float(f"{max_orig_rep_err:.3e}"),
+                    "replay1_5xConsistent": bool(_meets_15_pt(float(max_orig_w[3])) == _meets_15_pt(max_orig_rep_v)),
                     "maxAgo2Residual": float(max_rep_ar),
                     "maxMrnaSteadyStateResidual": float(max_rep_mr),
                     "unknownGeneIsoformShares": max_orig_w[2],
-                    "siteAffinities": max_orig_w[1],
-                    "reproduciblePayloadOverrides": _build_repro_payload_overrides(max_orig_w[2], max_orig_w[1]),
+                    "siteAffinities": max_orig_ov.get("siteAffinityOverrides", {}),
+                    "reproduciblePayloadOverrides": max_orig_ov,
+                },
+                "isomirMinWitness": {
+                    "trialLabel": min_iso_w[0],
+                    "predictedLog2FC": round(float(min_iso_w[3]), 9),
+                    "replayedPredictedLog2FC": round(min_iso_rep_v, 9),
+                    "replayAbsErrorLog2FC": float(f"{min_iso_rep_err:.3e}"),
+                    "replay1_5xConsistent": bool(_meets_15_pt(float(min_iso_w[3])) == _meets_15_pt(min_iso_rep_v)),
+                    "maxAgo2Residual": float(min_iso_ar),
+                    "maxMrnaSteadyStateResidual": float(min_iso_mr),
+                    "unknownGeneIsoformShares": min_iso_w[2],
+                    "siteAffinities": min_iso_ov.get("siteAffinityOverrides", {}),
+                    "reproduciblePayloadOverrides": min_iso_ov,
+                },
+                "isomirMaxWitness": {
+                    "trialLabel": max_iso_w[0],
+                    "predictedLog2FC": round(float(max_iso_w[3]), 9),
+                    "replayedPredictedLog2FC": round(max_iso_rep_v, 9),
+                    "replayAbsErrorLog2FC": float(f"{max_iso_rep_err:.3e}"),
+                    "replay1_5xConsistent": bool(_meets_15_pt(float(max_iso_w[3])) == _meets_15_pt(max_iso_rep_v)),
+                    "maxAgo2Residual": float(max_iso_ar),
+                    "maxMrnaSteadyStateResidual": float(max_iso_mr),
+                    "unknownGeneIsoformShares": max_iso_w[2],
+                    "siteAffinities": max_iso_ov.get("siteAffinityOverrides", {}),
+                    "reproduciblePayloadOverrides": max_iso_ov,
                 },
             }
         else:
