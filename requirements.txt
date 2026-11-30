@@ -1,4 +1,4 @@
-# MiRAGE v1.14.0 runtime & benchmark dependencies (Python >= 3.10)
+# MiRAGE v1.16.0 runtime & benchmark dependencies (Python >= 3.10)
 # Core web server (`server/app.py`, `server/analysis.py`) and database builder
 # (`scripts/init_db.py`, `scripts/fetch_reference_data.py`) run on the Python >= 3.10
 # standard library alone (pure-Python fallbacks are regression-tested).

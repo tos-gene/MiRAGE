@@ -386,7 +386,7 @@ function detectCurrentPresetId() {
     (els.postBindingEfficacyMode?.value || "context_scaled") === "context_scaled" &&
     (els.closeSiteInteractionMode?.value || "none") === "none";
   if (modeVal === "continuous_langmuir" && stdCounts && stdPool && isStdOverlap) {
-    return "paper_benchmark_v1_14";
+    return "paper_benchmark_v1_16";
   }
   if (modeVal === "loading_competition_only" && stdCounts && stdPool && isStdOverlap) {
     return "upregulation_top20_loading_only";
@@ -409,6 +409,10 @@ function detectCurrentPresetId() {
 const PRESET_TASK_NOTES = {
   discrete_stable_da:
     "離散1:1安定マッチング設定：単一分子単位の対応関係・境界較正係数 R・占有上限を明示追跡する基本設定です。",
+  paper_benchmark_v1_16:
+    "完全機構モデル基準設定：AGO2装填競合・標的結合減衰・容量遵守孤立反実仮想帰属を同時計算する比較基準です（課題別の最良精度には下の課題別プリセットも併用してください）。",
+  paper_benchmark_v1_15:
+    "完全機構モデル基準設定：AGO2装填競合・標的結合減衰・容量遵守孤立反実仮想帰属を同時計算する比較基準です（課題別の最良精度には下の課題別プリセットも併用してください）。",
   paper_benchmark_v1_14:
     "完全機構モデル基準設定：AGO2装填競合・標的結合減衰・容量遵守孤立反実仮想帰属を同時計算する比較基準です（課題別の最良精度には下の課題別プリセットも併用してください）。",
   paper_benchmark_v1_13:
@@ -435,6 +439,8 @@ const PRESET_TASK_NOTES = {
 
 function applyPresetProfile(presetId) {
   if (
+    presetId === "paper_benchmark_v1_16" ||
+    presetId === "paper_benchmark_v1_15" ||
     presetId === "paper_benchmark_v1_14" ||
     presetId === "paper_benchmark_v1_13" ||
     presetId === "paper_benchmark_v1_12" ||
@@ -1322,6 +1328,8 @@ function renderAnalysisStamp(result) {
         : "区間排他競合";
   const presetIdSaved = summary.presetProfile;
   const presetLabelShort =
+    presetIdSaved === "paper_benchmark_v1_16" ||
+    presetIdSaved === "paper_benchmark_v1_15" ||
     presetIdSaved === "paper_benchmark_v1_14" ||
     presetIdSaved === "paper_benchmark_v1_13" ||
     presetIdSaved === "paper_benchmark_v1_12" ||
@@ -2084,8 +2092,14 @@ function renderDoseResponseResult(result) {
   const drMaturity = VALIDATION_MATURITY_LABELS[result.validationMaturityTier] || "探索的モデル内部感度指標（実験濃度nM未校正）";
   const banner = document.createElement("div");
   if (hasBest) {
+    const calTag =
+      result.experimentalConcentrationCalibrated && typeof result.recommendedExperimentalConcentrationNm === "number"
+        ? `実測検証範囲内推奨 ${result.recommendedExperimentalConcentrationNm} nM`
+        : result.experimentalConcentrationCalibrated
+          ? "実測検証範囲外の点は外挿として推奨nMから除外"
+          : "実験モル濃度nM未校正";
     banner.className = "message ok";
-    banner.textContent = `${result.mirna} 推奨モデル供給シェア (${drMaturity}${drHash ? ` · cfg:${drHash}` : ""}): ${best.occupancyPct}% [活性AGO2内 ${best.realizedActiveAgo2Pct ?? "-"}% / 結合RISC内 ${best.realizedMatchedRiscPct ?? "-"}% · 実験モル濃度nM未校正] (全発現直接標的中央値低下 ${best.medianAllDirectFoldDrop ?? "-"}×・平均低下 ${best.meanDirectFoldDrop}×・抑制標的割合 ${best.repressedDirectTargetFractionPct ?? "-"}%・直接≥1.5倍低下 ${best.directDown1_5x}件・非標的AGO2競合≥1.5倍上昇 ${best.indirectAgo2HijackUp1_5x}件)`;
+    banner.textContent = `${result.mirna} 推奨モデル供給シェア (${drMaturity}${drHash ? ` · cfg:${drHash}` : ""}): ${best.occupancyPct}% [活性AGO2内 ${best.realizedActiveAgo2Pct ?? "-"}% / 結合RISC内 ${best.realizedMatchedRiscPct ?? "-"}% · ${calTag}] (全発現直接標的中央値低下 ${best.medianAllDirectFoldDrop ?? "-"}×・平均低下 ${best.meanDirectFoldDrop}×・抑制標的割合 ${best.repressedDirectTargetFractionPct ?? "-"}%・直接≥1.5倍低下 ${best.directDown1_5x}件・非標的AGO2競合≥1.5倍上昇 ${best.indirectAgo2HijackUp1_5x}件)`;
   } else {
     banner.className = "message warn";
     banner.textContent = `${result.mirna} 推奨モデル供給シェア (${drMaturity}${drHash ? ` · cfg:${drHash}` : ""}): 算出不可 — ${result.recommendationReason || "直接標的の応答が観察されないため推奨値を算出できません。"}`;
@@ -2102,6 +2116,7 @@ function renderDoseResponseResult(result) {
       <tr>
         <th>投入重みシェア</th>
         <th>活性AGO2 / 結合RISC%</th>
+        <th>実験濃度校正 (nM)</th>
         <th>全直接標的 中央値 / 平均低下</th>
         <th>抑制標的割合 (%)</th>
         <th>直接 ≥1.5× 低下</th>
@@ -2117,9 +2132,16 @@ function renderDoseResponseResult(result) {
     if (isBestRow) {
       tr.className = "sweet-spot-row";
     }
+    const nmText =
+      typeof row.experimentalConcentrationNm === "number"
+        ? `${row.experimentalConcentrationNm} nM (実測範囲内)`
+        : row.isExtrapolatedConcentration && typeof row.extrapolatedConcentrationEstimateNm === "number"
+          ? `NA [外挿参考 ${row.extrapolatedConcentrationEstimateNm} nM]`
+          : "未校正";
     for (const val of [
       `${row.occupancyPct}%${isBestRow ? " (推奨)" : ""}`,
       `${row.realizedActiveAgo2Pct ?? "-"}% / ${row.realizedMatchedRiscPct ?? "-"}%`,
+      nmText,
       `${row.medianAllDirectFoldDrop ?? "-"}× / ${row.meanDirectFoldDrop}×`,
       `${row.repressedDirectTargetFractionPct ?? 0}% (${row.repressedDirectTargetCount ?? 0}/${row.directTargetCount ?? 0})`,
       `${row.directDown1_5x} (${row.directDown1_5xPct ?? 0}%)`,
@@ -2463,6 +2485,18 @@ function renderIsomirResult(result) {
     ? ` · 外部配列指定: ${extCorrEntries.map((e) => `${e.mirnaName}[5′-${e.input5pNt}, seed一致=${e.seedMatch ? "○" : "×"}, 全長一致=${e.fullMatureSequenceMatch ? "○" : "不一致"}]`).join(" / ")}`
     : "";
   const isoHash = (result.executedEffectiveModelConfigHash || result.effectiveModelConfigHash || "").replace(/^sha256:/, "").slice(0, 12);
+  const panelRows = result.panelGeneComparison || [];
+  const flipCnt = panelRows.filter((r) => r.selectivity_direction_status === "sign_flip_confirmed").length;
+  const jointDepCnt = panelRows.filter(
+    (r) =>
+      r.canonical_1_5x_candidate_status === "joint_utr_and_affinity_assumption_dependent" ||
+      r.canonical_1_5x_candidate_status === "affinity_assumption_dependent" ||
+      r.canonical_1_5x_candidate_status === "utr_isoform_assumption_dependent",
+  ).length;
+  const jointAuditSuffix =
+    flipCnt || jointDepCnt
+      ? ` · 同時不確実性監査: 選択性符号反転確認 ${flipCnt}件 / 1.5×閾値仮定依存 ${jointDepCnt}件`
+      : "";
   banner.textContent =
     `5′ isomiR 比較完了${isoHash ? ` [cfg:${isoHash}]` : ""}: ${result.originalMirna} vs ${result.isomirA} (${result.isomirAPercent}%)` +
     (result.isomirB ? ` + ${result.isomirB} (${result.isomirBPercent}%)` : "") +
@@ -2470,7 +2504,7 @@ function renderIsomirResult(result) {
     extSeqInfo +
     ` · 候補範囲: ${candModeText}` +
     (sourceModeText ? ` · 量由来: ${sourceModeText}` : "") +
-    ` — 全候補 ${result.geneLevelTotalCount ?? "-"}遺伝子 (Canonical専用 ${rw.canonicalExclusiveTargets ?? 0} / 新規5′-isomiR専用 ${rw.deNovoIsomirExclusiveTargets ?? 0} / 共有 ${rw.sharedTargets ?? 0}［うち配列スキャン追加共有 ${rw.sequenceDerivedAddedSharedTargets ?? 0}］)`;
+    ` — 全候補 ${result.geneLevelTotalCount ?? "-"}遺伝子 (Canonical専用 ${rw.canonicalExclusiveTargets ?? 0} / 新規5′-isomiR専用 ${rw.deNovoIsomirExclusiveTargets ?? 0} / 共有 ${rw.sharedTargets ?? 0}［うち配列スキャン追加共有 ${rw.sequenceDerivedAddedSharedTargets ?? 0}］)${jointAuditSuffix}`;
   els.optionMessages.prepend(banner);
 
   const rewiringLabels = {
