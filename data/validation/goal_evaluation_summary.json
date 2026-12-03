@@ -1,0 +1,352 @@
+{
+  "scientificReadinessPct": 95,
+  "modelVersion": "1.22.5",
+  "analysisStateSchemaVersion": 24,
+  "elapsedSeconds": 195.29,
+  "passedItems": 256,
+  "totalItems": 257,
+  "achievementPct": 99.61,
+  "softwareAndDbPassedItems": 254,
+  "softwareAndDbTotalItems": 254,
+  "softwareAndDbAchievementPct": 100.0,
+  "breakdown": {
+    "unitTests": {
+      "passed": 199,
+      "total": 199,
+      "skipped": 0,
+      "failedIds": []
+    },
+    "historicalCounterexamplesAndRealDb": {
+      "passed": 28,
+      "total": 28
+    },
+    "round24ScientificAndParityGate": {
+      "passed": 27,
+      "total": 27,
+      "failedIds": []
+    },
+    "externalEmpiricalDatasets": {
+      "passed": 2,
+      "total": 3,
+      "pendingIds": [
+        "EXT-03_stage7_prospective_wetlab_multidose_and_crispr_rescue_executed"
+      ]
+    }
+  },
+  "round24Details": [
+    {
+      "id": "R24-01_db_clean_3prime_comp_and_weighted_isoform_ratio",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "tbs_comp": 0,
+        "tp_comp": 0,
+        "tgbs_raw": 0,
+        "tgbs_norm": 49,
+        "wt1_mean_isoform_ratio": 0.9711
+      }
+    },
+    {
+      "id": "R24-02_cross_gene_isoform_override_isolation_kdm2a",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "observed_wcs": -0.301008,
+        "observed_site_count": 2,
+        "expected_wcs": -0.301008,
+        "expected_site_count": 2
+      }
+    },
+    {
+      "id": "R24-03_reverse_mirage_guide_site_isolation_and_sum_3pcomp",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "kdm2a_eff_aff": 0.453302,
+        "expected_eff_aff": 0.453302,
+        "uses_min_bug": false
+      }
+    },
+    {
+      "id": "R24-04_discrete_modes_stable_da_and_greedy_honor_site_masks_and_affinity_overrides",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "hmga2_lfc_when_masked": {
+          "stable_da": 0.0,
+          "greedy": 0.0
+        }
+      }
+    },
+    {
+      "id": "R24-05_custom_3utr_fasta_scanning_across_all_endpoints",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "pert_PTEN_lfc": -0.06640326,
+        "pert_PDCD4_lfc": -0.04974263,
+        "dose_max_fold_drop": 1.0576
+      }
+    },
+    {
+      "id": "R24-06_ago2_ip_ko_saturable_loading_regularity_and_state_key_parity",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "post_ko_loaded_ago2_per_mrna": 0.03380153,
+        "baseline_loaded": 0.048,
+        "stale_state_key_present": false
+      }
+    },
+    {
+      "id": "R24-07_unindexed_mirna_physiological_sponge_buffering",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "background_sink_bound_ago2_per_mrna": 0.013735
+      }
+    },
+    {
+      "id": "R24-08_isomir_5nt_linear_sequence_bias_and_split_weight_normalization",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "diff_5p_U_vs_G_in_5nt_linear": true,
+        "coexist_realized_active_fraction": 0.8
+      }
+    },
+    {
+      "id": "R24-09_certified_outer_bounds_wt1_mamstr_and_joint_utr_affinity_enclosure",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "certified_outer_min": -0.036786,
+        "certified_outer_max": -0.006905,
+        "admissible_profile_lfc": -0.03592234
+      }
+    },
+    {
+      "id": "R24-10_standalone_witness_replay_isomir_csv_and_perturbation_masks_rank25plus",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "isomir_csv_key_typo_present": false,
+        "stage1_witness_truncated_at_top25": false
+      }
+    },
+    {
+      "id": "R24-11_competitive_steric_displacement_mechanism_class_and_channel_sum",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "mechanism_class": "competitive_steric_site_displacement",
+        "channel_sum_abs_diff": 4.594594815721109e-09
+      }
+    },
+    {
+      "id": "R24-12_reverse_mirage_asymmetric_subset_shadow_suppression_mir16_mir503",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "mir16_sig": true,
+        "mir503_sig": false,
+        "mir503_shadow": true
+      }
+    },
+    {
+      "id": "R24-13_reverse_mirage_unpenalized_intercept_blocks_opposite_sign_ghost_let7",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "let7_sig": false,
+        "let7_joint_z": 0.7377
+      }
+    },
+    {
+      "id": "R24-14_reverse_mirage_true_dual_cotransfection_retention",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "dual1_sig": true,
+        "dual2_sig": true,
+        "dual2_shadow": false
+      }
+    },
+    {
+      "id": "R24-15_reverse_mirage_correlated_sandwich_df_res_smyth_eb_and_unmeasured_panel",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "bad_4_plus_df_res_present": false,
+        "unmeasured_loss_drop_bug": false,
+        "has_perm_cond": true
+      }
+    },
+    {
+      "id": "R24-16_mediation_verification_tf_cascade_no_crash_and_selective_tf_mask",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "modelMediation": {
+          "evaluated": true,
+          "passed": true,
+          "partialMediationInModel": false,
+          "mediatorReductionShare": 1.0,
+          "targetGene": "MAMSTR",
+          "perturbedMirna": "hsa-miR-212-3p",
+          "intactAttributionLog2FC": -0.00734619,
+          "mediatorKnockoutAttributionLog2FC": 0.0,
+          "unrelatedControlKnockoutAttributionLog2FC": -0.00734619,
+          "restoredAttributionLog2FC": -0.00734619,
+          "mediatorCollapseRatio": 0.0,
+          "unrelatedControlPreserved": true,
+          "restorationExact": true
+        }
+      }
+    },
+    {
+      "id": "R24-17_mediation_verification_nonbinding_control_screening_col1a1_and_channel_lfc",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "modelMediation": {
+          "evaluated": true,
+          "passed": false,
+          "partialMediationInModel": true,
+          "mediatorReductionShare": 0.898363,
+          "targetGene": "COL1A1",
+          "perturbedMirna": "hsa-miR-122-5p",
+          "intactAttributionLog2FC": 0.26808989,
+          "mediatorKnockoutAttributionLog2FC": 0.02724793,
+          "unrelatedControlKnockoutAttributionLog2FC": 0.26808989,
+          "restoredAttributionLog2FC": 0.26808989,
+          "mediatorCollapseRatio": 0.10163729,
+          "unrelatedControlPreserved": true,
+          "restorationExact": true
+        }
+      }
+    },
+    {
+      "id": "R24-18_mediation_verification_three_arm_no_forged_restored_and_exact_welch_df",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "restored_forged": false,
+        "quant_del_and_rest_passed": false,
+        "proven_at_n2_z4": false
+      }
+    },
+    {
+      "id": "R24-19_dose_calibration_best_contig_refit_and_unconstrained_smax",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "fitted_smax": 55.099,
+        "exp_cal": true,
+        "ho_inv_passed": true
+      }
+    },
+    {
+      "id": "R24-20_dose_calibration_capped_lower_bound_curve_jacobian_pi_and_alternating_donor_fit",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "lo500_nm": 130.060271,
+        "unbalanced_ec50_nm": 5.042433,
+        "hardcoded_exploratory_tier": false
+      }
+    },
+    {
+      "id": "R24-21_web_gui_placeholder_json_roundtrip_dose_and_mediation",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "dose_placeholder_stages_evaluated": true,
+        "mediation_placeholder_quant_provided": true
+      }
+    },
+    {
+      "id": "R24-22_web_gui_reverse_mirage_conditional_columns_and_isomir_overrides",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "reverse_gui_has_cond_q": true,
+        "submit_isomir_has_expert_overrides": true,
+        "stale_camera_normal_copy": false
+      }
+    },
+    {
+      "id": "R24-23_benchmark_stage5_hek_enst_mapping_and_mock_library_retention",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "main_passes_hek_id_to_gene": true,
+        "mock_retained_count": 3
+      }
+    },
+    {
+      "id": "R24-24_benchmark_stage7_mock_replicate_panel_variance_reachable",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "main_passes_mock_cols": true,
+        "powerDesignStatus": "confirmed_mock_biological_replicate_variance"
+      }
+    },
+    {
+      "id": "R24-25_benchmark_honest_missing_archive_diff_section20_wiring_and_5nt_linear",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "fake_self_diff_present": false,
+        "calls_section19": true,
+        "runs_5nt_linear_acute": true
+      }
+    },
+    {
+      "id": "R24-26_benchmark_mirbooking_identical_site_dedup_and_kd_clamp",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "maxError": 2.220446049250313e-16,
+        "reference": {
+          "G": -0.4112452955236273,
+          "H": 0.599312464661152
+        }
+      }
+    },
+    {
+      "id": "R25-01_benchmark_public_config_sink_parity_and_provenance_hashes",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "benchmark_default_sink": 0.35,
+        "public_default_sink": 0.35
+      }
+    },
+    {
+      "id": "EXT-01_stage5_external_geo_34_24_library_matrices_executed",
+      "category": "external_empirical_dataset",
+      "passed": true,
+      "detail": {
+        "reason": "Verified 58 libraries, 28 batch-matched contrasts and independent replay"
+      }
+    },
+    {
+      "id": "EXT-02_stage6_frozen_external_gse52530_gse197483_executed",
+      "category": "external_empirical_dataset",
+      "passed": true,
+      "detail": {
+        "reason": "Both frozen external studies complete, all four contrasts scored in both directions"
+      }
+    },
+    {
+      "id": "EXT-03_stage7_prospective_wetlab_multidose_and_crispr_rescue_executed",
+      "category": "external_empirical_dataset",
+      "passed": false,
+      "detail": {
+        "reason": "No prospective evidence file"
+      }
+    }
+  ]
+}

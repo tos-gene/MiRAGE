@@ -6,7 +6,7 @@
     <title>MiRAGE:MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</title>
     <meta
       name="description"
-      content="MiRAGE v1.17.0 — Stoichiometric AGO2-RISC Competition, Reverse Seed-Family Inference, and 5' isomiR Targetome Analysis with miRBase and TargetScanHuman 8.0."
+      content="MiRAGE v1.22.5 — Stoichiometric AGO2-RISC Competition, Conditional Multi-Family Reverse Inference, and 5' isomiR Targetome Analysis with miRBase and TargetScanHuman 8.0."
     />
     <link rel="stylesheet" href="/styles.css" />
   </head>
@@ -26,7 +26,7 @@
         <div>
           <div class="brand-title-row">
             <h1>MiRAGE</h1>
-            <span class="version-pill" id="versionPill">v1.17.0</span>
+            <span class="version-pill" id="versionPill">v1.22.5</span>
           </div>
           <p class="tool-expansion">MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</p>
         </div>
@@ -187,12 +187,21 @@
                   ></textarea>
                 </label>
                 <label class="text-input">
-                  <span>部位別3′UTR有効率 (Gene_Symbol, utr_start, utr_end, effective_ratio) または遺伝子別有効率 (2列)</span>
+                  <span>部位別3′UTR有効率 (2〜5列: Gene_Symbol, [transcript_id,] utr_start, utr_end, effective_ratio)</span>
                   <textarea
                     id="siteIsoformRatiosText"
                     rows="2"
                     spellcheck="false"
-                    placeholder="Gene_Symbol,utr_start,utr_end,effective_ratio&#10;HMGA2,120,127,1.0"
+                    placeholder="Gene_Symbol,transcript_id,utr_start,utr_end,effective_ratio&#10;HMGA2,ENST00000403681.5,120,127,1.0"
+                  ></textarea>
+                </label>
+                <label class="text-input">
+                  <span>3′UTR 配列データ (任意・FASTA `&gt;GENE|ENST...` または CSV `Gene_Symbol,transcript_id,sequence` — Step 2 へ自動継承)</span>
+                  <textarea
+                    id="step1UtrSequencesText"
+                    rows="2"
+                    spellcheck="false"
+                    placeholder="&gt;HMGA2|ENST00000403681.5&#10;UUUCCAUAAGCUAUUUUGAUAAGCAUUU"
                   ></textarea>
                 </label>
               </div>
@@ -203,22 +212,22 @@
             <label class="preset-select-label">
               <span>計算条件プリセット（課題別選択・1クリック再現）</span>
               <select id="presetProfileSelect" name="presetProfile">
-                <option value="discrete_stable_da" selected>離散1:1安定マッチング設定 (Stable DA · 稼働AGO2 50% · 12,000:250,000)</option>
-                <option value="paper_benchmark_v1_17">完全機構モデル基準設定 (Continuous Langmuir · 装填競合ON＋標的減衰ON · 機構分解対照基準)</option>
-                <option value="upregulation_top20_loading_only">課題別推奨：急性上昇Top20候補抽出 (装填競合のみ · 標的結合減衰OFF)</option>
-                <option value="direct_repression_depletion_only">課題別推奨：直接抑制順位付け (標的結合減衰のみ · 装填競合OFF)</option>
+                <option value="upregulation_top20_loading_only" selected>急性上昇候補を20件選ぶ（装填競合のみ）</option>
+                <option value="direct_repression_depletion_only">直接抑制候補を順位づける（標的結合減衰のみ）</option>
+                <option value="paper_benchmark_v1_22_2">機構を比較する（完全機構モデル基準設定 v1.22.5）</option>
+                <option value="discrete_stable_da">離散1:1安定マッチングを調べる（Stable DA）</option>
                 <option value="custom">カスタム設定</option>
               </select>
             </label>
             <p class="field-hint preset-task-note" id="presetTaskGuidanceNote">
-              ※課題別の特性：急性miRNA導入後の間接上昇Top20抽出には「装填競合のみ」、導入miRNAによる直接抑制順位付けには「標的結合減衰のみ」、全機構の同時評価・比較対照には「完全機構モデル基準設定」または「離散Stable DA」を選択してください。
+              今回の外部4比較で、上昇上位20件の平均実測的中は装填競合のみ3.75件、完全モデル2.25件、較正線形基準2.50件です。2研究で対照を共有しています。急性miRNA導入後の間接上昇Top20抽出には「装填競合のみ」、導入miRNAによる直接抑制順位付けには「標的結合減衰のみ」、全機構の同時評価・比較対照には「完全機構モデル基準設定」または「離散Stable DA」を選択してください。
             </p>
           </div>
 
           <div class="simple-engine-banner simple-only" id="calculationSummaryBanner">
             <div>
               <strong id="calculationSummaryTitle">計算設定（実効値）</strong>
-              <p id="calculationSummaryText">計算モデル: Stable DA · 稼働AGO2 50% · 協同的Hill (最大80%) · 12,000 : 250,000分子</p>
+              <p id="calculationSummaryText">計算モデル: 装填競合のみ · 12,000 : 250,000分子</p>
             </div>
             <button type="button" class="link-button" id="openExpertInlineBtn">詳細設定を開く</button>
           </div>
@@ -231,7 +240,7 @@
                 <select id="matchingMode" name="matchingMode">
                   <option value="stable_da">Stable DA (1:1離散安定マッチング)</option>
                   <option value="continuous_langmuir">Continuous Langmuir (連続平衡: 装填競合ON・標的結合減衰ON)</option>
-                  <option value="loading_competition_only">装填競合のみ (連続平衡: 装填競合ON・標的結合減衰OFF)</option>
+                  <option value="loading_competition_only" selected>装填競合のみ (連続平衡: 装填競合ON・標的結合減衰OFF)</option>
                   <option value="target_depletion_only">標的結合減衰のみ (連続平衡: 装填競合OFF・標的結合減衰ON)</option>
                   <option value="no_competition">No Competition (非競合対照: 装填競合OFF・標的結合減衰OFF)</option>
                   <option value="greedy">Greedy rank (順位貪欲法)</option>
@@ -318,7 +327,8 @@
               <label>
                 <span>実効AGO2ローディング補正</span>
                 <select id="ago2LoadingMode" name="ago2LoadingMode">
-                  <option value="calibrated" selected>生化学較正 (5′末端塩基選好＋飽和圧縮)</option>
+                  <option value="calibrated" selected>生化学較正 (5′末端塩基選好＋飽和圧縮 R^0.72)</option>
+                  <option value="5nt_linear">5′末端塩基選好のみ (飽和圧縮なし・R^1.0 分離対照)</option>
                   <option value="linear">生リード比例 (無補正)</option>
                 </select>
               </label>
@@ -567,6 +577,88 @@
               </div>
             </details>
 
+            <details class="paste-drawer compact-top-gap expert-only" id="perturbationExpertOverridesDrawer">
+              <summary>詳細反実仮想オーバーライド（部位別マスク・結合親和性 override・実測3段階用量校正・3′UTR配列）</summary>
+              <div class="drawer-stack">
+                <label class="text-input">
+                  <span>部位別CRISPR MRE欠失マスク maskedSiteKeys (1行1件: `mirna:GENE:start-end[:transcriptId]` または JSON配列)</span>
+                  <textarea
+                    id="maskedSiteKeysText"
+                    rows="2"
+                    spellcheck="false"
+                    placeholder="hsa-let-7a-5p:HMGA2:120-127:ENST00000403681.5"
+                  ></textarea>
+                </label>
+                <label class="text-input">
+                  <span>部位別結合親和性オーバーライド siteAffinityOverrides (JSON `{&quot;GENE|TX|owner|db_utr|start-end&quot;: ka_rel}` または CSV)</span>
+                  <textarea
+                    id="siteAffinityOverridesText"
+                    rows="2"
+                    spellcheck="false"
+                    placeholder="{&quot;HMGA2|ENST00000403681.5|guide:hsa-let-7a-5p|db_utr|120-127&quot;: 120.0}"
+                  ></textarea>
+                </label>
+                <label class="text-input">
+                  <span>Step 2 追加 3′UTR 配列データ (FASTA / CSV — 摂動予測・用量反応で共有)</span>
+                  <textarea
+                    id="pertUtrSequencesText"
+                    rows="2"
+                    spellcheck="false"
+                    placeholder="&gt;HMGA2|ENST00000403681.5&#10;UUUCCAUAAGCUAUUUUGAUAAGCAUUU"
+                  ></textarea>
+                </label>
+                <label class="text-input">
+                  <span>実測3段階用量校正データ empiricalDoseSeries (JSON配列: 用量反応曲線で実験nM推奨を検証する場合に指定)</span>
+                  <textarea
+                    id="empiricalDoseSeriesText"
+                    rows="2"
+                    spellcheck="false"
+                    placeholder="[{&quot;doseNm&quot;:1,&quot;pairedSampleId&quot;:&quot;D1&quot;,&quot;ago2LoadedSharePct&quot;:8.5,&quot;targetSiteOccupancy&quot;:0.14,&quot;directTargetMedianLog2FC&quot;:-0.22},{&quot;doseNm&quot;:5,&quot;pairedSampleId&quot;:&quot;D1&quot;,&quot;ago2LoadedSharePct&quot;:21.0,&quot;targetSiteOccupancy&quot;:0.32,&quot;directTargetMedianLog2FC&quot;:-0.45},{&quot;doseNm&quot;:20,&quot;pairedSampleId&quot;:&quot;D1&quot;,&quot;ago2LoadedSharePct&quot;:36.5,&quot;targetSiteOccupancy&quot;:0.51,&quot;directTargetMedianLog2FC&quot;:-0.68}]"
+                  ></textarea>
+                </label>
+              </div>
+            </details>
+
+            <details class="paste-drawer compact-top-gap" id="mediationDrawer">
+              <summary>細胞内特定経路の媒介検証 (Mediation Verification: MRE欠失 / ガイド欠失 / TF遮断レスキュー検定)</summary>
+              <div class="drawer-stack">
+                <p class="field-hint">
+                  選択中の摂動に対する特定遺伝子の反実仮想マスク変化量と、ウェット実験のMRE変異・クローンKOレスキュー結果（対応ペアまたは独立CRISPRクローンWelch検定・部分媒介25〜95%対応）を照合します。
+                </p>
+                <div class="form-grid">
+                  <label>
+                    <span>検証対象遺伝子 (targetGene)</span>
+                    <input id="mediationTargetGene" type="text" placeholder="例: HMGA2, CCND1" />
+                  </label>
+                  <label>
+                    <span>候補媒介因子 / 部位キー (candidateMediator)</span>
+                    <input id="mediationCandidateMediator" type="text" placeholder="例: hsa-let-7a-5p または hsa-let-7a-5p:HMGA2:120-127" />
+                  </label>
+                  <label class="full-span">
+                    <span>媒介経路タイプ</span>
+                    <select id="mediationPathwayType">
+                      <option value="endogenous_mirna_derepression" selected>内因性miRNA競合脱抑制 / 特定MRE部位 (maskedTargetMirnas / maskedSiteKeys)</option>
+                      <option value="tf_cascade">2次転写因子カスケード (zero_tf 反実仮想)</option>
+                    </select>
+                  </label>
+                </div>
+                <label class="text-input">
+                  <span>実験レスキューデータ experimentalBlindedEvidence (任意・JSON: 未指定時はモデル内媒介寄与のみ算出)</span>
+                  <textarea
+                    id="mediationEvidenceJson"
+                    rows="3"
+                    spellcheck="false"
+                    placeholder="{&quot;targetGene&quot;:&quot;HMGA2&quot;,&quot;perturbedMirna&quot;:&quot;hsa-miR-125b-5p&quot;,&quot;mediatorGuides&quot;:[&quot;hsa-let-7a-5p&quot;],&quot;intactEffectLog2FC&quot;:0.42,&quot;intactEffectSeLog2FC&quot;:0.06,&quot;mediatorDeletionEffectLog2FC&quot;:0.04,&quot;mediatorDeletionSeLog2FC&quot;:0.05,&quot;restoredEffectLog2FC&quot;:0.39,&quot;restoredEffectSeLog2FC&quot;:0.06,&quot;unrelatedControlEffectLog2FC&quot;:0.40,&quot;unrelatedControlSeLog2FC&quot;:0.06,&quot;deletionContrastSeLog2FC&quot;:0.05,&quot;restorationContrastSeLog2FC&quot;:0.05,&quot;independentBiologicalUnits&quot;:4,&quot;residualDf&quot;:3,&quot;designPairing&quot;:&quot;paired&quot;}"
+                  ></textarea>
+                </label>
+                <div class="option-button-row">
+                  <button class="ghost-button option-button" id="mediationVerifyButton" type="button">
+                    <span>特定媒介経路を検証</span>
+                  </button>
+                </div>
+              </div>
+            </details>
+
             <div class="option-button-row">
               <button class="primary-button option-cta" type="submit">
                 <span aria-hidden="true">↻</span>
@@ -585,7 +677,7 @@
             <div class="pane-intro">
               <h3>発現変化からの候補 Seed Family 推定 (Reverse MiRAGE)</h3>
               <p class="field-hint">
-                3′UTR標的密度・基準発現量を共変量除去し、収録219シードファミリー×上下2方向（438仮説）の整合度を評価します。解析的q値（CAMERA正規近似）と、反復デザインで交換可能な一意割当に基づく経験的置換p/q値を分離して出力します。
+                3′UTR標的密度・基準発現量を共変量除去し、収録219シードファミリー×上下2方向（438仮説）の整合度を評価します。有限標本Student-t検定・多ファミリー条件付きデコンボリューションq値と、反復デザインで交換可能な一意割当に基づく経験的置換p/q値を分離して出力します。
               </p>
             </div>
 
@@ -875,8 +967,8 @@
     <footer class="app-footer">
       <p>
         If you use MiRAGE in your research, please cite: Hara, T. (2026).
-        <em>MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</em> (Version 1.17.0). Zenodo.
-        <a href="https://doi.org/10.5281/zenodo.21832889" target="_blank" rel="noopener noreferrer">https://doi.org/10.5281/zenodo.21832889</a>
+        <em>MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</em> (Version 1.22.5).
+        <a href="https://doi.org/10.5281/zenodo.21832889" target="_blank" rel="noopener noreferrer">MiRAGE プロジェクトの DOI</a>
       </p>
       <p>
         MiRAGE uses

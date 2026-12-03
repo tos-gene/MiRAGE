@@ -1,0 +1,602 @@
+{
+  "schemaVersion": "mirage_counterexample_verification_v1",
+  "modelVersion": "1.19.0",
+  "codeProvenanceVersion": "MiRAGE-1.19.0",
+  "analysisStateSchemaVersion": 20,
+  "numpyAvailableInGenerator": true,
+  "counterexampleCount": 14,
+  "allCounterexamplesPassedWithNumpy": true,
+  "allCounterexamplesPassedWithoutNumpy": true,
+  "productionReferenceDbSpotCheck": {
+    "executed": true,
+    "referenceDbContentHash": "sha256:07c46147548ed8d62f1b174351ae9793323ba69f388b501f6a6bf4eef50d2531",
+    "observedLog2FC": {
+      "CTDSPL": -0.240239,
+      "OPCML": -0.381182,
+      "RBM24": -0.084658,
+      "MARCH4": -0.470014
+    },
+    "passed": true
+  },
+  "counterexamples": [
+    {
+      "id": "R22-CE1_continuous_tf_cascade_and_4corner_outer_bounds",
+      "publicPathway": "run_analysis -> run_option_mirna_perturbation (tfCascadeMode='chronic')",
+      "input": {
+        "regulator": "MYC (2 UTR isoforms: motif MYC_TX1.1 vs motif-free MYC_TX_FREE.1)",
+        "downstreamTarget": "CCND1",
+        "testedRegulatorMotifShares": [
+          0.0,
+          1e-07,
+          0.5,
+          "unknown_simplex"
+        ]
+      },
+      "expected": {
+        "zeroStepAt1e7AbsDeltaLe": 1e-05,
+        "interiorShare0_5EnclosedInOuterBounds": true
+      },
+      "observed": {
+        "ccnd1Log2FC_mycShare0": 0.0163781,
+        "ccnd1Log2FC_mycShare1e7": 0.0163781,
+        "ccnd1Log2FC_mycShare0_5": 0.01238356,
+        "ccnd1OuterMinLog2FC": -0.00606397,
+        "ccnd1OuterMaxLog2FC": 0.01637901,
+        "passed": true
+      },
+      "observedWithNumpy": {
+        "ccnd1Log2FC_mycShare0": 0.0163781,
+        "ccnd1Log2FC_mycShare1e7": 0.0163781,
+        "ccnd1Log2FC_mycShare0_5": 0.01238356,
+        "ccnd1OuterMinLog2FC": -0.00606397,
+        "ccnd1OuterMaxLog2FC": 0.01637901,
+        "passed": true
+      },
+      "observedWithoutNumpy": {
+        "ccnd1Log2FC_mycShare0": 0.0163781,
+        "ccnd1Log2FC_mycShare1e7": 0.0163781,
+        "ccnd1Log2FC_mycShare0_5": 0.01238356,
+        "ccnd1OuterMinLog2FC": -0.00606397,
+        "ccnd1OuterMaxLog2FC": 0.01637901,
+        "passed": true
+      },
+      "passed": true
+    },
+    {
+      "id": "R22-CE2_hybrid_per_coordinate_guide_plus_family_site_resolution",
+      "publicPathway": "run_analysis -> run_option_mirna_perturbation (continuous_langmuir)",
+      "input": {
+        "perturbedMirna": "hsa-miR-17-5p (mimic_35pct)",
+        "guideCoveredTarget": "AMMECR1L (guide KD=-7.8 vs family KD=-3.5)",
+        "familyOnlyTarget": "CTDSPL (2 conserved 8mer sites in target_binding_site, absent from target_guide_binding_site)"
+      },
+      "expected": {
+        "ctdsplLog2FCLt": -0.2,
+        "ammecr1lLog2FCLt": -0.1
+      },
+      "observed": {
+        "ctdsplLog2FC": -0.232417,
+        "ammecr1lLog2FC": -0.131818,
+        "passed": true
+      },
+      "observedWithNumpy": {
+        "ctdsplLog2FC": -0.232417,
+        "ammecr1lLog2FC": -0.131818,
+        "passed": true
+      },
+      "observedWithoutNumpy": {
+        "ctdsplLog2FC": -0.232417,
+        "ammecr1lLog2FC": -0.131818,
+        "passed": true
+      },
+      "passed": true
+    },
+    {
+      "id": "R22-CE3_two_step_ambiguous_base_transcript_rejection_and_5tuple_site_mask",
+      "publicPathway": "run_analysis (Step 1 utrSequencesText) -> run_option_mirna_perturbation (Step 2 siteAffinityOverrides & maskedSiteKeys)",
+      "input": {
+        "step1Fasta": "DUAL_VER_G with distinct sequences ENST_DV.1 & ENST_DV.2",
+        "step2AmbiguousOverride": "unversioned transcriptId='ENST_DV' without resupplying utrSequencesText",
+        "maskedSiteKeys5Tuple": [
+          [
+            "hsa-miR-synth411-5p.1",
+            "DUAL_VER_G",
+            80,
+            87,
+            "ENST_DV.1"
+          ]
+        ]
+      },
+      "expected": {
+        "step2AmbiguousUnversionedBaseRejected": true,
+        "tx1OnlyMaskPreservesTx2Repression": true
+      },
+      "observed": {
+        "step2AmbiguousUnversionedBaseRejected": true,
+        "dualVerMaskTx1OnlyLog2FC": -0.10181,
+        "dualVerMaskAllTxLog2FC": 0.0,
+        "passed": true
+      },
+      "observedWithNumpy": {
+        "step2AmbiguousUnversionedBaseRejected": true,
+        "dualVerMaskTx1OnlyLog2FC": -0.10181,
+        "dualVerMaskAllTxLog2FC": 0.0,
+        "passed": true
+      },
+      "observedWithoutNumpy": {
+        "step2AmbiguousUnversionedBaseRejected": true,
+        "dualVerMaskTx1OnlyLog2FC": -0.10181,
+        "dualVerMaskAllTxLog2FC": 0.0,
+        "passed": true
+      },
+      "passed": true
+    },
+    {
+      "id": "R22-CE4_local_lodo_dose_identifiability_and_empirical_lower_bound_cap",
+      "publicPathway": "run_analysis -> run_option_mimic_dose_response (empiricalDoseSeries with heldOut=2 nM)",
+      "input": {
+        "dosesNm": [
+          1.0,
+          2.0,
+          4.0,
+          10.0,
+          100.0
+        ],
+        "explicitHeldOutDoseNm": 2.0,
+        "regime": "saturated_plateau_above_4nM"
+      },
+      "expected": {
+        "experimentalConcentrationCalibrated": false,
+        "recommendedExperimentalConcentrationNm": null,
+        "maxOneSidedLowerBoundCappedAtMaxTestedDoseNm": 100.0
+      },
+      "observed": {
+        "experimentalConcentrationCalibrated": false,
+        "recommendedExperimentalConcentrationNm": null,
+        "maxOneSidedLowerBoundNm": 24.0934,
+        "maxTestedDoseNm": 100.0,
+        "passed": true
+      },
+      "observedWithNumpy": {
+        "experimentalConcentrationCalibrated": false,
+        "recommendedExperimentalConcentrationNm": null,
+        "maxOneSidedLowerBoundNm": 24.0934,
+        "maxTestedDoseNm": 100.0,
+        "passed": true
+      },
+      "observedWithoutNumpy": {
+        "experimentalConcentrationCalibrated": false,
+        "recommendedExperimentalConcentrationNm": null,
+        "maxOneSidedLowerBoundNm": 24.0934,
+        "maxTestedDoseNm": 100.0,
+        "passed": true
+      },
+      "passed": true
+    },
+    {
+      "id": "R22-CE5_raw_mediation_causal_direction_and_specificity_control_gate",
+      "publicPathway": "verify_specific_mediation_pathway (perBiologicalUnitMeasurements)",
+      "input": {
+        "targetDerepressionLog2FC": 0.25,
+        "negativeControlWrongSignLoadingShift": 0.19,
+        "positiveControlOpposingLoadingShift": -0.195,
+        "unrelatedControlLog2FC": 0.24
+      },
+      "expected": {
+        "wrongSignLoadingShiftProven": false,
+        "validOpposingLoadingAndControlProven": true
+      },
+      "observed": {
+        "wrongSignLoadingShiftProven": false,
+        "validOpposingLoadingAndControlProven": true,
+        "passed": true
+      },
+      "observedWithNumpy": {
+        "wrongSignLoadingShiftProven": false,
+        "validOpposingLoadingAndControlProven": true,
+        "passed": true
+      },
+      "observedWithoutNumpy": {
+        "wrongSignLoadingShiftProven": false,
+        "validOpposingLoadingAndControlProven": true,
+        "passed": true
+      },
+      "passed": true
+    },
+    {
+      "id": "R22-CE6_crossover_donor_batch_ols_locked_denominator_and_cluster_wild_bootstrap",
+      "publicPathway": "evaluate_external_mock_validation_manifest (AB/BA 4-donor 2-batch crossover)",
+      "input": {
+        "donors": [
+          "D1",
+          "D2",
+          "D3",
+          "D4"
+        ],
+        "mockBatches": [
+          "B1",
+          "B1",
+          "B2",
+          "B2"
+        ],
+        "treatedBatches": [
+          "B2",
+          "B2",
+          "B1",
+          "B1"
+        ],
+        "missingCase": "MIR125_T02..T07 rank-deficient in treated arm; MIR125_T01 = +1.0"
+      },
+      "expected": {
+        "missing6of7TargetsEstimable": false,
+        "missing6of7TargetsLockedPanelCount": 7,
+        "missing6of7TargetsMeanEffect": null,
+        "bootstrapResamplingUnit": "joint_donor_cluster_hc2_wild_bootstrap"
+      },
+      "observed": {
+        "missing6of7TargetsEstimable": false,
+        "missing6of7TargetsLockedPanelCount": 7,
+        "missing6of7TargetsMeanEffect": null,
+        "completeCrossoverMeanEffect": -1.00032,
+        "completeCrossoverCi95": [
+          -1.14312,
+          -0.85752
+        ],
+        "bootstrapResamplingUnit": "joint_donor_cluster_hc2_wild_bootstrap",
+        "passed": true
+      },
+      "observedWithNumpy": {
+        "missing6of7TargetsEstimable": false,
+        "missing6of7TargetsLockedPanelCount": 7,
+        "missing6of7TargetsMeanEffect": null,
+        "completeCrossoverMeanEffect": -1.00032,
+        "completeCrossoverCi95": [
+          -1.14312,
+          -0.85752
+        ],
+        "bootstrapResamplingUnit": "joint_donor_cluster_hc2_wild_bootstrap",
+        "passed": true
+      },
+      "observedWithoutNumpy": {
+        "missing6of7TargetsEstimable": false,
+        "missing6of7TargetsLockedPanelCount": 7,
+        "missing6of7TargetsMeanEffect": null,
+        "completeCrossoverMeanEffect": -1.00032,
+        "completeCrossoverCi95": [
+          -1.14312,
+          -0.85752
+        ],
+        "bootstrapResamplingUnit": "joint_donor_cluster_hc2_wild_bootstrap",
+        "passed": true
+      },
+      "passed": true
+    },
+    {
+      "id": "R21-CE1_tf_propagated_vs_primary_mre_bounds_and_public_replay",
+      "publicPathway": "run_analysis -> run_option_mirna_perturbation (tfCascadeMode='chronic')",
+      "input": {
+        "mirnaRatio": "250:750 & 400:600",
+        "gene": "REP_G (discrepant site affinity + MYC TF)"
+      },
+      "expected": {
+        "candidateTableEffectLayer": "total_primary_plus_tf_cascade",
+        "fixedMinus8EnclosedInOuterMin": true,
+        "maxReplayAbsErrLe": 1e-08
+      },
+      "observed": {
+        "candidateTableEffectLayer": "total_primary_plus_tf_cascade",
+        "fixedMinus8TotalLog2FC": -0.71771624,
+        "totalOuterMinLog2FC": -0.71771624,
+        "primaryOuterMinLog2FC": -0.56076217,
+        "totalCandidate1_5xStatus": "affinity_assumption_dependent",
+        "primaryCandidate1_5xStatus": "robustly_excluded_1_5x",
+        "maxWitnessReplayAbsErrorLog2FC": 0.0,
+        "witnessSignOr1_5xMismatches": 0,
+        "passed": true
+      },
+      "observedWithNumpy": {
+        "candidateTableEffectLayer": "total_primary_plus_tf_cascade",
+        "fixedMinus8TotalLog2FC": -0.71771624,
+        "totalOuterMinLog2FC": -0.71771624,
+        "primaryOuterMinLog2FC": -0.56076217,
+        "totalCandidate1_5xStatus": "affinity_assumption_dependent",
+        "primaryCandidate1_5xStatus": "robustly_excluded_1_5x",
+        "maxWitnessReplayAbsErrorLog2FC": 0.0,
+        "witnessSignOr1_5xMismatches": 0,
+        "passed": true
+      },
+      "observedWithoutNumpy": {
+        "candidateTableEffectLayer": "total_primary_plus_tf_cascade",
+        "fixedMinus8TotalLog2FC": -0.71771624,
+        "totalOuterMinLog2FC": -0.71771624,
+        "primaryOuterMinLog2FC": -0.56076217,
+        "totalCandidate1_5xStatus": "affinity_assumption_dependent",
+        "primaryCandidate1_5xStatus": "robustly_excluded_1_5x",
+        "maxWitnessReplayAbsErrorLog2FC": 0.0,
+        "witnessSignOr1_5xMismatches": 0,
+        "passed": true
+      },
+      "passed": true
+    },
+    {
+      "id": "R21-CE2_canonical_6part_site_key_order_invariance_and_ambiguity_rejection",
+      "publicPathway": "run_option_mirna_perturbation & parse_site_affinity_overrides",
+      "input": {
+        "transcripts": [
+          "REP_G_TX1.1 (-3.0)",
+          "REP_G_TX2.2 (-8.0)"
+        ],
+        "orders": [
+          "AB/FASTA12",
+          "BA/FASTA21"
+        ]
+      },
+      "expected": {
+        "absLog2FCDiffLe": 1e-12,
+        "ambiguousDuplicateRowsRejected": true
+      },
+      "observed": {
+        "orderAbFasta12Log2FC": -0.29589878,
+        "orderBaFasta21Log2FC": -0.29589878,
+        "ambiguousDuplicateRowsRejected": true,
+        "passed": true
+      },
+      "observedWithNumpy": {
+        "orderAbFasta12Log2FC": -0.29589878,
+        "orderBaFasta21Log2FC": -0.29589878,
+        "ambiguousDuplicateRowsRejected": true,
+        "passed": true
+      },
+      "observedWithoutNumpy": {
+        "orderAbFasta12Log2FC": -0.29589878,
+        "orderBaFasta21Log2FC": -0.29589878,
+        "ambiguousDuplicateRowsRejected": true,
+        "passed": true
+      },
+      "passed": true
+    },
+    {
+      "id": "R21-CE3_stage_paired_dose_domain_and_saturated_inverse_gate",
+      "publicPathway": "run_option_mimic_dose_response & evaluate_multistage_dose_calibration_series",
+      "input": {
+        "disjointSingleStageCultures": [
+          "A",
+          "B",
+          "C"
+        ],
+        "saturatedSeriesNm": [
+          1,
+          2,
+          4,
+          10,
+          100
+        ]
+      },
+      "expected": {
+        "disjointCulturesDoNotExpandValidatedDomain": true,
+        "saturatedExperimentalConcentrationCalibrated": false
+      },
+      "observed": {
+        "baseValidatedMaxDoseNm": 7.9917,
+        "disjoint3CultureValidatedMaxDoseNm": 7.9917,
+        "saturatedForwardCalibrated": true,
+        "saturatedExperimentalConcentrationCalibrated": false,
+        "saturatedCalibrationStatus": "forward_calibrated_inverse_unidentifiable_saturation",
+        "passed": true
+      },
+      "observedWithNumpy": {
+        "baseValidatedMaxDoseNm": 7.9917,
+        "disjoint3CultureValidatedMaxDoseNm": 7.9917,
+        "saturatedForwardCalibrated": true,
+        "saturatedExperimentalConcentrationCalibrated": false,
+        "saturatedCalibrationStatus": "forward_calibrated_inverse_unidentifiable_saturation",
+        "passed": true
+      },
+      "observedWithoutNumpy": {
+        "baseValidatedMaxDoseNm": 7.9917,
+        "disjoint3CultureValidatedMaxDoseNm": 7.9917,
+        "saturatedForwardCalibrated": true,
+        "saturatedExperimentalConcentrationCalibrated": false,
+        "saturatedCalibrationStatus": "forward_calibrated_inverse_unidentifiable_saturation",
+        "passed": true
+      },
+      "passed": true
+    },
+    {
+      "id": "R21-CE4_paired_20donor_missingness_unified_estimand",
+      "publicPathway": "evaluate_external_mock_validation_manifest",
+      "input": {
+        "donors": 20,
+        "T01": "+1.0 in 20 donors",
+        "T02_T07": "-1.0 in 2 donors, missing in 18"
+      },
+      "expected": {
+        "meanDirectMinusBackgroundLog2FC": -0.71429,
+        "ci95": [
+          -0.71429,
+          -0.71429
+        ]
+      },
+      "observed": {
+        "meanDirectMinusBackgroundLog2FC": -0.71429,
+        "ci95": [
+          -0.71429,
+          -0.71429
+        ],
+        "passed": true
+      },
+      "observedWithNumpy": {
+        "meanDirectMinusBackgroundLog2FC": -0.71429,
+        "ci95": [
+          -0.71429,
+          -0.71429
+        ],
+        "passed": true
+      },
+      "observedWithoutNumpy": {
+        "meanDirectMinusBackgroundLog2FC": -0.71429,
+        "ci95": [
+          -0.71429,
+          -0.71429
+        ],
+        "passed": true
+      },
+      "passed": true
+    },
+    {
+      "id": "R21-CE5_swapped_transcript_site_pairs_and_replication_design_mediation_gate",
+      "publicPathway": "verify_specific_mediation_pathway",
+      "input": {
+        "modelSites": [
+          "TX1:100-107",
+          "TX2:200-207"
+        ],
+        "swappedInput": [
+          "TX2:100-107",
+          "TX1:200-207"
+        ]
+      },
+      "expected": {
+        "swappedPairsSiteSpecificSupport": false,
+        "omittedDesignSiteSpecificSupport": false
+      },
+      "observed": {
+        "swappedPairsSiteSpecificSupport": false,
+        "omittedDesignSiteSpecificSupport": false,
+        "passed": true
+      },
+      "observedWithNumpy": {
+        "swappedPairsSiteSpecificSupport": false,
+        "omittedDesignSiteSpecificSupport": false,
+        "passed": true
+      },
+      "observedWithoutNumpy": {
+        "swappedPairsSiteSpecificSupport": false,
+        "omittedDesignSiteSpecificSupport": false,
+        "passed": true
+      },
+      "passed": true
+    },
+    {
+      "id": "R21-CE6_global_mock_donor_collapse_and_omitted_donor_exploratory_gate",
+      "publicPathway": "compute_frozen_panel_between_sample_variance",
+      "input": {
+        "donors": [
+          "D1",
+          "D2"
+        ],
+        "mockConditions": [
+          "m1",
+          "m2"
+        ]
+      },
+      "expected": {
+        "duplicatedTwoMockDonorCount": 2,
+        "omittedDonorIdStatus": "exploratory_proxy_pending_mock_replicates"
+      },
+      "observed": {
+        "singleMockDonorCount": 2,
+        "duplicatedTwoMockDonorCount": 2,
+        "duplicatedTwoMockSd": 1.13559,
+        "omittedDonorIdStatus": "exploratory_proxy_pending_mock_replicates",
+        "passed": true
+      },
+      "observedWithNumpy": {
+        "singleMockDonorCount": 2,
+        "duplicatedTwoMockDonorCount": 2,
+        "duplicatedTwoMockSd": 1.13559,
+        "omittedDonorIdStatus": "exploratory_proxy_pending_mock_replicates",
+        "passed": true
+      },
+      "observedWithoutNumpy": {
+        "singleMockDonorCount": 2,
+        "duplicatedTwoMockDonorCount": 2,
+        "duplicatedTwoMockSd": 1.13559,
+        "omittedDonorIdStatus": "exploratory_proxy_pending_mock_replicates",
+        "passed": true
+      },
+      "passed": true
+    },
+    {
+      "id": "R21-CE7_partial_mirbooking_1of100_coverage_vs_provenance_separation",
+      "publicPathway": "score_single_perturbation_external_mirbooking",
+      "input": {
+        "evaluatedGenes": 100,
+        "suppliedPreconvertedRows": 1,
+        "sha256ProvenanceValid": true
+      },
+      "expected": {
+        "officialProvenanceVerified": true,
+        "evaluationCoverageRate": 0.01,
+        "fullGeneMetrics": null
+      },
+      "observed": {
+        "officialProvenanceVerified": true,
+        "evaluationCoverageRate": 0.01,
+        "fullGeneMetrics": null,
+        "passed": true
+      },
+      "observedWithNumpy": {
+        "officialProvenanceVerified": true,
+        "evaluationCoverageRate": 0.01,
+        "fullGeneMetrics": null,
+        "passed": true
+      },
+      "observedWithoutNumpy": {
+        "officialProvenanceVerified": true,
+        "evaluationCoverageRate": 0.01,
+        "fullGeneMetrics": null,
+        "passed": true
+      },
+      "passed": true
+    },
+    {
+      "id": "R21-CE8_sub_1_5x_sign_flip_unified_counts_and_gui_navigation",
+      "publicPathway": "run_option_mirna_perturbation",
+      "input": {
+        "genes": [
+          "REP_G",
+          "COMP_G",
+          "BG_G001"
+        ],
+        "log2_1_5x_threshold": 0.584963
+      },
+      "expected": {
+        "signFlipCount": 1,
+        "candidateInclusionFlipCount1_5x": 0,
+        "ambiguousGeneCount": 1,
+        "uncertainGeneRows": [
+          "REP_G"
+        ]
+      },
+      "observed": {
+        "signFlipCount": 1,
+        "candidateInclusionFlipCount1_5x": 0,
+        "ambiguousGeneCount": 1,
+        "uncertainGeneRows": [
+          "REP_G"
+        ],
+        "passed": true
+      },
+      "observedWithNumpy": {
+        "signFlipCount": 1,
+        "candidateInclusionFlipCount1_5x": 0,
+        "ambiguousGeneCount": 1,
+        "uncertainGeneRows": [
+          "REP_G"
+        ],
+        "passed": true
+      },
+      "observedWithoutNumpy": {
+        "signFlipCount": 1,
+        "candidateInclusionFlipCount1_5x": 0,
+        "ambiguousGeneCount": 1,
+        "uncertainGeneRows": [
+          "REP_G"
+        ],
+        "passed": true
+      },
+      "passed": true
+    }
+  ]
+}

@@ -69,6 +69,7 @@ const els = {
   utrExtraDataDrawer: document.querySelector("#utrExtraDataDrawer"),
   utrIsoformProfilesText: document.querySelector("#utrIsoformProfilesText"),
   siteIsoformRatiosText: document.querySelector("#siteIsoformRatiosText"),
+  step1UtrSequencesText: document.querySelector("#step1UtrSequencesText"),
   dataUseAcknowledged: document.querySelector("#dataUseAcknowledged"),
   availability: document.querySelector("#availability"),
   messages: document.querySelector("#messages"),
@@ -105,6 +106,15 @@ const els = {
   postAgo2IpPanelShare: document.querySelector("#postAgo2IpPanelShare"),
   postAgo2IpCsvFile: document.querySelector("#postAgo2IpCsvFile"),
   postAgo2IpCsvText: document.querySelector("#postAgo2IpCsvText"),
+  maskedSiteKeysText: document.querySelector("#maskedSiteKeysText"),
+  siteAffinityOverridesText: document.querySelector("#siteAffinityOverridesText"),
+  pertUtrSequencesText: document.querySelector("#pertUtrSequencesText"),
+  empiricalDoseSeriesText: document.querySelector("#empiricalDoseSeriesText"),
+  mediationTargetGene: document.querySelector("#mediationTargetGene"),
+  mediationCandidateMediator: document.querySelector("#mediationCandidateMediator"),
+  mediationPathwayType: document.querySelector("#mediationPathwayType"),
+  mediationEvidenceJson: document.querySelector("#mediationEvidenceJson"),
+  mediationVerifyButton: document.querySelector("#mediationVerifyButton"),
   doseResponseButton: document.querySelector("#doseResponseButton"),
   stoichiometryButton: document.querySelector("#stoichiometryButton"),
   reverseMirageForm: document.querySelector("#reverseMirageForm"),
@@ -193,6 +203,7 @@ const ZERO_EFFECT_REASON_LABELS = {
 };
 
 const MECHANISM_META = {
+  indeterminate_attribution_reconstruction: { label: "機構判定保留", pill: "indirect" },
   direct_ago2_repression: { label: "直接AGO2抑制", pill: "direct" },
   direct_ago2_derepression: { label: "直接AGO2脱抑制", pill: "direct" },
   sibling_family_compensation: { label: "同族パラログ代償抑制", pill: "comp" },
@@ -210,7 +221,9 @@ const ISOFORM_BOUND_GUARANTEE_LABELS = {
   exact_coupled_interval_bnb_1d: "大域保証（連成標的枯渇・1次元区間分枝限定法）",
   exact_coupled_kinetic_krawczyk_bnb_1d: "大域保証（連成定常速度・1次元Krawczyk区間分枝限定法）",
   exact_joint_utr_and_affinity_cartesian: "大域保証（UTR構成×結合親和性 直積厳密評価）",
+  exact_coupled_joint_utr_and_affinity_cartesian: "大域保証（連成・TF伝播込みUTR×結合親和性 直積厳密評価）",
   exact_uncoupled_per_gene_affinity_cartesian: "大域保証（非連成モード・遺伝子別UTR×親和性直積厳密評価）",
+  exact_uncoupled_tf_propagated_affinity_cartesian: "大域保証（TF伝播込み・遺伝子別UTR×親和性直積厳密評価）",
   sampled_shared_configurations_range_only: "評価した構成間の範囲（大域境界未保証）",
   sampled_joint_utr_and_affinity_range_only: "評価したUTR×親和性構成間の範囲（大域境界未保証）",
 };
@@ -394,7 +407,7 @@ function detectCurrentPresetId() {
     (els.postBindingEfficacyMode?.value || "context_scaled") === "context_scaled" &&
     (els.closeSiteInteractionMode?.value || "none") === "none";
   if (modeVal === "continuous_langmuir" && stdCounts && stdPool && isStdOverlap) {
-    return "paper_benchmark_v1_17";
+    return "paper_benchmark_v1_22_2";
   }
   if (modeVal === "loading_competition_only" && stdCounts && stdPool && isStdOverlap) {
     return "upregulation_top20_loading_only";
@@ -417,6 +430,18 @@ function detectCurrentPresetId() {
 const PRESET_TASK_NOTES = {
   discrete_stable_da:
     "離散1:1安定マッチング設定：単一分子単位の対応関係・境界較正係数 R・占有上限を明示追跡する基本設定です。",
+  paper_benchmark_v1_22_2:
+    "機構比較用の完全モデル。外部4比較で上位20候補中、実測1.5倍以上上昇は平均2.25件、低下は11.50件。",
+  paper_benchmark_v1_22:
+    "完全機構モデル基準設定 v1.22.0（旧暫定版）：装填競合・標的減衰・TF/UTR同時外包絡・多ファミリーFWLデコンボリューションを統合した比較基準です。",
+  paper_benchmark_v2_0:
+    "完全機構モデル基準設定（互換エイリアス → v1.22.5）：装填競合・標的減衰を同時計算する機構分解対照基準です。",
+  paper_benchmark_v1_20:
+    "完全機構モデル基準設定：パラログ隔離3′補償部位解決・AGO2装填競合・標的結合減衰・連続TF外包絡・多ファミリー同時デコンボリューション・対応ドナーLODO逆推定nM検証を評価する機構対照基準です（課題別の最良順位精度には下の課題別プリセットを選択してください）。",
+  paper_benchmark_v1_19:
+    "完全機構モデル基準設定：AGO2装填競合・標的結合減衰・連続TF外包絡・座標別ガイド+ファミリーハイブリッド解決・局所LODO逆推定nM検証を評価する機構対照基準です（課題別の最良順位精度には下の課題別プリセットを選択してください）。",
+  paper_benchmark_v1_18:
+    "完全機構モデル基準設定：AGO2装填競合・標的結合減衰・一次MRE/TF総効果分離・6要素部位同一性・逆推定nM検証を評価する機構対照基準です（課題別の最良順位精度には下の課題別プリセットを選択してください）。",
   paper_benchmark_v1_17:
     "完全機構モデル基準設定：AGO2装填競合・標的結合減衰・容量遵守孤立反実仮想帰属・UTR×親和性同時許容範囲を評価する機構対照基準です（課題別の最良順位精度には下の課題別プリセットを選択してください）。",
   paper_benchmark_v1_16:
@@ -440,7 +465,7 @@ const PRESET_TASK_NOTES = {
   paper_benchmark_v1_7:
     "完全機構モデル基準設定：AGO2装填競合と標的結合減衰を同時計算する比較基準です。",
   upregulation_top20_loading_only:
-    "課題別推奨（急性上昇Top20抽出）：装填競合のみ（標的減衰OFF）は急性miRNA導入後の間接上昇Top20候補抽出で高い精度を示します。",
+    "急性導入後、上位20候補のうち実測で1.5倍以上上昇した平均は3.75件（較正線形基準2.50件）。外部2研究・4比較、研究内で対照を共有。",
   direct_repression_depletion_only:
     "課題別推奨（直接抑制順位付け）：標的結合減衰のみ（装填競合OFF）は導入miRNAによる直接抑制順位付けに適します。",
   custom:
@@ -449,6 +474,12 @@ const PRESET_TASK_NOTES = {
 
 function applyPresetProfile(presetId) {
   if (
+    presetId === "paper_benchmark_v1_22_2" ||
+    presetId === "paper_benchmark_v1_22" ||
+    presetId === "paper_benchmark_v2_0" ||
+    presetId === "paper_benchmark_v1_20" ||
+    presetId === "paper_benchmark_v1_19" ||
+    presetId === "paper_benchmark_v1_18" ||
     presetId === "paper_benchmark_v1_17" ||
     presetId === "paper_benchmark_v1_16" ||
     presetId === "paper_benchmark_v1_15" ||
@@ -1309,7 +1340,13 @@ function renderAnalysisStamp(result) {
           ? "可変"
           : "固定";
   const ago2Mode = summary.ago2LoadingMode;
-  const ago2Label = !ago2Mode ? "未記録" : ago2Mode === "linear" ? "生比例" : "5′較正";
+  const ago2Label = !ago2Mode
+    ? "未記録"
+    : ago2Mode === "linear"
+      ? "生比例"
+      : ago2Mode === "5nt_linear"
+        ? "5′選好×生比例"
+        : "5′較正";
   const poolMode = summary.ago2PoolMode;
   const poolLabel = !poolMode ? "未記録" : poolMode === "proportional" ? "比例装填" : "上位切断";
   const stoichVal = summary.stoichiometryRatio ?? "未記録";
@@ -1339,6 +1376,14 @@ function renderAnalysisStamp(result) {
         : "区間排他競合";
   const presetIdSaved = summary.presetProfile;
   const presetLabelShort =
+    presetIdSaved === "paper_benchmark_v1_22_2" ||
+    presetIdSaved === "paper_benchmark_v1_22_1" ||
+    presetIdSaved === "paper_benchmark_v1_22" ||
+    presetIdSaved === "paper_benchmark_v2_0" ||
+    presetIdSaved === "paper_benchmark_v1_20" ||
+    presetIdSaved === "paper_benchmark_v1_19" ||
+    presetIdSaved === "paper_benchmark_v1_18" ||
+    presetIdSaved === "paper_benchmark_v1_17" ||
     presetIdSaved === "paper_benchmark_v1_16" ||
     presetIdSaved === "paper_benchmark_v1_15" ||
     presetIdSaved === "paper_benchmark_v1_14" ||
@@ -1587,9 +1632,13 @@ function buildMaScatterCard(result) {
   const ps = result.plotSummary || {};
   const totalExpressed = ps.totalExpressedGenes ?? (result.summary?.totalGenes || pts.length);
   const shiftedShown = ps.displayedShiftedCount ?? pts.filter((p) => p.m !== "unchanged").length;
-  const bgShown = ps.displayedBackgroundCount ?? pts.filter((p) => p.m === "unchanged").length;
-  const clipLimit = Number(ps.axisClipAbsLog2FC || 3.5);
-  const clippedTotal = Number(ps.clippedCount || pts.filter((p) => Math.abs(p.y) > clipLimit || p.ov).length);
+  const bgShown = ps.displayedBackgroundSampleCount ?? ps.displayedBackgroundCount ?? pts.filter((p) => p.m === "unchanged").length;
+  const clipLimit = Number(ps.axisClipAbsLog2FC || ps.yAxisLimit || 2.0);
+  const clippedTotal = Number(
+    ps.displayedOutOfBoundsCount ??
+      ps.clippedCount ??
+      pts.filter((p) => Math.abs(p.y) > clipLimit || p.ov).length,
+  );
 
   const caption = document.createElement("p");
   caption.className = "viz-caption";
@@ -1968,24 +2017,65 @@ function renderValidationDesigner(result) {
     cards.push(doseCard);
   }
 
-  if (result.isoformCooccurrenceSummary && result.isoformCooccurrenceSummary.ambiguousGeneCount > 0) {
+  if (
+    result.isoformCooccurrenceSummary &&
+    (Number(result.isoformCooccurrenceSummary.ambiguousGeneCount || 0) > 0 ||
+      Number(result.isoformCooccurrenceSummary.signFlipCount || 0) > 0 ||
+      Number(result.isoformCooccurrenceSummary.candidateInclusionFlipCount1_5x || 0) > 0 ||
+      Number(result.isoformCooccurrenceSummary.indeterminateRobustnessGeneCount || 0) > 0)
+  ) {
     const ic = result.isoformCooccurrenceSummary;
     const isoCard = document.createElement("div");
-    isoCard.className = "designer-card";
+    isoCard.className = "designer-card full-width";
     const h = document.createElement("h4");
-    h.textContent = `3′UTR複数部位アイソフォーム共存不確かさ (${ic.ambiguousGeneCount}遺伝子)`;
+    const layerLabel =
+      (result.candidateTableEffectLayer || ic.candidateTableEffectLayer) === "total_with_tf_cascade"
+        ? "TF伝播込み総効果（一次MRE境界もCSV併記）"
+        : "一次MRE効果";
+    h.textContent = `3′UTR構成・結合親和性の不確実性診断 (${ic.ambiguousGeneCount ?? 0}遺伝子 · 候補判定層: ${layerLabel})`;
     const p = document.createElement("p");
-    const indetTxt = Number(ic.indeterminateRobustnessGeneCount || 0) > 0
-      ? ` · 境界保証外(判定不能) ${ic.indeterminateRobustnessGeneCount}件`
-      : "";
     const topGuar = ic.topAmbiguousGenes?.[0]?.boundGuarantee || "";
     const topScope = ic.topAmbiguousGenes?.[0]?.boundScope || ic.defaultBoundScope || "";
     const guarLabel = ISOFORM_BOUND_GUARANTEE_LABELS[topGuar] || topGuar || "共通構成境界";
     const scopeLabel = ISOFORM_BOUND_SCOPE_LABELS[topScope] || topScope || "-";
     p.textContent =
-      `仮定=${ic.isoformCooccurrenceAssumption} (${guarLabel} · ${scopeLabel}) · 最大log2FC区間幅 ${ic.maxLog2fcBoundWidth} · ` +
-      `1.5×候補採用境界変化 ${ic.candidateInclusionFlipCount1_5x}件 · 符号反転 ${ic.signFlipCount}件${indetTxt}`;
+      `仮定=${ic.isoformCooccurrenceAssumption} (${guarLabel} · ${scopeLabel}) · 最大log2FC区間幅 ${ic.maxLog2fcBoundWidth ?? 0} · ` +
+      `符号反転 ${ic.signFlipCount ?? 0}件 · 1.5×候補採否変化 ${ic.candidateInclusionFlipCount1_5x ?? 0}件 · ` +
+      `判定不能 ${ic.indeterminateRobustnessGeneCount ?? 0}件`;
     isoCard.append(h, p);
+    const topAmb = Array.isArray(ic.topAmbiguousGenes) ? ic.topAmbiguousGenes : [];
+    if (topAmb.length > 0) {
+      const navWrap = document.createElement("div");
+      navWrap.className = "zero-reason-strip";
+      for (const gItem of topAmb.slice(0, 12)) {
+        const gSym = gItem.Gene_Symbol;
+        if (!gSym) continue;
+        const navBtn = document.createElement("button");
+        navBtn.type = "button";
+        navBtn.className = "zero-reason-pill";
+        const sBadge =
+          gItem.signStatus === "sign_flip_confirmed"
+            ? "符号反転"
+            : gItem.signStatus === "unresolved"
+              ? "符号保留"
+              : "同一符号";
+        const cBadge =
+          ISOFORM_CANDIDATE_1_5X_STATUS_LABELS[gItem.candidate1_5xStatus] || gItem.candidate1_5xStatus || "-";
+        const loTxt = typeof gItem.minLog2FC === "number" ? gItem.minLog2FC.toFixed(3) : "-";
+        const hiTxt = typeof gItem.maxLog2FC === "number" ? gItem.maxLog2FC.toFixed(3) : "-";
+        navBtn.textContent = `${gSym} [${loTxt}, ${hiTxt}] (${sBadge} · ${cBadge}) → 表へ移動`;
+        navBtn.addEventListener("click", () => {
+          const targetRow = document.getElementById(`option-gene-row-${gSym}`);
+          if (targetRow) {
+            els.optionTableWrap.hidden = false;
+            targetRow.scrollIntoView({ behavior: "smooth", block: "center" });
+            targetRow.classList.add("sweet-spot-row");
+          }
+        });
+        navWrap.append(navBtn);
+      }
+      isoCard.append(navWrap);
+    }
     cards.push(isoCard);
   }
 
@@ -2103,13 +2193,27 @@ function renderDoseResponseResult(result) {
   const drMaturity = VALIDATION_MATURITY_LABELS[result.validationMaturityTier] || "探索的モデル内部感度指標（実験濃度nM未校正）";
   const banner = document.createElement("div");
   if (hasBest) {
+    const calAudit = result.experimentalDoseCalibrationAudit || {};
+    const recByTgt = calAudit.recommendationByTarget || {};
+    const donorSum = best.perDonorDoseSummary || {};
+    const donorSpanTxt =
+      Array.isArray(donorSum.donorDoseRangeNm) && donorSum.donorDoseRangeNm.length === 2
+        ? ` [ドナー別推定幅 ${donorSum.donorDoseRangeNm[0]}〜${donorSum.donorDoseRangeNm[1]} nM]`
+        : "";
+    const newDonorOk = Boolean(recByTgt.newUnseenDonor?.canRecommendSingleConcentrationNm ?? calAudit.canRecommendSingleConcentrationNm);
     const calTag =
-      result.experimentalConcentrationCalibrated && typeof result.recommendedExperimentalConcentrationNm === "number"
-        ? `実測検証範囲内推奨 ${result.recommendedExperimentalConcentrationNm} nM`
-        : result.experimentalConcentrationCalibrated
-          ? "実測検証範囲外の点は外挿として推奨nMから除外"
-          : "実験モル濃度nM未校正";
-    banner.className = "message ok";
+      newDonorOk && typeof result.recommendedExperimentalConcentrationNm === "number"
+        ? `保留ドナーの装填シェアから逆算（RNA目標の達成は未検証） ${result.recommendedExperimentalConcentrationNm} nM${donorSpanTxt}`
+        : result.experimentalConcentrationCalibrated && typeof result.recommendedExperimentalConcentrationNm === "number"
+          ? `観測コホート平均曲線 ${result.recommendedExperimentalConcentrationNm} nM (新規ドナー単一点推奨は保留)${donorSpanTxt}`
+          : typeof result.recommendedConcentrationLowerBoundNm === "number"
+            ? `飽和域のため単一推奨nMなし (片側下限 ≥ ${result.recommendedConcentrationLowerBoundNm} nM)`
+            : calAudit.forwardResponseCalibrated
+              ? "順方向応答は整合・逆推定識別性不足のため単一推奨nMなし"
+              : result.experimentalConcentrationCalibrated
+                ? "実測検証範囲外の点は外挿として推奨nMから除外"
+                : "実験モル濃度nM未校正";
+    banner.className = newDonorOk ? "message ok" : "message warn";
     banner.textContent = `${result.mirna} 推奨モデル供給シェア (${drMaturity}${drHash ? ` · cfg:${drHash}` : ""}): ${best.occupancyPct}% [活性AGO2内 ${best.realizedActiveAgo2Pct ?? "-"}% / 結合RISC内 ${best.realizedMatchedRiscPct ?? "-"}% · ${calTag}] (全発現直接標的中央値低下 ${best.medianAllDirectFoldDrop ?? "-"}×・平均低下 ${best.meanDirectFoldDrop}×・抑制標的割合 ${best.repressedDirectTargetFractionPct ?? "-"}%・直接≥1.5倍低下 ${best.directDown1_5x}件・非標的AGO2競合≥1.5倍上昇 ${best.indirectAgo2HijackUp1_5x}件)`;
   } else {
     banner.className = "message warn";
@@ -2145,10 +2249,15 @@ function renderDoseResponseResult(result) {
     }
     const nmText =
       typeof row.experimentalConcentrationNm === "number"
-        ? `${row.experimentalConcentrationNm} nM (実測3段階検証域内)`
-        : row.isExtrapolatedConcentration && typeof row.extrapolatedConcentrationEstimateNm === "number"
-          ? `NA [外挿参考 ${row.extrapolatedConcentrationEstimateNm} nM]`
-          : "未校正";
+        ? `${row.experimentalConcentrationNm} nM (実測3段階・逆推定検証域内)`
+        : row.concentrationCalibrationStatus === "unreachable_above_max_tested_dose_one_sided_bound" &&
+            typeof row.oneSidedConcentrationLowerBoundNm === "number"
+          ? `到達不可 [実測最大 ≥ ${row.oneSidedConcentrationLowerBoundNm} nM 超]`
+          : typeof row.oneSidedConcentrationLowerBoundNm === "number"
+            ? `≥ ${row.oneSidedConcentrationLowerBoundNm} nM (飽和域・片側下限)`
+            : row.isExtrapolatedConcentration && typeof row.extrapolatedConcentrationEstimateNm === "number"
+              ? `NA [外挿参考 ${row.extrapolatedConcentrationEstimateNm} nM]`
+              : "未校正";
     for (const val of [
       `${row.occupancyPct}%${isBestRow ? " (推奨)" : ""}`,
       `${row.realizedActiveAgo2Pct ?? "-"}% / ${row.realizedMatchedRiscPct ?? "-"}%`,
@@ -2377,13 +2486,21 @@ function renderReverseMirageResult(result) {
     const rhoSensTxt = row.q_value_rho_0 !== null && row.q_value_rho_0 !== undefined
       ? ` [ρ感度 q(0/0.01/0.05)=${row.q_value_rho_0}/${row.q_value_rho_001}/${row.q_value_rho_005}]`
       : "";
+    const condQPart = row.conditional_q_value !== null && row.conditional_q_value !== undefined
+      ? ` · 条件付きq=${row.conditional_q_value} (同時Z=${row.joint_deconv_z_score ?? "-"})`
+      : row.equivalence_group_id
+        ? ` · 個別条件付きq=NA [同値群: ${row.equivalence_group_id}, 群解析q=${row.equivalence_group_q_value ?? "NA"}、群置換p=${row.equivalence_group_permutation_p_value ?? "NA"}、群置換q=${row.equivalence_group_permutation_q_value ?? "NA"}、最小p=${row.equivalence_group_min_permutation_p ?? "NA"}]`
+        : "";
+    const shadowWarn = row.collinearity_shadow_of
+      ? ` ⚠重複影(${row.collinearity_shadow_of})`
+      : "";
     const lodoWarn = row.leave_one_donor_out_sign_flip ? ` ⚠LODO符号反転(${row.influential_sign_flip_donors})` : "";
     const dirShort = row.hypothesis_direction === "gain_of_function"
       ? "機能亢進 (標的低下)"
       : row.baseline_loss_supported
         ? "機能喪失 (標的脱抑制)"
         : "標的上昇のみ (基準未発現)";
-    const familyAndDirCol = `#${row.rank} ${row.seed_family} (${row.family_member_count ?? 1}種) · ${dirShort}${lodoWarn}`;
+    const familyAndDirCol = `#${row.rank} ${row.seed_family} (${row.family_member_count ?? 1}種) · ${dirShort}${shadowWarn}${lodoWarn}`;
     const allDescShift = row.all_targets_descriptive_mean_shift_log2fc ?? row.weighted_mean_target_log2fc;
     const seObsShiftTxt =
       row.se_observed_mean_target_shift_log2fc !== null && row.se_observed_mean_target_shift_log2fc !== undefined
@@ -2395,7 +2512,7 @@ function renderReverseMirageResult(result) {
     const enrichCol =
       `濃縮#${row.enrichment_rank ?? row.rank}${staticWcsTxt} · 濃縮Z=${row.enrichment_z_score ?? row.concordance_z_score} · ` +
       `プロファイル内q=${row.within_profile_enrichment_q_value ?? "-"} (全標的平均Δ=${allDescShift})`;
-    const popSigCol = `${row.significance_basis_label || "-"} · ${analyticPart}${seObsShiftTxt}${permPart}${rhoSensTxt}${scopeBadge}`;
+    const popSigCol = `${row.significance_basis_label || "-"} · ${analyticPart}${condQPart}${seObsShiftTxt}${permPart}${rhoSensTxt}${scopeBadge}`;
     const baseShareText = `${row.expressed_family_members || row.baseline_mirna_status || "-"} (${row.baseline_pool_share_pct ?? 0}%)`;
 
     for (const val of [familyAndDirCol, enrichCol, popSigCol]) {
@@ -2497,12 +2614,16 @@ function renderIsomirResult(result) {
     : "";
   const isoHash = (result.executedEffectiveModelConfigHash || result.effectiveModelConfigHash || "").replace(/^sha256:/, "").slice(0, 12);
   const panelRows = result.panelGeneComparison || [];
+  const depStatuses = new Set([
+    "joint_utr_and_affinity_assumption_dependent",
+    "affinity_assumption_dependent",
+    "utr_share_assumption_dependent",
+    "utr_isoform_assumption_dependent",
+    "threshold_1_5x_flip_confirmed",
+  ]);
   const flipCnt = panelRows.filter((r) => r.selectivity_direction_status === "sign_flip_confirmed").length;
   const jointDepCnt = panelRows.filter(
-    (r) =>
-      r.canonical_1_5x_candidate_status === "joint_utr_and_affinity_assumption_dependent" ||
-      r.canonical_1_5x_candidate_status === "affinity_assumption_dependent" ||
-      r.canonical_1_5x_candidate_status === "utr_isoform_assumption_dependent",
+    (r) => depStatuses.has(r.canonical_1_5x_candidate_status) || depStatuses.has(r.isomir_a_1_5x_candidate_status),
   ).length;
   const jointAuditSuffix =
     flipCnt || jointDepCnt
@@ -2735,7 +2856,49 @@ function renderStoichiometryResult(result) {
   }
 }
 
+function renderMediationResult(result) {
+  if (els.vizBentoGrid) {
+    els.vizBentoGrid.innerHTML = "";
+    els.vizBentoGrid.hidden = true;
+  }
+  els.optionTableWrap.hidden = true;
+  els.optionMessages.innerHTML = "";
+  const banner = document.createElement("div");
+  const provenFull = Boolean(result.specificIntracellularMediationProven);
+  const provenPartial = Boolean(result.partialIntracellularMediationProven);
+  const fragileDonors = result.experimentalConcordance?.indispensableDonors || [];
+  const designNote = fragileDonors.length ? ` · 処置とバッチの識別が単一ドナーに依存 (${fragileDonors.join(", ")})` : "";
+  const axes = result.evidenceAxes || result.experimentalConcordance?.evidenceAxes || {};
+  const axesTxt = Object.keys(axes).length
+    ? ` [4証拠軸: 基準結合=${axes.baselineBindingVerified ? "○" : "×"}, 欠失依存=${axes.deletionDependencySupported ? "○" : "×"}, 装填/占有変化=${axes.loadingAndOccupancyShiftConcordant ? "○" : "×"}, 復元回復=${axes.restorationRescueSupported ? "○" : "×"}${axes.batchConfounded ? ", ⚠バッチ交絡" : ""}]`
+    : "";
+  banner.className = provenFull || provenPartial ? "message ok" : "message warn";
+  banner.textContent =
+    `媒介経路検証完了 [${result.mediationVerificationStatus}]: ${result.targetGene} ← ${result.candidateMediator} · ` +
+    `モデル媒介変化 Δlog2FC=${result.modelMediatedShiftLog2FC} (寄与率 ${((result.modelMediationFraction || 0) * 100).toFixed(1)}%)${axesTxt}${designNote} · ` +
+    `完全媒介の実験的支持=${provenFull ? "成立" : "未成立"} / 部分媒介の実験的支持=${provenPartial ? "成立" : "未成立"} — ${result.mediationLabelJa || ""}`;
+  els.optionMessages.append(banner);
+  if (result.provenanceFile) {
+    addDownloadLink(els.optionDownloads, result.provenanceFile, `Mediation (${result.targetGene}): Provenance JSON`);
+  }
+  els.validationDesignerPanel.innerHTML = "";
+  els.validationDesignerPanel.hidden = false;
+  const card = document.createElement("div");
+  card.className = "designer-card full-width";
+  const h = document.createElement("h4");
+  h.textContent = `細胞内媒介検証サマリー (${result.targetGene} · ${result.candidateMediator})`;
+  const pre = document.createElement("pre");
+  pre.className = "mediation-json-preview";
+  pre.textContent = JSON.stringify(result, null, 2);
+  card.append(h, pre);
+  els.validationDesignerPanel.append(card);
+}
+
 function renderOptionResult(result) {
+  if (result.option === "mediation_verification") {
+    renderMediationResult(result);
+    return;
+  }
   if (result.option === "dose_response") {
     renderDoseResponseResult(result);
     return;
@@ -2796,6 +2959,17 @@ function renderOptionResult(result) {
   if (result.files?.provenance) {
     addDownloadLink(els.optionDownloads, result.files.provenance, `${tag}: Provenance JSON`);
   }
+  const jwMap = result.isoformCooccurrenceSummary?.jointSignAndAffinityWitnessesByGene;
+  if (jwMap && Object.keys(jwMap).length > 0) {
+    const blobUrl = URL.createObjectURL(
+      new Blob([JSON.stringify(jwMap, null, 2)], { type: "application/json;charset=utf-8" }),
+    );
+    const wLink = document.createElement("a");
+    wLink.href = blobUrl;
+    wLink.download = `witness_overrides_${(result.optionRunId || "run").slice(0, 8)}.json`;
+    wLink.textContent = `⬇ ${tag}: 反例・境界Witness再現JSON (${Object.keys(jwMap).length}遺伝子)`;
+    els.optionDownloads.prepend(wLink);
+  }
   if (result.files?.dataB) {
     addDownloadLink(els.optionDownloads, result.files.dataB, `${tag}: データB 全遺伝子 CSV (4チャネル内訳 & 2種LFC併記)`);
   }
@@ -2837,6 +3011,14 @@ function renderOptionResult(result) {
   els.optionMessages.prepend(summary);
 
   const changes = result.topChanges || [];
+  const seenChangeGenes = new Set(changes.map((r) => r.Gene_Symbol));
+  const extraUncertainRows = (result.uncertainGeneRows || []).filter(
+    (r) => r && r.Gene_Symbol && !seenChangeGenes.has(r.Gene_Symbol),
+  );
+  const displayRows = [
+    ...changes.map((r) => ({ item: r, isSubThresholdUncertain: false })),
+    ...extraUncertainRows.map((r) => ({ item: r, isSubThresholdUncertain: true })),
+  ];
   els.optionGeneTable.innerHTML = "";
   els.optionTableWrap.hidden = false;
   if (!changes.length) {
@@ -2849,15 +3031,21 @@ function renderOptionResult(result) {
       : "";
     cell.textContent = pr.effectivePerturbationRealized === false
       ? `モデル上の実効活性分子数変化がゼロ (${pr.perturbationStatus}) のため予測変化は0件です${zbSuffix}`
-      : `1.5倍以上変化した遺伝子はありません${zbSuffix}（全遺伝子と効果ゼロ理由はデータB全遺伝子CSVで確認できます）`;
+      : extraUncertainRows.length > 0
+        ? `1.5倍以上変化した候補は0件です${zbSuffix}（ただし許容構成間で符号反転・判定保留がある ${extraUncertainRows.length} 遺伝子を下に表示します）`
+        : `1.5倍以上変化した遺伝子はありません${zbSuffix}（全遺伝子と効果ゼロ理由はデータB全遺伝子CSVで確認できます）`;
     row.append(cell);
     els.optionGeneTable.append(row);
-  } else {
-    for (const item of changes) {
+  }
+  if (displayRows.length) {
+    for (const { item, isSubThresholdUncertain } of displayRows) {
       const row = document.createElement("tr");
+      row.id = `option-gene-row-${item.Gene_Symbol}`;
+      row.dataset.geneSymbol = item.Gene_Symbol;
       const geneCell = document.createElement("td");
       const txSuffix = item.representative_transcript_id ? ` (${item.representative_transcript_id})` : "";
-      geneCell.textContent = `${item.Gene_Symbol}${txSuffix}`;
+      const subBadge = isSubThresholdUncertain ? " [<1.5× 不確実性対象]" : "";
+      geneCell.textContent = `${item.Gene_Symbol}${txSuffix}${subBadge}`;
       geneCell.className = "carte-gene";
 
       const mechCell = document.createElement("td");
@@ -2875,8 +3063,8 @@ function renderOptionResult(result) {
       }
 
       const dirCell = document.createElement("td");
-      dirCell.className = item.direction === "up" ? "dir-up" : "dir-down";
-      dirCell.textContent = item.direction === "up" ? "↑ up" : "↓ down";
+      dirCell.className = item.direction === "up" ? "dir-up" : item.direction === "down" ? "dir-down" : "";
+      dirCell.textContent = item.direction === "up" ? "↑ up" : item.direction === "down" ? "↓ down" : "→ unchanged";
 
       const regLfc = typeof item.log2_fold_change === "number" ? item.log2_fold_change.toFixed(3) : item.log2_fold_change;
       const compLfc = typeof item.compositional_tpm_log2fc === "number" ? item.compositional_tpm_log2fc.toFixed(3) : (item.compositional_tpm_log2fc ?? "-");
@@ -2900,6 +3088,16 @@ function renderOptionResult(result) {
         ? ` · ${ISOFORM_CANDIDATE_1_5X_STATUS_LABELS[item.isoform_candidate_1_5x_status] || item.isoform_candidate_1_5x_status}`
         : "";
       const isoMetaTag = guarTag ? ` (${guarTag}${scopeTag ? ` · ${scopeTag}` : ""}${signTag}${c15Tag})` : "";
+      const primDiffers =
+        typeof item.primary_isoform_min_log2fc === "number" &&
+        typeof item.primary_isoform_max_log2fc === "number" &&
+        typeof item.isoform_min_log2fc === "number" &&
+        typeof item.isoform_max_log2fc === "number" &&
+        (Math.abs(item.primary_isoform_min_log2fc - item.isoform_min_log2fc) > 1e-4 ||
+          Math.abs(item.primary_isoform_max_log2fc - item.isoform_max_log2fc) > 1e-4);
+      const primTag = primDiffers
+        ? ` [一次MRE区間: ${item.primary_isoform_min_log2fc.toFixed(2)}..${item.primary_isoform_max_log2fc.toFixed(2)}]`
+        : "";
       const utrOnlyDiffers =
         typeof item.utr_only_min_log2fc === "number" &&
         typeof item.utr_only_max_log2fc === "number" &&
@@ -2916,8 +3114,10 @@ function renderOptionResult(result) {
         typeof item.isoform_max_log2fc === "number" &&
         (Math.abs(item.isoform_max_log2fc - item.isoform_min_log2fc) > 1e-4 ||
           item.isoform_sign_status === "sign_flip_confirmed" ||
+          item.isoform_sign_status === "unresolved" ||
+          primDiffers ||
           utrOnlyDiffers)
-          ? ` · 許容区間[${item.isoform_min_log2fc.toFixed(2)}, ${item.isoform_max_log2fc.toFixed(2)}]${isoMetaTag}${utrCondTag}`
+          ? ` · 許容区間[${item.isoform_min_log2fc.toFixed(2)}, ${item.isoform_max_log2fc.toFixed(2)}]${isoMetaTag}${primTag}${utrCondTag}`
           : "";
       const satHeadR = `操作:${pCh} 同族:${sCh} 他:${oCh} 非線形:${nlCh} TF:${tCh} · Δ占有:${dOccP}${isoRange} · R=${item.correction_R}`;
       row.append(geneCell, mechCell);
@@ -3020,6 +3220,10 @@ async function submitAnalysis(event) {
     if (utrProfilesRaw) {
       optionsObj.utrIsoformProfiles = utrProfilesRaw;
     }
+    const step1UtrSeqRaw = els.step1UtrSequencesText?.value?.trim() || "";
+    if (step1UtrSeqRaw) {
+      optionsObj.utrSequencesText = step1UtrSeqRaw;
+    }
     const payload = {
       tissue: els.tissue.value,
       condition: els.condition.value,
@@ -3104,6 +3308,28 @@ function attachPostPerturbationAgo2IpToPayload(reqPayload) {
   reqPayload.postPerturbationAgo2Ip = postObj;
 }
 
+function attachExpertPerturbationOverrides(reqPayload) {
+  const maskedRaw = els.maskedSiteKeysText?.value?.trim() || "";
+  if (maskedRaw) {
+    if (maskedRaw.startsWith("[")) {
+      reqPayload.maskedSiteKeys = JSON.parse(maskedRaw);
+    } else {
+      reqPayload.maskedSiteKeys = maskedRaw
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+  }
+  const affRaw = els.siteAffinityOverridesText?.value?.trim() || "";
+  if (affRaw) {
+    reqPayload.siteAffinityOverrides = affRaw.startsWith("{") || affRaw.startsWith("[") ? JSON.parse(affRaw) : affRaw;
+  }
+  const utrSeqRaw = els.pertUtrSequencesText?.value?.trim() || "";
+  if (utrSeqRaw) {
+    reqPayload.utrSequencesText = utrSeqRaw;
+  }
+}
+
 async function submitMirnaOption(event) {
   event.preventDefault();
   if (state.optionBusy) return;
@@ -3118,6 +3344,7 @@ async function submitMirnaOption(event) {
     };
     attachLocusOptionsToPayload(reqPayload);
     attachPostPerturbationAgo2IpToPayload(reqPayload);
+    attachExpertPerturbationOverrides(reqPayload);
     await postOption("/api/options/mirna-perturbation", reqPayload);
   } catch (error) {
     setMessage(error.message || String(error), "error");
@@ -3128,11 +3355,46 @@ async function submitDoseResponse() {
   if (state.optionBusy) return;
   setMessage("");
   try {
-    await postOption("/api/options/dose-response", {
+    const reqPayload = {
       jobId: state.currentJobId,
       mirna: els.optionMirna.value,
       perturbFamily: Boolean(els.optionPerturbFamily?.checked),
-    });
+    };
+    attachExpertPerturbationOverrides(reqPayload);
+    const empDoseRaw = els.empiricalDoseSeriesText?.value?.trim() || "";
+    if (empDoseRaw) {
+      reqPayload.empiricalDoseSeries = JSON.parse(empDoseRaw);
+    }
+    await postOption("/api/options/dose-response", reqPayload);
+  } catch (error) {
+    setMessage(error.message || String(error), "error");
+  }
+}
+
+async function submitMediationVerification() {
+  if (state.optionBusy) return;
+  setMessage("");
+  try {
+    const targetGene = els.mediationTargetGene?.value?.trim() || "";
+    const candidateMediator = els.mediationCandidateMediator?.value?.trim() || "";
+    if (!targetGene || !candidateMediator) {
+      throw new Error("媒介経路検証には「検証対象遺伝子 (targetGene)」と「候補媒介因子 / 部位キー (candidateMediator)」の両方を入力してください。");
+    }
+    const reqPayload = {
+      jobId: state.currentJobId,
+      mirna: els.optionMirna.value,
+      effect: els.optionEffect.value,
+      perturbFamily: Boolean(els.optionPerturbFamily?.checked),
+      targetGene,
+      candidateMediator,
+      pathwayType: els.mediationPathwayType?.value || "endogenous_mirna_derepression",
+    };
+    attachExpertPerturbationOverrides(reqPayload);
+    const evRaw = els.mediationEvidenceJson?.value?.trim() || "";
+    if (evRaw) {
+      reqPayload.experimentalBlindedEvidence = JSON.parse(evRaw);
+    }
+    await postOption("/api/options/mediation-verification", reqPayload);
   } catch (error) {
     setMessage(error.message || String(error), "error");
   }
@@ -3159,6 +3421,7 @@ async function submitStoichiometrySensitivity() {
       }
     }
     attachPostPerturbationAgo2IpToPayload(reqPayload);
+    attachExpertPerturbationOverrides(reqPayload);
     await postOption("/api/options/stoichiometry-sensitivity", reqPayload);
   } catch (error) {
     setMessage(error.message || String(error), "error");
@@ -3235,6 +3498,7 @@ async function submitIsomirOption(event) {
       isomirBPercent: isoBVal ? Number(els.isomirBPercent.value) : 0,
       isomirCandidateMode: effCandMode,
     };
+    attachExpertPerturbationOverrides(reqPayload);
     if (origSeq) {
       reqPayload.originalSequence = origSeq;
     }
@@ -3255,12 +3519,15 @@ async function submitIsomirOption(event) {
 
 async function loadDemoInput() {
   const demo = state.config?.demoInputs?.find((item) => item.id === "HCT116_miRNA.fastq");
+  const keepContinuousMode = CONTINUOUS_MODES.has(els.matchingMode?.value || "");
   if (!demo) {
     state.demoInput = null;
     els.tissue.value = "liver";
     els.condition.value = "normal";
     els.inputType.value = "ngs";
-    els.matchingMode.value = "stable_da";
+    if (!keepContinuousMode) {
+      els.matchingMode.value = "stable_da";
+    }
     els.activeMirnaFraction.value = "0.5";
     els.repressionStrength.value = "0.8";
     els.fileInput.value = "";
@@ -3285,7 +3552,9 @@ async function loadDemoInput() {
   els.tissue.value = demo.tissue;
   els.condition.value = demo.condition;
   els.inputType.value = "ngs";
-  els.matchingMode.value = "stable_da";
+  if (!keepContinuousMode) {
+    els.matchingMode.value = "stable_da";
+  }
   els.activeMirnaFraction.value = "0.5";
   els.repressionStrength.value = "0.8";
   if (state.config?.mirnas?.includes("hsa-let-7a-5p")) {
@@ -3461,6 +3730,7 @@ els.isomirB?.addEventListener("change", () => {
 els.mirnaOptionForm.addEventListener("submit", submitMirnaOption);
 els.doseResponseButton?.addEventListener("click", submitDoseResponse);
 els.stoichiometryButton?.addEventListener("click", submitStoichiometrySensitivity);
+els.mediationVerifyButton?.addEventListener("click", submitMediationVerification);
 els.reverseMirageForm?.addEventListener("submit", submitReverseMirage);
 els.isomirOptionForm.addEventListener("submit", submitIsomirOption);
 
@@ -3473,6 +3743,7 @@ loadConfig().catch((error) => {
   setMessage(error.message, "error");
 });
 
+applyPresetProfile(els.presetProfileSelect.value);
 setComplexityMode("simple");
 setWorkflowMode("forward");
 setReverseInputMode("expression_table");

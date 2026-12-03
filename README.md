@@ -1,22 +1,78 @@
-# MiRAGE:MicroRNA and RNA matching Algorithm for Global transcriptome evaluator (v1.17.0)
+# MiRAGE:MicroRNA and RNA matching Algorithm for Global transcriptome evaluator (v1.22.5)
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21832889.svg)](https://doi.org/10.5281/zenodo.21832889)
 
-**MiRAGE v1.17.0** is an intracellular AGO2-RISC stoichiometry, isoform-resolved 3'UTR steric competition (tandem APA, owner-keyed sequence-verified alternative last exon with canonical site-type reclassification, physical MRE deduplication separated from joint `(site_affinity, utr_isoform_share)` multi-site bounds, multiplexed per-gene exact Cartesian enumeration under uncoupled modes, fixed-free-concentration Charnes–Cooper linear-fractional bounds, exact calibrated kinetic survival-ratio linear programming, and coupled target-depletion 1D Moore/Krawczyk interval branch-and-bound bounds + differential saddle search with standalone non-inheriting public-payload witness verification across arbitrary unknown-UTR gene counts and `siteAffinityOverrides` under baseline-calibrated isoform-resolved transcript-subpopulation survival summation $M_g^{(B)} = \sum_c M_{g,c}^{(A)} S_{g,c}^{(B)}/S_{g,c}^{(A)}$), guide-resolved biochemical $K_D$ competitive equilibrium, capacity-feasible isolated counterfactual channel attribution with scope-exact `(targetGene, perturbedMirna, transcriptId, site, guide)` mediation concordance verification, unified Step 1/Step 2 configuration & per-gene isoform resolver across all endpoints (`no_change -> 0.0` identically across all setting overrides and external comparators, symmetric `(0, 1]` measured AGO2-IP cellular occupancy, per-library normalized biological replicates vs technical pools, and batch scans), three-stage empirical-domain-gated (`dose -> loaded share -> site occupancy -> RNA`) unseen-unique-dose held-out-validated experimental dose calibration unified on `realizedLoadedAgo2SharePct`, 3-stage perturbation operator (`total_mature_mirna`, `ago2_loaded_guide`, `target_accessible_guide`), sequence-consolidated and physically deduplicated mass-conserving 5' isomiR with joint UTR-and-affinity sign-robustness certification, exploratory secondary transcriptional cascade, and SE-subspace-isolated 4-level SVD rank-identifiability-checked competitive seed-family inference transcriptome simulator. It normalizes human miRNA expression profiles to TargetScanHuman 8.0's canonical miRBase IDs, recovers exact nonlinear TargetScan affected isoform ratios ($\text{AIR} = \operatorname{expm1}(\text{WCS}\ln 2)/\operatorname{expm1}(\text{CS}\ln 2)$), preserves distinct biochemical $K_D$ affinities for mature guides within the same seed family (`target_guide_binding_site` competing on `target_physical_site`), calibrates human AGO2 MID-domain 5'-nucleotide loading affinity symmetrically for pre-loading inputs while bypassing loading calibration for already-loaded `ago2_ip` inputs, solves finite-AGO2 target occupancy via both 1-to-1 Stable Deferred Acceptance (`stable_da`) and explicit 3-switch (`loading_competition`, `target_depletion`, `site_overlap_mode`) mass-action modes (`continuous_langmuir`, `loading_competition_only`, `target_depletion_only`, `no_competition`) with selectable post-binding mRNA conversion formulas (`additive_log_efficacy`, `steady_state_kinetic_rate`, `coupled_steady_state_kinetic` calibrated to reproduce measured baseline $M_A$ and independently verifying both AGO2 mass conservation and mRNA steady-state residuals, and `multiplicative_destabilization`), post-binding efficacy controls (`context_scaled` vs `uniform_constant`), target-annotation and site-level masking (`maskedTargetMirnas`, `maskedSiteKeys`), and close-site regimes (`none`, `ago2_footprint_steric`, `proximate_cooperative`), enforces 3-token WAL snapshot hash isolation (`mirage_refdb_v4`), and evaluates bidirectional transcriptome shifts (**Data A** vs **Data B**) alongside experimental validation candidates.
+**MiRAGE v1.22.5** (`ANALYSIS_STATE_SCHEMA_VERSION = 24`) is an intracellular AGO2-RISC stoichiometry, isoform-resolved 3'UTR steric competition (tandem APA, owner-keyed sequence-verified alternative last exon with canonical site-type reclassification, dedicated `3prime_comp_2`/`3prime_comp_3` 3'-compensatory FASTA verification preventing cross-mode affinity transfer onto canonical seed sites, unified post-consolidation DB+FASTA site masking and affinity overrides across candidate scoring and discrete/continuous solvers, McGeary-2019 site-type + context-score fallback $\ln K_D$ prior, auto-scanned custom 3'UTR FASTA profiles across all forward and reverse endpoints with separated `db_target_coverage_status` vs `target_coverage_status`, physiological unindexed-guide MRE sponge buffering, smooth $C^\infty$ apo-AGO2 turnover across all baseline active fractions $(0, 1]$ with `unmeasuredTotalAgo2SensitivityRange`, continuous gate-free TF-cascade drive over curated DNA-binding TFs with selective `maskedTfDrivers` / `zero_tf` counterfactuals and Stage-1/2 `[0, 1]` `direct_share` outer box enclosures, fixed-free-concentration Charnes–Cooper linear-fractional bounds, exact calibrated kinetic survival-ratio linear programming, and coupled target-depletion 1D Moore/Krawczyk interval branch-and-bound bounds + differential saddle search under baseline-calibrated isoform-resolved transcript-subpopulation survival summation $M_g^{(B)} = \sum_c M_{g,c}^{(A)} S_{g,c}^{(B)}/S_{g,c}^{(A)}$), guide-resolved biochemical $K_D$ competitive equilibrium, 5-channel capacity-feasible counterfactual attribution with 4-axis intracellular mediation verification (`baselineBindingVerified`, `deletionDependencySupported`, `loadingAndOccupancyShiftConcordant`, `restorationRescueSupported`, plus additive arm+batch contrast estimability gating; `POST /api/options/mediation-verification`), 3-target dose calibration (`knownCalibratedDonor`, `observedCohortMean`, `newUnseenDonor` gated by leave-one-donor-all-doses-out CV), virtual 5'-shifted `5nt_linear` & hairpin-mass-conserving `5' isomiR` analysis, and Frisch–Waugh–Lovell `[1, cov_e]`-projected pre-regularization rank-audited Moore–Penrose multi-family conditional seed-family inference transcriptome simulator.
 
-The **v1.17.0 Research Interface** provides a clean, zero-dependency, CSP-hardened interface featuring:
-- **Separated `utr_only_*` vs Primary Joint `(UTR, affinity)` `isoform_*` Bounds & Exact Uncoupled Per-Gene Cartesian Enumeration**: Propagates joint `(utr_isoform_share, site_affinity)` uncertainty into primary `isoform_sign_status`, `isoform_direction_robust`, and `isoform_candidate_1_5x_status` across both `run_option_mirna_perturbation` and `run_option_isomir` (separating `utr_only_*` conditional diagnostics), enumerates every within-gene mixed site-affinity state exactly under uncoupled modes (`exact_uncoupled_per_gene_affinity_cartesian`), and merges user-fixed `siteAffinityOverrides` + `utrIsoformProfiles` into complete non-inheriting `reproduciblePayloadOverrides` verified via public API replay (`<= 1e-8`)
-- **Three-Stage Supported Empirical Dose-Domain Gating & Held-Out Inverse Dose Intervals**: Records per-stage empirical ranges (`stageDomains`) and gates `validatedEmpiricalDomain`, `experimentalConcentrationNm`, and `recommendedExperimentalConcentrationNm` strictly on `threeStageSupportedRnaDomain` (where loading, `[0, 1]` site occupancy, and RNA response are all measured, preventing loading-only high-dose points from expanding RNA-validated concentrations) while reporting held-out inverse concentration MAE and 95% PI coverage
-- **Unified SVD Rank-Revealing Design Matrix, Paired-Donor Resampling, `np.nan` Missingness Mask, Single-Pass Perturbation Resolver, & Scope-Exact Mediation**: Uses shared SVD rank truncation across DE estimation and wild/paired bootstrap (invariant to constant batch columns, `0` false hits on identical paired donors, `np.nan` missingness without `0.0` imputation), resolves perturbations once across MiRAGE and `miRBooking` (`no_change -> 0.0`, `down_0_1x -> 0.1x`, provenance-valid opposite-sign outputs scored without censoring), collapses technical replicates per biological unit with a locked pre-registered panel denominator, and requires exact `(targetGene, perturbedMirna, transcriptId, site, guide)` identity + biological-unit SEs in `verify_specific_mediation_pathway`
-- **Honest Whole-Transcriptome & Candidate SVG Visualizations + Validation Maturity Tiers**: Separates `validated_core`, `mechanistic_post_hoc`, and `exploratory_unvalidated` alongside dual-panel whole-transcriptome `log2FC` density + candidate scatter SVGs
+The **v1.22.5 Research Interface** provides a clean, zero-dependency, CSP-hardened interface featuring:
+- **Unified Post-Consolidation DB + FASTA Physical Site Masking, Dedicated `3prime_comp` Verifier, & Custom FASTA Coverage Parity**: Annotates custom 3'UTR FASTA sequences once before candidate ranking and solver dispatch so partial site masking (`maskedSiteKeys`) and sequence motif deletion produce identical retained site counts, occupancies, $\log_2\text{FC}$, and `1.5x` candidate selection across `stable_da`, `greedy`, and `continuous_langmuir`; verifies `3prime_comp_2/3` sites via imperfect seed + contiguous `g13..g16` 3'-pairing without leaking affinity onto canonical `8mer`s; and separates `db_target_coverage_status` from `target_coverage_status`
+- **Pre-Regularization Rank & Equivalence-Group Audit + Unregularized Moore–Penrose Conditional Inference in Reverse MiRAGE**: Groups collinear family columns ($\cos\theta_{ij} \ge 1 - 10^{-6}$ in covariate-projected WLS space) into order-invariant equivalence groups (`is_equivalence_group_significant = True`, individual `conditional_q_value = None`, `is_significant = False`) and evaluates individually identifiable families via the exact truncated Moore–Penrose pseudoinverse $\tilde{G}_0^+$ (`unique_observed_target_count`, `residual_information_fraction`)
+- **3-Target Dose Calibration (`knownCalibratedDonor` / `observedCohortMean` / `newUnseenDonor`) & Smooth $C^\infty$ Apo-AGO2 Turnover**: Separates cohort-mean concentration fitting (e.g. `5.0 nM`) from new-donor single-concentration recommendation via leave-one-donor-all-doses-out CV (reporting `perDonorDoseSummary`, e.g. `2.5–10.0 nM`), and replaces the `92%` active-fraction switch with a smooth steady-state apo-AGO2 turnover law (`apo_ago2_turnover_ratio`, default `1.0`) plus `[1.0, 2.0, 4.0]` sensitivity bounds
+- **4-Axis Intracellular Mediation Audit with Partial-Observation Preservation & Batch-Confounding Gate**: Reports `baselineBindingVerified`, `deletionDependencySupported`, `loadingAndOccupancyShiftConcordant`, and `restorationRescueSupported` separately, preserves even single-clone opposite-direction occupancy/loading shifts without substituting baseline `siteOccupancy`, withholds mediation calls when treatment arms and batches are confounded (`indeterminate_batch_confounded`), and requires a measured `restored` rescue arm for `completeIntracellularMediationProven = True`
+
+## v1.22.5 sample-level replication
+
+The Stage 5 report in `data/validation/v1_22_5_library_benchmark.json` covers 28 human miRNA perturbations. The primary contrast gives each treated biological replicate equal weight and uses the other transfections from its own batch as controls. Shared control GSMs are listed for every contrast. HeLa lsy-6 comparisons are reported separately for batches containing that measured exogenous control. Neither series includes a reagent-only mock. The HEK293FT loading background uses the original HEK293T small-RNA proxy. These development-series data support reproducibility within the observed cell lines.
+
+The four models are scored on the same baseline-expressed genes with a 1.5-fold threshold and tie-aware top-20 scoring. Each experiment contributes one value to the macro average. The direct-target mean shift interval uses residual variance across libraries in an additive batch and condition model after averaging target genes within each library. This interval conditions on the observed design and assumes independent libraries with common residual variance. The deposited data already select expressed transcripts with a dominant UTR isoform.
+
+Obtain the non-batch-normalized logTPM supplement and family SOFT for [GSE140217](https://ftp.ncbi.nlm.nih.gov/geo/series/GSE140nnn/GSE140217/) and [GSE140218](https://ftp.ncbi.nlm.nih.gov/geo/series/GSE140nnn/GSE140218/). In `LIBRARIES`, name the supplements `GSE140217_logtpm.tsv.gz` and `GSE140218_logtpm.tsv.gz`; keep the original `*_family.soft.gz` filenames. Use the existing benchmark inputs in `BENCH` for transcript mapping and the GSE303781 small-RNA profiles. All input hashes are in the report. From the repository root, run the following in two fresh processes using writable output paths:
+
+```sh
+python3 scripts/replay_geo_libraries.py --db "$DB" --bench-dir "$BENCH" --library-dir "$LIBRARIES" --out first.json
+python3 scripts/replay_geo_libraries.py --db "$DB" --bench-dir "$BENCH" --library-dir "$LIBRARIES" --compare-with first.json --out replay_library_benchmark.json
+```
+
+Across the 28 contrasts, mean upward Hits@20 was 2.00 with loading competition alone, 1.43 with the coupled model, 1.46 with the calibrated linear comparator and 0.41 with TargetScan. These are point estimates under the individual-library contrast definition. The archived condition-level estimates below use a different control definition.
+
+The v1.22.5 library replay scores the same baseline-eligible genes while including every available positive mock-background abundance in the competition simulation. The deposited library matrices cover a restricted transcript set. The output carries the size of each input set, the matched HeLa lsy-6 metrics on the same ranked set, and batch-residual sensitivity of paired model differences. With five HeLa batches and three HEK293FT batches that sensitivity is descriptive.
+
+### External replication
+
+`data/validation/v1_22_5_external_protocol.json` fixes both ranking endpoints, the guide perturbations, the model parameters and the biological libraries. The GSE52530 HeLa comparison uses pUC19 controls and a same-cell-line small-RNA proxy from GSE303781. A mock-independent RefSeq exon-length rule selects one representative from the author-deposited transcript RPKMs. The GSE197483 HEK293T comparison uses reagent-only mock libraries and two untreated-by-mimic small-RNA libraries from the same experiment (GSE196460). Each study shares controls across two contrasts. The study scores are retrospective, with two libraries per arm, and condition on the inferred exposure and fixed ranks.
+
+The external protocol pins ten public source files and the prepared gene and small-RNA matrices. Place the GSE197483 and GSE196460 RAW tarballs, GENCODE v29 GTF, miRBase 23.1 human GFF3, and the family SOFT records in `LIBRARIES` alongside the GSE52530 HeLa expData and family SOFT. Use the filenames in the protocol. The hg19 refFlat and GSE303781 miRNA counts go in `BENCH`. From a clean checkout with a locally prepared reference DB, run both independent replays. Each invocation quantifies the HEK293T matrices again from the deposited strand tracks.
+
+```bash
+python3 -m pip install pyBigWig==0.3.30
+python3 scripts/replay_external_hela.py --db "$DB" --bench-dir "$BENCH" --library-dir "$LIBRARIES" --out external-first.json
+python3 scripts/replay_external_hela.py --db "$DB" --bench-dir "$BENCH" --library-dir "$LIBRARIES" --compare-with external-first.json --out data/validation/v1_22_5_external_mock_validation.json
+python3 scripts/evaluate_goal_criteria.py
+```
+
+The release evaluator verifies source digests, sample identities, candidate weights, threshold calls across nine resampling patterns, direct-target effects and independent replay agreement. Save the second Stage 5 library replay above to `data/validation/v1_22_5_library_benchmark.json` to verify the new library results.
+
+The two external studies give the following mean differences versus AGO2-calibrated linear TargetScan, in extra observed 1.5-fold hits per 20 candidates. Each cell averages its two guide contrasts.
+
+| Study | Loading only, up | Full model, up | Loading only, down | Full model, down |
+|---|---:|---:|---:|---:|
+| [GSE52530](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE52530) | +1.50 | −1.00 | +0.50 | +0.50 |
+| [GSE197483](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE197483) | +1.00 | +0.50 | −1.00 | −2.50 |
+
+The HEK293T gene values are relative exonic coverage densities. Mature-miRNA background values are total-small-RNA coverage proxies. The analyses do not establish dose-to-AGO2 calibration, target-site mediation, or across-study predictive superiority. The GSE294333 atrial fibroblast arm remains a donor-matched intake audit pending a context-appropriate mature-miRNA profile. Existing generic donor-matched TPM manifests accept donor IDs in `mockUnits` and `treatedUnits`. For the prospective design, see [Methods](METHOD_DESIGN.md#v1224-prospective-validation).
+
+## v1.22.2 inference and validation changes
+
+Resolved-supply attribution checks both guide-level AGO2 reconstruction and the primary RNA effect. The output retains measured endpoint diagnostics and marks unidentifiable attributions. Paired experimental mediation adjusts deletion, rescue and specificity contrasts for donor and batch effects. New-donor dose calibration fits its curve, variation and dose range within each training fold. Reverse MiRAGE reports analytic and empirical permutation results separately for identifiable groups of collinear families.
+
+For a native 3′ compensatory audit, pass `--utr-fasta` and `--native-3p-annotation` (assembly and transcript release) to the benchmark CLI. Use FASTA headers `>GENE|VERSIONED_TRANSCRIPT` and the DB's 1-based inclusive UTR coordinate system. Optional `--native-3p-controls` accepts a TSV with `guide`, `gene`, `transcriptId`, `start`, `end`, `siteType`, `bindingObserved` (0 or 1), and `evidenceId`. Supply a predeclared panel with independent positive and matched negative binding controls. Missing or incompatible transcripts remain in the reported denominator. Historical synthetic motif checks evaluate implementation behavior.
+
+For additional external studies, include `studyAccession` in each manifest cohort and use stable library identifiers as column names. The v1.22.5 readiness gate verifies the entire frozen four-contrast panel and the paired comparison intervals for both directions. The prospective gate uses `prospectiveExperiment` with `preregistrationSha256`, `doseObservations`, `frozenDoseModelCurve`, and `mediationInputs` (keyword arguments to the mediation verifier, including raw biological-unit measurements with batch labels). All three gates require the reproducibility manifest for the matching build and database.
 
 ## Task-Specific Model Roles & Empirical Validation Scope
 
-MiRAGE is designed as a **mechanism-switching hypothesis workbench** rather than a single monolithic black box claimed to dominate every ranking metric simultaneously:
+MiRAGE is designed as a **mechanism-switching hypothesis workbench** rather than a single monolithic black box claimed to dominate every ranking metric simultaneously. In the archived v1.22.1 documentation benchmark on 28 strict-LOO acute transfections (16 HeLa GSE140217 + 12 HEK293FT GSE140218 condition matrices scored under the unified public reference DB and equal per-perturbation weighting):
 
-- **Acute Upregulated Candidate Discovery (`loading_competition_only`, GUI preset `upregulation_top20_loading_only`)**: Recommended when prioritizing genes derepressed via finite-AGO2 loading competition after acute miRNA mimic transfection (`Up Hits@20 = 1.71`, `Up AP = 0.0373`, `Up ROC-AUC = 0.6214` across the 28 strict-LOO McGeary HeLa/HEK293FT transfections; LOO-rebuilt bootstrap `Hits@20` delta vs `Endogenous_Calibrated_Linear_TS` 95% CI `[+0.106, +1.25]`).
-- **Direct On-Target Repression Ranking (`target_depletion_only`, GUI preset `direct_repression_depletion_only`, & TargetScan baselines)**: Recommended when ranking direct repression targets of the perturbed guide without loading-redistribution counter-shifts (`Down ROC-AUC = 0.6400`, `Down AP = 0.1808`, `Down P@20 = 51.30%`).
-- **Full Coupled Mechanism Reference & Sensitivity Analysis (`continuous_langmuir`, GUI preset `paper_benchmark_v1_17`)**: Integrates loading competition and target-depletion sequestration simultaneously for 5-channel counterfactual attribution, discordant-arm prospective experimental design, and joint `(3'UTR isoform, site affinity)` sign/threshold sensitivity auditing (`Bidir ROC-AUC = 0.6440`, `Up ROC-AUC = 0.6204`, `Up Hits@20 = 1.18` vs `0.6193` / `1.11` for `Endogenous_Calibrated_Linear_TS`; coupled LOO-rebuilt bootstrap `Up ROC-AUC` delta 95% CI `[-0.0036, +0.0085]` crosses zero, so uniform predictive superiority of the full coupled model is intentionally **not** claimed).
+| Model | Up ROC-AUC | Up AP | Up Hits@20 | Down ROC-AUC | Down Hits@20 |
+|---|---:|---:|---:|---:|---:|
+| Static TargetScan | 0.5100 | 0.0154 | 0.31 | **0.6111** | 9.91 |
+| Endogenous Calibrated Linear TS | 0.6162 | 0.0317 | 1.07 | 0.5442 | 9.91 |
+| MiRAGE `loading_competition_only` | **0.6202** | **0.0366** | **1.68** | 0.5449 | **10.23** |
+| MiRAGE `continuous_langmuir` (Full Coupled) | 0.6189 | 0.0332 | 1.14 | 0.5478 | 10.19 |
+
+- **Acute Upregulated Candidate Discovery (`loading_competition_only`, GUI preset `upregulation_top20_loading_only`)**: Recommended primary hypothesis generator when selecting Top-20 genes derepressed via finite-AGO2 loading competition (`Up Hits@20 = 1.68` [47 total true `>=1.5x` hits across 28 perturbations vs 30 for `Endogenous_Calibrated_Linear_TS`; 16 wins, 11 ties, 1 loss], `Up AP = 0.0366`, `Up ROC-AUC = 0.6202`).
+- **Direct On-Target Repression Ranking (`target_depletion_only`, GUI preset `direct_repression_depletion_only`, & TargetScan baselines)**: Recommended when ranking direct repression targets of the perturbed guide without loading-redistribution counter-shifts.
+- **Full Coupled Mechanism Reference & Sensitivity Analysis (`continuous_langmuir`, GUI preset `paper_benchmark_v1_22_2`)**: Integrates loading competition and target-depletion sequestration simultaneously for 5-channel counterfactual attribution, discordant-arm prospective experimental design, and joint `(3'UTR isoform, site affinity, TF cascade)` sign/threshold sensitivity auditing (`Up Hits@20 = 1.14` [32 vs 30 hits], with opposite cohort ordering: HeLa `0.81 vs 1.19` and HEK293FT `1.58 vs 0.92`; uniform predictive superiority of the full coupled model is intentionally **not** claimed).
 - **Current Empirical Evidence vs Optional External Validation Hooks**: Bundled benchmark evaluation covers 28 acute single-miRNA transfections (strict LOO on GSE140217/GSE140218), 7 external chronic KO/KD datasets (exploratory steady-state regime), and `miR-411` `5' isomiR` selectivity. Hooks for mock-controlled multi-replicate prospective cohorts (`--external-mock-validation-manifest`), provenance-verified external `major-lab/mirbooking` runs (`--mirbooking-gene-lfc-dir` / `--mirbooking-native-dir`), 3-stage wet-lab dose series, and 4-condition reporter/knockout mediation assays enforce strict identifiability and concordance gates when user data are supplied, and report `not_executed` / `exploratory_proxy` when absent.
 
 This repository contains the public research software of MiRAGE, including source code, documentation, synthetic examples, and tests. It does not contain production reference downloads, SQLite databases, the HCT116 FASTQ, user uploads, analysis states, or generated results. Operation as a public service remains subject to the data-use, privacy, security, and deployment requirements described in `DEPLOYMENT_LEGAL_CHECKLIST.md`.
@@ -33,8 +89,11 @@ This repository contains the public research software of MiRAGE, including sourc
 - `scripts/build_reference_db.py`: production DB build wrapper
 - `scripts/run_benchmark_evaluation.py`: portable CLI benchmark evaluator (`--bench-dir` / `--db`, zero bundled third-party datasets; supports per-replicate raw count matrices via `--hela-replicate-matrix` / `--hek-replicate-matrix`, frozen external blind validation manifests via `--external-mock-validation-manifest`, official `major-lab/mirbooking` 6-column TSVs via `--mirbooking-native-dir`, and official TargetScan ranking tables via `--targetscan-official-dir`)
 - `tests/fixtures/mirbooking_official_sample/`: synthetic sample TSV pair demonstrating the official `major-lab/mirbooking` steady-state output schema (`target_accession`, `target_quantity`, `mirna_accession`, `mirna_quantity`, `score`, `quantity`)
+- `scripts/generate_counterexample_verification.py`: dual-backend (`NumPy` and `pure_python`) counterexample verification generator producing `data/validation/counterexample_verification_v1_22_1.json`
+- `scripts/evaluate_goal_criteria.py`: automated 4-layer scientific, biophysical, statistical, GUI, DB-integrity, and benchmark-evaluator verification runner
 - `requirements.txt`: Python >= 3.10 dependency specification for clean-venv benchmark reproduction
-- `CITATION.cff`: machine-readable citation metadata (`v1.17.0`)
+- `CITATION.cff`: machine-readable citation metadata (`v1.22.5`)
+- `CHANGELOG.md`: complete scientific and technical changelog (`v1.16.0` through `v1.22.5`)
 - `SERVER_CONFIG.md`: server/IP/domain configuration notes
 - `METHOD_DESIGN.md`: matching-theory method design and validation plan
 - `THIRD_PARTY_DATA.md`: provider terms, data-ingestion boundary, and unresolved release gates
@@ -102,6 +161,8 @@ The server exposes:
 - `POST /api/options/dose-response`: 5-point exogenous Mimic occupancy sweet-spot sweep (`5%`–`50%`) using a prior `jobId`
 - `POST /api/options/reverse-mirage`: Reverse MiRAGE Master Driver miRNA inference from an observed Treatment/Disease RNA-seq profile using a prior `jobId`
 - `POST /api/options/isomir`: optional 5' isomiR scenario analysis using a prior `jobId`
+- `POST /api/options/stoichiometry-sensitivity`: fixed-ratio discretization convergence & stoichiometry ratio sweep
+- `POST /api/options/mediation-verification`: pathway-specific intracellular mediation verification (paired donor or unpaired Welch CRISPR clone rescue + partial mediation)
 - `GET /api/results/{job_id}/{file}.csv`: result downloads
 
 ## Input Format
@@ -157,9 +218,9 @@ TargetScan and HPA files are acquired at database-build time from official URLs;
 
 ## Citation
 
-For general references to MiRAGE and its latest release, cite: Hara, Toshifumi. (2026). *MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator*. Zenodo. https://doi.org/10.5281/zenodo.21832889
+For general references to the MiRAGE project, cite: Hara, Toshifumi. (2026). *MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator*. Zenodo. https://doi.org/10.5281/zenodo.21832889
 
-For analyses performed with version 1.17.0, cite: Hara, Toshifumi. (2026). *MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator* (Version 1.17.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.21832889 (or the release-specific Zenodo version DOI listed on the Zenodo record page; for legacy Version 0.1.0, see https://doi.org/10.5281/zenodo.21832890).
+For analyses performed with version 1.22.5, cite: Hara, Toshifumi. (2026). *MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator* (Version 1.22.5) [Computer software]. Cite the exact source snapshot used for the analysis. (or the release-specific Zenodo version DOI listed on the Zenodo record page; for legacy Version 0.1.0, see https://doi.org/10.5281/zenodo.21832890).
 
 ## License
 
@@ -246,9 +307,9 @@ DataA_tpm_gene = (matched_tpm_1_gene * R_gene) / sum(matched_tpm_1_all_genes * R
 DataB_tpm_gene = (matched_tpm_2_gene * R_gene) / sum(matched_tpm_2_all_genes * R_all_genes) * 1e6
 ```
 
-## Standalone Clean-Environment Reproduction (`v1.17.0`)
+## Standalone Clean-Environment Reproduction (`v1.22.5`)
 
-To reproduce the complete regression suite (both with and without `numpy`), rebuild the reference SQLite database from official providers, and regenerate the benchmark JSON + Markdown tables in a clean virtual environment:
+To reproduce the complete regression suite (both with and without `numpy`), dual-backend counterexample verification (`v1.22.5`), reference SQLite database build, and benchmark JSON + Markdown tables in a clean virtual environment:
 
 ```bash
 python3 -m venv .venv
@@ -259,21 +320,29 @@ pip install -r requirements.txt
 python3 -m unittest discover -s tests -v
 python3 -c "import sys, unittest; sys.modules['numpy'] = None; res = unittest.TextTestRunner(verbosity=1).run(unittest.defaultTestLoader.discover('tests')); raise SystemExit(0 if res.wasSuccessful() else 1)"
 
-# 2. Build or upgrade local reference.sqlite (downloads official TargetScan 8.0, MirGeneDB, and HPA tables)
+# 2. Regenerate machine-readable dual-backend counterexample verification manifest
+python3 scripts/generate_counterexample_verification.py
+
+# 3. Build or upgrade local reference.sqlite (downloads official TargetScan 8.0, MirGeneDB, and HPA tables)
 python3 scripts/build_reference_db.py --reset --acknowledge-third-party-terms
 
-# 3. Reproduce 35-perturbation benchmark JSON and zero-drift Markdown tables
+# 4. Run 4-layer scientific & software verification gate
+python3 scripts/evaluate_goal_criteria.py
+
+# 5. Reproduce 35-perturbation benchmark JSON and zero-drift Markdown tables
 python3 scripts/run_benchmark_evaluation.py \
   --bench-dir /path/to/public_geo_benchmark_inputs \
   --db data/reference.sqlite \
-  --out /path/to/output/v1_17_0_benchmark_comparison.json \
-  --markdown-out /path/to/output/v1_17_0_benchmark_tables.md
+  --out /path/to/output/v1_22_5_benchmark_comparison.json \
+  --markdown-out /path/to/output/v1_22_5_benchmark_tables.md
 ```
 
 When preparing a tagged Git release containing all standalone reproducibility files (while keeping third-party downloads and `data/reference.sqlite` excluded via `.gitignore`):
 
 ```bash
-git add server/ public/ scripts/ sql/ tests/ README.md METHOD_DESIGN.md CITATION.cff requirements.txt
-git commit -m "Release MiRAGE v1.17.0"
-git tag -a v1.17.0 -m "MiRAGE v1.17.0"
+git add server/ public/ scripts/ sql/ tests/ data/tissues.tsv data/demo_mirna_input.csv data/README.md data/validation/ \
+  README.md METHOD_DESIGN.md CHANGELOG.md CITATION.cff PUBLICATION_GUIDE_JA.md \
+  THIRD_PARTY_DATA.md DEPLOYMENT_LEGAL_CHECKLIST.md SERVER_CONFIG.md LICENSE requirements.txt .gitignore .gitattributes
+git commit -m "Release MiRAGE v1.22.5"
+git tag -a v1.22.5 -m "MiRAGE v1.22.5"
 ```

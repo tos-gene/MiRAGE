@@ -29,6 +29,13 @@ TARGETSCAN_CONTEXT_SCORES = (
     "https://www.targetscan.org/vert_80/vert_80_data_download/"
     "Predicted_Targets_Context_Scores.default_predictions.txt.zip"
 )
+TARGETSCAN_NONCONSERVED_SCORES = (
+    "https://www.targetscan.org/vert_80/vert_80_data_download/"
+    "Predicted_Targets_Context_Scores.nonconserved_predictions.txt.zip"
+)
+GUIDE_SPECIFIC_3PRIME_COMP_TYPES: frozenset[str] = frozenset(
+    {"-2", "-3", "3prime_comp_2", "3prime_comp_3"}
+)
 
 MIRBASE_TARGETSCAN_SOURCE = "miRBase via TargetScanHuman 8.0"
 MIRGENEDB_ALIAS_SOURCE = "MirGeneDB 3.0 compatibility alias"
@@ -499,176 +506,207 @@ def import_targetscan_predictions(
     force: bool,
     *,
     direct_air_tsv: Path | None = None,
+    include_nonconserved: bool = False,
+    nonconserved_max_context_score: float = -0.10,
 ) -> None:
     """Import human TargetScan predictions into a two-layer physical-site + guide-specific affinity schema."""
-    path = download(TARGETSCAN_CONTEXT_SCORES, download_dir / "targetscan_context_scores.txt.zip", force)
+    pred_archives: list[tuple[Path, bool]] = [
+        (download(TARGETSCAN_CONTEXT_SCORES, download_dir / "targetscan_context_scores.txt.zip", force), False)
+    ]
+    if include_nonconserved:
+        pred_archives.append(
+            (
+                download(
+                    TARGETSCAN_NONCONSERVED_SCORES,
+                    download_dir / "targetscan_nonconserved_context_scores.txt.zip",
+                    force,
+                ),
+                True,
+            )
+        )
     direct_air_map = _load_direct_air_overrides(direct_air_tsv)
     processed = 0
     unmapped_mirnas: set[str] = set()
     canonical_cache: dict[str, str | None] = {}
     family_cache: dict[str, list[str]] = {}
-    SITE_TYPE_LABELS = {"3": "8mer", "2": "7mer-m8", "1": "7mer-A1", "4": "6mer"}
+    SITE_TYPE_LABELS = {
+        "3": "8mer",
+        "2": "7mer-m8",
+        "1": "7mer-A1",
+        "4": "6mer",
+        "-2": "3prime_comp_2",
+        "-3": "3prime_comp_3",
+    }
     per_transcript_sites: dict[tuple[str, str, str], dict[str, object]] = {}
     physical_sites: dict[tuple[str, str, int, int], tuple[float, float, str, float]] = {}
     raw_guide_sites: list[tuple[str, list[str], str, str, int, int, str, float, float, float | None]] = []
 
-    with open_text_file(path) as handle:
-        reader = csv.DictReader(handle, delimiter="\t")
-        if reader.fieldnames is None:
-            raise ValueError("TargetScan prediction file has no header.")
-        mirna_col = find_column(
-            reader.fieldnames,
-            ["miRNA family", "miR family", "miRNA", "miRBase ID", "Mature miRNA"],
-            ["mir"],
-        )
-        gene_col = find_column(reader.fieldnames, ["Gene Symbol", "Gene_Symbol", "gene_symbol"], ["gene", "symbol"])
-        transcript_col: str | None = None
-        try:
-            transcript_col = find_column(
+    for path, is_nonconserved_archive in pred_archives:
+        with open_text_file(path) as handle:
+            reader = csv.DictReader(handle, delimiter="\t")
+            if reader.fieldnames is None:
+                raise ValueError("TargetScan prediction file has no header.")
+            mirna_col = find_column(
                 reader.fieldnames,
-                ["Transcript ID", "Transcript_ID", "transcript_id"],
-                ["transcript"],
+                ["miRNA family", "miR family", "miRNA", "miRBase ID", "Mature miRNA"],
+                ["mir"],
             )
-        except ValueError:
-            transcript_col = None
-        site_type_col: str | None = None
-        try:
-            site_type_col = find_column(reader.fieldnames, ["Site Type", "Site_Type", "site_type"], ["site", "type"])
-        except ValueError:
-            site_type_col = None
-        utr_start_col: str | None = None
-        utr_end_col: str | None = None
-        try:
-            utr_start_col = find_column(reader.fieldnames, ["UTR_start", "UTR start", "utr_start"], ["utr", "start"])
-            utr_end_col = find_column(reader.fieldnames, ["UTR end", "UTR_end", "utr_end"], ["utr", "end"])
-        except ValueError:
-            utr_start_col = None
-            utr_end_col = None
-        species_col = find_column(
-            reader.fieldnames,
-            ["Gene Tax ID", "Gene_Tax_ID", "Species ID", "Species_ID", "species_id", "Tax ID"],
-            ["tax"],
-        )
-        context_col = find_column(reader.fieldnames, ["context++ score", "Context++ score"], ["context", "score"])
-        context_pct_col = find_column(
-            reader.fieldnames,
-            ["context++ score percentile", "Context++ score percentile"],
-            ["context", "percentile"],
-        )
-        weighted_col = find_column(
-            reader.fieldnames,
-            ["weighted context++ score", "Weighted context++ score"],
-            ["weighted", "score"],
-        )
-        weighted_pct_col = find_column(
-            reader.fieldnames,
-            ["weighted context++ score percentile", "Weighted context++ score percentile"],
-            ["weighted", "percentile"],
-        )
-        rel_kd_col: str | None = None
-        try:
-            rel_kd_col = find_column(
-                reader.fieldnames,
-                ["Predicted relative KD", "predicted_relative_kd", "relative_kd"],
-                ["relative", "kd"],
-            )
-        except ValueError:
-            rel_kd_col = None
-
-        for row in reader:
-            if row.get(species_col, "").strip() != "9606":
-                continue
-            mirna = row.get(mirna_col, "").strip()
-            gene = row.get(gene_col, "").strip()
-            if not mirna or not gene:
-                continue
-            if mirna not in canonical_cache:
-                canonical_cache[mirna] = canonical_for_alias(conn, mirna)
-                family_cache[mirna] = targetscan_families_for_alias(conn, mirna)
-            can_mir = canonical_cache[mirna]
-            fams_mir = family_cache[mirna]
-            if not can_mir or not fams_mir:
-                unmapped_mirnas.add(mirna)
-                continue
-            if can_mir not in family_cache:
-                family_cache[can_mir] = fams_mir
-            transcript = row.get(transcript_col, "").strip() if transcript_col else ""
-            raw_st = row.get(site_type_col, "").strip() if site_type_col else ""
-            st_label = SITE_TYPE_LABELS.get(raw_st, raw_st) if raw_st else ""
-            u_start = row.get(utr_start_col, "").strip() if utr_start_col else ""
-            u_end = row.get(utr_end_col, "").strip() if utr_end_col else ""
-            ctx = as_float(row.get(context_col, ""))
-            ctx_pct = as_float(row.get(context_pct_col, ""))
-            weighted = as_float(row.get(weighted_col, ""))
-            weighted_pct = as_float(row.get(weighted_pct_col, ""))
-            rel_kd = as_float(row.get(rel_kd_col, "")) if rel_kd_col else None
-            row_site_air = 1.0
-            if u_start.isdigit() and u_end.isdigit() and ctx is not None:
-                us_int = int(u_start)
-                ue_int = int(u_end)
-                eff_w_site = weighted if weighted is not None else ctx
-                tx_b = transcript.split(".", 1)[0] if transcript else ""
-                direct_override = direct_air_map.get((gene, tx_b, ue_int), direct_air_map.get((gene, "", ue_int)))
-                if direct_override is not None:
-                    s_air, s_src, s_unc = direct_override, "direct_3p_seq_air", 0.0
-                    abs_c_rank = 1e9
-                else:
-                    s_air, s_src, s_unc = compute_site_air_from_targetscan_scores(ctx, eff_w_site)
-                    abs_c_rank = abs(ctx)
-                row_site_air = s_air
-                pkey = (gene, transcript, us_int, ue_int)
-                prev_phys = physical_sites.get(pkey)
-                if prev_phys is None or abs_c_rank > prev_phys[0]:
-                    physical_sites[pkey] = (abs_c_rank, s_air, s_src, s_unc)
-                raw_guide_sites.append(
-                    (can_mir, fams_mir, gene, transcript, us_int, ue_int, st_label, ctx, eff_w_site, rel_kd)
+            gene_col = find_column(reader.fieldnames, ["Gene Symbol", "Gene_Symbol", "gene_symbol"], ["gene", "symbol"])
+            transcript_col: str | None = None
+            try:
+                transcript_col = find_column(
+                    reader.fieldnames,
+                    ["Transcript ID", "Transcript_ID", "transcript_id"],
+                    ["transcript"],
                 )
-            elif ctx is not None:
-                eff_w_site = weighted if weighted is not None else ctx
-                row_site_air, _, _ = compute_site_air_from_targetscan_scores(ctx, eff_w_site)
+            except ValueError:
+                transcript_col = None
+            site_type_col: str | None = None
+            try:
+                site_type_col = find_column(reader.fieldnames, ["Site Type", "Site_Type", "site_type"], ["site", "type"])
+            except ValueError:
+                site_type_col = None
+            utr_start_col: str | None = None
+            utr_end_col: str | None = None
+            try:
+                utr_start_col = find_column(reader.fieldnames, ["UTR_start", "UTR start", "utr_start"], ["utr", "start"])
+                utr_end_col = find_column(reader.fieldnames, ["UTR end", "UTR_end", "utr_end"], ["utr", "end"])
+            except ValueError:
+                utr_start_col = None
+                utr_end_col = None
+            species_col = find_column(
+                reader.fieldnames,
+                ["Gene Tax ID", "Gene_Tax_ID", "Species ID", "Species_ID", "species_id", "Tax ID"],
+                ["tax"],
+            )
+            context_col = find_column(reader.fieldnames, ["context++ score", "Context++ score"], ["context", "score"])
+            context_pct_col = find_column(
+                reader.fieldnames,
+                ["context++ score percentile", "Context++ score percentile"],
+                ["context", "percentile"],
+            )
+            weighted_col = find_column(
+                reader.fieldnames,
+                ["weighted context++ score", "Weighted context++ score"],
+                ["weighted", "score"],
+            )
+            weighted_pct_col = find_column(
+                reader.fieldnames,
+                ["weighted context++ score percentile", "Weighted context++ score percentile"],
+                ["weighted", "percentile"],
+            )
+            rel_kd_col: str | None = None
+            try:
+                rel_kd_col = find_column(
+                    reader.fieldnames,
+                    ["Predicted relative KD", "predicted_relative_kd", "relative_kd"],
+                    ["relative", "kd"],
+                )
+            except ValueError:
+                rel_kd_col = None
 
-            key = (can_mir, transcript, gene)
-            acc = per_transcript_sites.get(key)
-            if acc is None:
-                acc = {
-                    "count": 0,
-                    "has_ctx": False,
-                    "ctx_sum": 0.0,
-                    "max_ctx_pct": 0.0,
-                    "has_w": False,
-                    "w_sum": 0.0,
-                    "max_w_pct": 0.0,
-                    "site_types": {},
-                    "spans": [],
-                    "site_cs_air": [],
-                }
-                per_transcript_sites[key] = acc
-            acc["count"] = int(acc["count"]) + 1  # type: ignore[arg-type]
-            if ctx is not None:
-                acc["has_ctx"] = True
-                acc["ctx_sum"] = float(acc["ctx_sum"]) + ctx  # type: ignore[arg-type]
-                ue_for_cwcs = int(u_end) if u_end.isdigit() else int(acc["count"])  # type: ignore[arg-type]
-                acc["site_cs_air"].append((ue_for_cwcs, ctx, row_site_air))  # type: ignore[attr-defined]
-            if ctx_pct is not None and ctx_pct > float(acc["max_ctx_pct"]):  # type: ignore[arg-type]
-                acc["max_ctx_pct"] = ctx_pct
-            effective_w = weighted if weighted is not None else ctx
-            if effective_w is not None:
-                acc["has_w"] = True
-                acc["w_sum"] = float(acc["w_sum"]) + effective_w  # type: ignore[arg-type]
-            if weighted_pct is not None and weighted_pct > float(acc["max_w_pct"]):  # type: ignore[arg-type]
-                acc["max_w_pct"] = weighted_pct
-            if st_label:
-                st_map = acc["site_types"]  # type: ignore[assignment]
-                st_map[st_label] = int(st_map.get(st_label, 0)) + 1  # type: ignore[index]
-            if u_start and u_end:
-                spans_list = acc["spans"]  # type: ignore[assignment]
-                span_str = f"{u_start}-{u_end}"
-                if len(spans_list) < 6 and span_str not in spans_list:  # type: ignore[arg-type]
-                    spans_list.append(span_str)  # type: ignore[attr-defined]
+            for row in reader:
+                if row.get(species_col, "").strip() != "9606":
+                    continue
+                mirna = row.get(mirna_col, "").strip()
+                gene = row.get(gene_col, "").strip()
+                if not mirna or not gene:
+                    continue
+                ctx = as_float(row.get(context_col, ""))
+                if is_nonconserved_archive and (ctx is None or ctx > nonconserved_max_context_score):
+                    continue
+                if mirna not in canonical_cache:
+                    canonical_cache[mirna] = canonical_for_alias(conn, mirna)
+                    family_cache[mirna] = targetscan_families_for_alias(conn, mirna)
+                can_mir = canonical_cache[mirna]
+                fams_mir = family_cache[mirna]
+                if not can_mir or not fams_mir:
+                    unmapped_mirnas.add(mirna)
+                    continue
+                if can_mir not in family_cache:
+                    family_cache[can_mir] = fams_mir
+                transcript = row.get(transcript_col, "").strip() if transcript_col else ""
+                raw_st = row.get(site_type_col, "").strip() if site_type_col else ""
+                st_label = SITE_TYPE_LABELS.get(raw_st, raw_st) if raw_st else ""
+                is_guide_only_3prime_comp = st_label in GUIDE_SPECIFIC_3PRIME_COMP_TYPES or raw_st in GUIDE_SPECIFIC_3PRIME_COMP_TYPES
+                u_start = row.get(utr_start_col, "").strip() if utr_start_col else ""
+                u_end = row.get(utr_end_col, "").strip() if utr_end_col else ""
+                ctx_pct = as_float(row.get(context_pct_col, ""))
+                weighted = as_float(row.get(weighted_col, ""))
+                weighted_pct = as_float(row.get(weighted_pct_col, ""))
+                rel_kd = as_float(row.get(rel_kd_col, "")) if rel_kd_col else None
+                row_site_air = 1.0
+                if u_start.isdigit() and u_end.isdigit() and ctx is not None:
+                    us_int = int(u_start)
+                    ue_int = int(u_end)
+                    eff_w_site = weighted if weighted is not None else ctx
+                    tx_b = transcript.split(".", 1)[0] if transcript else ""
+                    direct_override = direct_air_map.get((gene, tx_b, ue_int), direct_air_map.get((gene, "", ue_int)))
+                    if direct_override is not None:
+                        s_air, s_src, s_unc = direct_override, "direct_3p_seq_air", 0.0
+                        abs_c_rank = 1e9
+                    else:
+                        s_air, s_src, s_unc = compute_site_air_from_targetscan_scores(ctx, eff_w_site)
+                        abs_c_rank = abs(ctx)
+                    row_site_air = s_air
+                    pkey = (gene, transcript, us_int, ue_int)
+                    prev_phys = physical_sites.get(pkey)
+                    if prev_phys is None or abs_c_rank > prev_phys[0]:
+                        physical_sites[pkey] = (abs_c_rank, s_air, s_src, s_unc)
+                    raw_guide_sites.append(
+                        (can_mir, fams_mir, gene, transcript, us_int, ue_int, st_label, ctx, eff_w_site, rel_kd)
+                    )
+                elif ctx is not None:
+                    eff_w_site = weighted if weighted is not None else ctx
+                    row_site_air, _, _ = compute_site_air_from_targetscan_scores(ctx, eff_w_site)
 
-            processed += 1
-            if processed % 100000 == 0:
-                print(f"  processed {processed} human TargetScan rows")
+                processed += 1
+                if processed % 100000 == 0:
+                    print(f"  processed {processed} human TargetScan rows")
+
+                # Paralog-specific 3'-compensatory sites (`-2`/`-3`) are stored in `target_guide_binding_site` ONLY;
+                # never pool them into seed-family-wide `target_prediction`!
+                if is_guide_only_3prime_comp:
+                    continue
+
+                key = (can_mir, transcript, gene)
+                acc = per_transcript_sites.get(key)
+                if acc is None:
+                    acc = {
+                        "count": 0,
+                        "has_ctx": False,
+                        "ctx_sum": 0.0,
+                        "max_ctx_pct": 0.0,
+                        "has_w": False,
+                        "w_sum": 0.0,
+                        "max_w_pct": 0.0,
+                        "site_types": {},
+                        "spans": [],
+                        "site_cs_air": [],
+                    }
+                    per_transcript_sites[key] = acc
+                acc["count"] = int(acc["count"]) + 1  # type: ignore[arg-type]
+                if ctx is not None:
+                    acc["has_ctx"] = True
+                    acc["ctx_sum"] = float(acc["ctx_sum"]) + ctx  # type: ignore[arg-type]
+                    ue_for_cwcs = int(u_end) if u_end.isdigit() else int(acc["count"])  # type: ignore[arg-type]
+                    acc["site_cs_air"].append((ue_for_cwcs, ctx, row_site_air))  # type: ignore[attr-defined]
+                if ctx_pct is not None and ctx_pct > float(acc["max_ctx_pct"]):  # type: ignore[arg-type]
+                    acc["max_ctx_pct"] = ctx_pct
+                effective_w = weighted if weighted is not None else ctx
+                if effective_w is not None:
+                    acc["has_w"] = True
+                    acc["w_sum"] = float(acc["w_sum"]) + effective_w  # type: ignore[arg-type]
+                if weighted_pct is not None and weighted_pct > float(acc["max_w_pct"]):  # type: ignore[arg-type]
+                    acc["max_w_pct"] = weighted_pct
+                if st_label:
+                    st_map = acc["site_types"]  # type: ignore[assignment]
+                    st_map[st_label] = int(st_map.get(st_label, 0)) + 1  # type: ignore[index]
+                if u_start and u_end:
+                    spans_list = acc["spans"]  # type: ignore[assignment]
+                    span_str = f"{u_start}-{u_end}"
+                    if len(spans_list) < 6 and span_str not in spans_list:  # type: ignore[arg-type]
+                        spans_list.append(span_str)  # type: ignore[attr-defined]
 
     if unmapped_mirnas:
         examples = ", ".join(sorted(unmapped_mirnas)[:20])
@@ -710,28 +748,29 @@ def import_targetscan_predictions(
                     aff_src,
                 ),
             )
-        for fam_s in fams_mir:
-            s_key = (fam_s, gene, transcript, us_int, ue_int)
-            cur_s = best_by_family_site.get(s_key)
-            fam_rk = (eff_w_site, rel_kd if rel_kd is not None else 999.0)
-            if cur_s is None or fam_rk < cur_s[0]:
-                best_by_family_site[s_key] = (
-                    fam_rk,
-                    (
-                        fam_s,
-                        gene,
-                        transcript,
-                        us_int,
-                        ue_int,
-                        st_label,
-                        ctx,
-                        eff_w_site,
-                        phys_air,
-                        phys_air_src,
-                        phys_air_unc,
-                        rel_kd,
-                    ),
-                )
+        if st_label not in GUIDE_SPECIFIC_3PRIME_COMP_TYPES:
+            for fam_s in fams_mir:
+                s_key = (fam_s, gene, transcript, us_int, ue_int)
+                cur_s = best_by_family_site.get(s_key)
+                fam_rk = (eff_w_site, rel_kd if rel_kd is not None else 999.0)
+                if cur_s is None or fam_rk < cur_s[0]:
+                    best_by_family_site[s_key] = (
+                        fam_rk,
+                        (
+                            fam_s,
+                            gene,
+                            transcript,
+                            us_int,
+                            ue_int,
+                            st_label,
+                            ctx,
+                            eff_w_site,
+                            phys_air,
+                            phys_air_src,
+                            phys_air_unc,
+                            rel_kd,
+                        ),
+                    )
 
     best_by_family_gene: dict[
         tuple[str, str],
@@ -756,7 +795,13 @@ def import_targetscan_predictions(
         utr_span = ";".join(acc["spans"])  # type: ignore[arg-type]
         site_cs_air_list: list[tuple[int, float, float]] = acc["site_cs_air"]  # type: ignore[assignment]
         if site_cs_air_list:
-            iso_ratio = round(sum(x[2] for x in site_cs_air_list) / len(site_cs_air_list), 4)
+            abs_cs_tot = sum(abs(float(x[1])) for x in site_cs_air_list)
+            iso_ratio = round(
+                (sum(abs(float(x[1])) * float(x[2]) for x in site_cs_air_list) / abs_cs_tot)
+                if abs_cs_tot > 1e-12
+                else (sum(float(x[2]) for x in site_cs_air_list) / len(site_cs_air_list)),
+                4,
+            )
             ag_cwcs: float | None = compute_agarwal_cwcs(site_cs_air_list)
         else:
             iso_ratio = 1.0
@@ -1093,6 +1138,17 @@ def parse_args() -> argparse.Namespace:
         help="Optional TSV of direct 3P-seq / APA site AIR values (gene_symbol, transcript_id, utr_end, air).",
     )
     parser.add_argument(
+        "--include-nonconserved",
+        action="store_true",
+        help="Optionally ingest TargetScan non-conserved human predictions covering all 2,064 seed families.",
+    )
+    parser.add_argument(
+        "--nonconserved-max-context-score",
+        type=float,
+        default=-0.10,
+        help="Maximum context++ score cutoff when --include-nonconserved is enabled (default: -0.10).",
+    )
+    parser.add_argument(
         "--acknowledge-third-party-terms",
         action="store_true",
         help="Confirm review of TargetScan and MirGeneDB data terms/citation requirements.",
@@ -1127,6 +1183,8 @@ def main() -> None:
             args.download_dir,
             args.force_download,
             direct_air_tsv=args.direct_air_tsv,
+            include_nonconserved=bool(args.include_nonconserved),
+            nonconserved_max_context_score=float(args.nonconserved_max_context_score),
         )
         verify_targetscan_reference(conn)
         conn.commit()

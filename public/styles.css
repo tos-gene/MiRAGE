@@ -1674,6 +1674,13 @@ td.empty {
   font-weight: 660;
 }
 
+.mediation-json-preview {
+  white-space: pre-wrap;
+  font-size: 0.82rem;
+  margin: 0.5rem 0 0;
+  overflow-x: auto;
+}
+
 /* OS-Linked Dark Mode Support */
 @media (prefers-color-scheme: dark) {
   :root {

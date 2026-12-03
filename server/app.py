@@ -30,6 +30,7 @@ from analysis import (
     is_safe_result_filename,
     run_analysis,
     run_option_isomir,
+    run_option_mediation_verification,
     run_option_mimic_dose_response,
     run_option_mirna_perturbation,
     run_option_reverse_mirage,
@@ -101,7 +102,15 @@ SECURITY_HEADERS = {
 
 
 def db_path() -> Path:
-    return Path(os.environ.get("MIRAGE_DB", DEFAULT_DB_PATH))
+    configured = os.environ.get("MIRAGE_DB")
+    if configured:
+        return Path(configured)
+    if DEFAULT_DB_PATH.exists():
+        return DEFAULT_DB_PATH
+    parent_db = BASE_DIR.parent / "data" / "reference.sqlite"
+    if parent_db.exists():
+        return parent_db
+    return DEFAULT_DB_PATH
 
 
 def results_dir() -> Path:
@@ -160,6 +169,7 @@ class MiRAGEHandler(BaseHTTPRequestHandler):
             "/api/options/reverse-mirage",
             "/api/options/isomir",
             "/api/options/stoichiometry-sensitivity",
+            "/api/options/mediation-verification",
         }:
             self.respond_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
             return
@@ -211,6 +221,8 @@ class MiRAGEHandler(BaseHTTPRequestHandler):
                         result = run_option_isomir(db_path(), payload, results_dir())
                     elif parsed.path == "/api/options/stoichiometry-sensitivity":
                         result = run_option_stoichiometry_sensitivity(db_path(), payload, results_dir())
+                    elif parsed.path == "/api/options/mediation-verification":
+                        result = run_option_mediation_verification(db_path(), payload, results_dir())
             except RequestEntityTooLarge as exc:
                 self.respond_json({"error": str(exc)}, status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
                 return

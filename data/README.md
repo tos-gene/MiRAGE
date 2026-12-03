@@ -4,6 +4,7 @@ Tracked public files:
 
 - `tissues.tsv`: tissue-name mapping used when initializing the database.
 - `demo_mirna_input.csv`: small synthetic miRBase-shaped input for the local demo. Its `demo` identifiers are not biological records.
+- `validation/`: machine-readable dual-backend (`NumPy` and `pure_python`) counterexample verification manifests (`counterexample_verification_v1_19_0.json`, `counterexample_verification_v1_20_0.json`, `counterexample_verification_v1_22_0.json`, `counterexample_verification_v1_22_1.json`) and goal evaluation summary (`goal_evaluation_summary.json`). Contains no raw TargetScan context++ tables, HPA/TCGA expression files, or patient/user data.
 
 Files intentionally excluded by `.gitignore`:
 
