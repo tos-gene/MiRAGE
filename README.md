@@ -9,7 +9,7 @@
 | Capability Axis | Static TargetScan 8.0 | McGeary 2019 Biochemical | Sylamer / `limma::camera` | `miRBooking` | **MiRAGE `v1.24.0`** |
 |---|---|---|---|---|---|
 | **1. Finite-AGO2 Loading Competition & Indirect Derepression** | No (static score) | No (fixed free guide) | No | Partial (no Stage-1 loading saturation or apo-AGO2 turnover) | **Yes** (Stage-1 $5'$-nt MID bias + $R^{0.72}$ saturation + apo-AGO2 turnover $\tau$) |
-| **2. 13-nt Steric Exclusion + 8–35 nt TNRC6 Boltzmann Cooperativity** | Heuristic distance term | Independent site sum | No | Independent site mass action | **Yes** (exact 1D Boltzmann transfer matrix inside $\ln Z$, $\theta_r$, and Newton $\operatorname{Cov}(I_a, I_b)$) |
+| **2. 13-nt Steric Exclusion + 8–35 nt TNRC6 Boltzmann Cooperativity** | Heuristic distance term | Independent site sum | No | Independent site mass action | **Yes** (exact 1D Boltzmann transfer matrix inside $\ln Z$, $\theta_r$, and Newton $\mathrm{Cov}(I_a, I_b)$) |
 | **3. Isoform / Tandem APA / ALE Uncertainty Bounds** | Fixed reference AIR | Single UTR | No | Equal/fixed transcript table | **Yes** (certified joint `(UTR, affinity, TF)` outer intervals + unmeasured APA flags) |
 | **4. Precursor-Conserving 5'-isomiR Seed Rewiring & ZSWIM8 TDMD** | Canonical families only | Custom 12-mer KD | K-mer words only | Static guide IDs | **Yes** ($\pm 1\text{–}3\text{ nt}$ hairpin mass conservation + $g_2$-mismatch `3prime_comp` + TDMD detection) |
 | **5. Multi-Family Collinear Reverse Driver Deconvolution** | N/A | N/A | Marginal per-word / per-set | N/A | **Yes** (`[1, cov_e]` FWL Moore–Penrose + $k \ge 3$ eigen-subspace grouping + BLAS permutations) |

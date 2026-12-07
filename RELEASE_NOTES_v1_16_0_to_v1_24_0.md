@@ -1,88 +1,94 @@
-# MiRAGE v1.24.0 Cumulative Release Notes (`v1.16.0` → `v1.24.0`)
+# MiRAGE v1.24.0 — Cumulative Release Notes (`v1.16.0` → `v1.24.0`)
 
-> **GitHub Release Title**: `MiRAGE v1.24.0 — Statistical-Mechanical AGO2 Competition Field, Biophysical Sidecar Atlas, Single-Cell Shapley Rewiring & Turnkey Causal Toolkit (Cumulative Update from v1.16.0)`
-> **Tag**: `v1.24.0` | **State Schema**: `17` (`v1.16.0`) → `31` (`v1.24.0`) | **License**: MIT
+**Tag**: `v1.24.0` | **State Schema**: `17` (`v1.16.0`) → `31` (`v1.24.0`) | **Provenance**: `MiRAGE-1.24.0` | **License**: MIT
 
----
-
-## 日本語リリースノート（`v1.16.0` → `v1.24.0` 累積アップデート網羅版）
-
-本リリースは、現在 GitHub (`origin/main`) で公開されていた **`MiRAGE v1.16.0`（状態スキーマ `17`）から最新版 `v1.24.0`（状態スキーマ `31`）までの全 19 バージョン分の科学的・統計的・システム工学的進化を一括統合した大型アップデート** です（前向きウェット検証コホート `EXT-03` 完了前のためメジャー番号は `v1.x` 系を維持しています）。
-
-### 1. `v1.16.0` からの 8 大革新ハイライト
-
-1. **単一ハミルトニアン 1D ボルツマン転送行列と二段階直交生物物理監査（`mirage_core/biophysics.py`）**
-   - 従来の独立部位近似・事後補正を刷新し、7-nt 立体衝突排除と 8〜35 nt の距離依存 TNRC6 多価協同性を単一分配関数 $\ln Z$・周辺占有率 $\theta_r = \partial \ln Z / \partial \ln z_r$・厳密共分散 $\operatorname{Cov}(I_a, I_b)$ に統合。
-   - **Stage-A（物理的占有率不変条件：RBNS シード階層・立体排除・協同性利得・長さ正規化 AGO2 密度）** と **Stage-B（Frisch–Waugh–Lovell 占有率条件付き結合後分解効率残差＋コントラスト単位クラスタ符号反転検定）** の二段階直交監査を確立。
-2. **不変参照DBを維持するゼロPickle `.npz` 生物物理サイドカーアトラス（`S1`–`S5`, `mirage_core/atlas_sidecar.py`）**
-   - `data/reference.sqlite` を 1 バイトも変更せず（`PRAGMA query_only = ON`）、Wheel 同梱可能な `mirage_biophysical_atlas_v1_24_0.npz`（NumPy・標準ライブラリ両対応）により以下を供給：
-     - **`S1`**: 行確率正規化ヒト 3'UTR ジヌクレオチド Markov 非保存シードスポンジ容量（2,064 種 7mer）
-     - **`S2`**: 組織・細胞容積別の細胞質遊離 AGO2 モル濃度（`pM`）および系統・AGO/mRNA 比較正（`stoichiometryMode`）
-     - **`S3`**: シード種別内の生化学的 $\ln K_D$ 交絡を OLS 直交除去した結合後コンテキスト効率（`pure_context_orthogonal`、120,676 部位で $|r_S| \le 0.010$）
-     - **`S4`**: MRE 二重計数を排した 150 ヒト遺伝子の実験階層付き基底 mRNA 半減期＋前定常状態緩和動力学（`assayDurationHours`）
-     - **`S5`**: 汎組織 vs 系統特異的（`PMID` 来歴付き）符号付き転写因子（TF）レギュロン分離
-3. **単一パス $O(\text{nnz})$ 疎行列 `AnnData` 集約と厳密 $2^3=8$ Shapley 細胞状態競合再配線（`mirage_core/sdk.py`, `sc_rewiring.py`）**
-   - Scanpy / `AnnData`（CSR, CSC, COO, Dense, Pure-Python）を `.toarray()` 展開なしで単一パス集約し、Empirical Bayes により `AGO2/AGO1/TNRC6A` 化学量論を正則化。
-   - 2つの細胞状態間の摂動応答変化 $\Delta\Delta\log_2\text{FC}_g(A \to B)$ を **miRNA 供給変化 $\phi_M$・標的トランスクリプトーム競合場変化 $\phi_T$・細胞内化学量論変化 $\phi_R$** へ $2^3=8$ 頂点で厳密分解（残差 $\le 10^{-12}$、`mirage diff-rewire`）。
-4. **創発的 CVaR 治療特異性スイートスポット曲線 $\mathcal{S}_\lambda(c)$ と NLME ドナー個別化投与設計（`dose_nlme.py`, `dose_series.py`）**
-   - 恣意的な閾値ペナルティを廃し、直接標的抑制利得 $|E_{\text{direct}}^{\text{CVaR}_{25\%}}(c)|$ と内在性 RISC ハイジャック毒性 $E_{\text{hijack}}^{\text{CVaR}_{5\%}}(c)$ の熱力学的曲率差から最適投与シェアを導出（Mimic・LNA/AntagomiR 両対応、5点 Gauss–Hermite ドナー変量効果積分、$3\times 3$ Schur 補行列 BLUP）。
-5. **高次元共線性に対する FWL 同時逆推論・回転不変部分空間クラスタリング・Gauss–Markov 識別パネル設計（`reverse_inference.py`, `disambiguation.py`）**
-   - Freedman–Lane 異分散 WLS 残差白色化、Acklam 正規逆関数＋厳密対数不完全ガンマ $\chi^2$ 上側確率、回転不変零空間射影レバレッジによる部分空間クラスタリング、および共線ファミリー群を最小実験で切り分ける分散重み付き D-最適 RT-qPCR パネル設計を実装。
-6. **配列根拠に基づくウェット検証プロトコル・コンパイラ（`protocol_card.py`, `ext03_trial.py`）**
-   - 全 1,900+ ヒト内在性 7mer シードとの衝突ゼロを保証する **直交 Arm-4 レスキューペア自動合成**、両鎖対応 SpCas9 `H840A` Prime Editing (`pegRNA` PBS/RTT) ＆ `psiCHECK-2` (`PmeI`) オリゴ設計、生存空間上の厳密な **臨界遠位 APA 比率 $\psi^*$ / $\Delta C_t^*$ 証人 RT-qPCR プライマー（SantaLucia 1998 + Owczarzy 2004 $T_m$ 整合）**、非心 $t$ 検出力設計、および暗号学的事前登録 CLI（`mirage preregister-ext03` / `evaluate-ext03`）を完備。
-7. **26 モジュール `mirage_core` SDK / 14 サブコマンド `mirage` CLI / 4段階インメモリパイプライン / ゼロ依存 PEP 517 Wheel**
-   - ディスク一時 CSV 不要の `solve_equilibrium -> estimate_effects -> classify_candidates -> export_files` パイプライン、`/tmp` Pickle RCE を根絶した `0700` 所有権 `mmap` CSR サイトストア、C コンパイラ不要の純 Python Kent BigWig v4 リーダー（`bigwig_pure.py`）、`setuptools` すら不要な標準ライブラリ PEP 517 ビルドバックエンド（`_mirage_build_backend.py`）を構築。
-8. **厳密 CSP 準拠インタラクティブ Web ワークベンチ＆凍結外部ベンチマーク再現体系（`EXT-01` / `EXT-02`）**
-   - インライン `style` ゼロの厳密 CSP 下で、4象限 TargetScan 乖離アトラス、双曲線位相図、5チャネル反事実ウォーターフォール、4群媒介フォレストプロット、4大非線形現象ワンクリックショーケース、非同期ジョブ協調キャンセル（`DELETE /api/jobs/<id>`）を実装。
-   - 58 GEO ライブラリ（28 急性摂動：`L0`–`L8` 逐次＋LOLO アブレーション）および凍結外部モック制御研究（`GSE52530` HeLa / `GSE197483`+`GSE196460` HEK293T）の独立2プロセス SHA-256 完全一致リプレイロックを収録。
+This cumulative release integrates **all 19 versions of scientific, biophysical, statistical, causal-inference, and systems-engineering advances from `MiRAGE v1.16.0` (`ANALYSIS_STATE_SCHEMA_VERSION = 17`) through `MiRAGE v1.24.0` (`ANALYSIS_STATE_SCHEMA_VERSION = 31`)** (`v2.0.0` remains reserved pending completion of prospective multi-donor wet-lab cohort `EXT-03`).
 
 ---
 
-### 2. バージョン別・スキーマ進化一覧（`v1.16.0` → `v1.24.0` 全 19 リリース段階）
+## 1. Eight Major Scientific & Engineering Advances Since `v1.16.0`
 
-| バージョン | 日付 | スキーマ | 主な科学的・統計的・システム工学的到達点 |
+1. **Single-Hamiltonian 1D Boltzmann Transfer Matrix & Two-Stage Orthogonal Biophysical Audit (`mirage_core/biophysics.py`)**
+   - Replaces independent-site Langmuir approximations and post-hoc distance heuristics by embedding **7-nt steric clash exclusion** and **8–35 nt TNRC6 multivalent avidity** (Grimson `[8, 12] nt` onset, `[13, 26] nt` plateau, `35-nt` horizon) directly inside the grand-canonical partition function $\ln Z$, marginal site occupancies $\theta_r = \partial \ln Z / \partial \ln z_r$, and exact Newton covariance $\mathrm{Cov}(I_a, I_b) = \partial^2 \ln Z / (\partial \ln z_a \, \partial \ln z_b)$.
+   - Establishes a decoupled **Two-Stage Orthogonal Biophysical Audit**:
+     - **Stage-A (Physical Occupancy Invariants)**: Verifies canonical RBNS seed hierarchy (`8mer > 7mer-m8 > 7mer-A1 > 6mer`), exact zero co-occupancy under 5-nt steric clash (`0.0`), 18-nt TNRC6 cooperativity gain (`+0.102839`), and length-normalized AGO2 density partial correlation.
+     - **Stage-B (Occupancy-Conditioned Post-Binding Residual Audit)**: Applies Frisch–Waugh–Lovell (FWL) residualization of predicted and observed $\log_2\text{FC}$ on $\Delta\text{Occ}_g$ per contrast with cluster sign-flip permutation inference across 28 acute GEO contrasts (`mean residual Spearman = +0.0326`, two-sided `p = 0.001465`).
+
+2. **Immutable-DB Zero-Pickle Biophysical Sidecar Atlas (`S1`–`S5`, `mirage_core/atlas_sidecar.py`)**
+   - Keeps `data/reference.sqlite` strictly read-only (`PRAGMA query_only = ON`) while shipping a compact, wheel-bundled `allow_pickle=False` sidecar (`mirage_biophysical_atlas_v1_24_0.npz`, readable identically under NumPy and pure-Python stdlib):
+     - **`S1` (Markov Seed Sponge)**: Row-stochastic human 3'UTR dinucleotide Markov non-conserved seed-sponge capacities across `2,064` 7mer seeds after subtracting conserved TargetScan 3'UTR mass.
+     - **`S2` (Cytoplasmic Molarity & Stoichiometry)**: Tissue- and cell-volume-calibrated cytoplasmic free AGO2 molarity (`freeAgo2ConcentrationPm` in `pM`) plus `stoichiometryMode` (`fixed_canonical` vs. `lineage_and_ago_mrna_calibrated`).
+     - **`S3` (Orthogonal Post-Binding Context Efficacy)**: Dynamic `.npz` within-site-type OLS orthogonalization removing McGeary biochemical $\ln K_D$ confounding from post-binding context scores (`pure_context_orthogonal`, reducing within-class Spearman correlation across `120,676` sites to $\lvert r_S \rvert \le 0.010$).
+     - **`S4` (MRE-Free Basal Half-Lives & Relaxation Kinetics)**: Curated basal mRNA half-lives across `150` human reference genes (tier/source/SD-provenanced, free of MRE-count circularity) paired with $C^\infty$ pre-steady-state relaxation (`assayDurationHours`).
+     - **`S5` (Scoped Signed TF Regulons)**: Explicit separation of generic pan-tissue TF edges from lineage-specific literature regulons (`PMID`-tagged, excluded by default on pan-tissue runs).
+
+3. **Single-Pass $O(\text{nnz})$ Sparse `AnnData` Pseudobulking & Exact $2^3 = 8$ Shapley Cell-State Competition Rewiring (`mirage_core/sdk.py`, `sc_rewiring.py`)**
+   - Aggregates CSR, CSC (without `.tocsr()` copy allocation), COO, Dense, and Pure-Python single-cell count matrices in a single pass with per-cell `expm1` transformation and Empirical Bayes `AGO2/AGO1/TNRC6A` stoichiometry regularization.
+   - Decomposes differential perturbation response $\Delta\Delta\log_2\text{FC}_g(A \to B)$ between two cell states across all $2^3 = 8$ counterfactual vertices into **miRNA supply shift $\phi_M(g)$**, **competitor transcriptome shift $\phi_T(g)$**, and **RISC stoichiometry shift $\phi_R(g)$** (`residual <= 1e-12`, exposed via `MirageEngine.compare_cell_states` and `mirage diff-rewire`).
+
+4. **Emergent CVaR Therapeutic Specificity Curves & Boundary-Exact 3D Schur NLME Donor Dosing (`biophysics.py`, `dose_nlme.py`, `dose_series.py`)**
+   - Eliminates arbitrary occupancy hinge penalties in favor of parameter-free Conditional Value-at-Risk Lagrangians $\mathcal{S}_\lambda(c) = \lvert E_{\text{direct}}^{\text{CVaR}_{25\%}}(c) \rvert - \lambda E_{\text{hijack}}^{\text{CVaR}_{5\%}}(c)$ ($\lambda \in \{0.5, 1.0, 2.0\}$), deriving therapeutic sweet-spot doses directly from thermodynamic curvature separation between direct-target repression and endogenous RISC hijack derepression.
+   - Supports both synthetic mimic and LNA/AntagomiR inhibitor dose curves, 5-point Gauss–Hermite donor random-effects integration, $3 \times 3$ Schur-complement BLUP inversion, and all-dose Leave-One-Donor-Out (LODO) cross-validation across `knownCalibratedDonor`, `observedCohortMean`, and `newUnseenDonor` targets.
+
+5. **Pivotal Freedman–Lane WLS Reverse Deconvolution & Gauss–Markov Contrast Disambiguation (`reverse_inference.py`, `disambiguation.py`)**
+   - Combines `[1, cov_e]` Frisch–Waugh–Lovell simultaneous multi-family regression, Freedman–Lane heteroscedastic WLS residual whitening, full-precision Acklam normal ISF + log-gamma $\chi^2$ tail probabilities, and rotation-invariant local nullspace projector clustering for $k \ge 3$ collinear miRNA subspaces.
+   - Designs minimal variance-weighted D-optimal RT-qPCR target panels (`collinearDisambiguationPlans`) with exact `eigh` Gauss–Markov pairwise contrast estimability checks.
+
+6. **Sequence-Grounded Wet-Lab Protocol Compiler & Turnkey Fail-Closed `EXT-03` Prospective Trial CLI (`protocol_card.py`, `ext03_trial.py`)**
+   - Automatically synthesizes **universal zero-collision orthogonal Arm-4 rescue pairs** (`0` seed collisions across all `1,900+` human endogenous 7mer seeds), strand-exact `+`/`-` SpCas9 `H840A` Prime Editing (`pegRNA` PBS/RTT) and `psiCHECK-2` (`PmeI`) constructs, **exact survival-space critical distal APA $\psi^*$ and $\Delta C_t^* = -\log_2\psi^*$ witness RT-qPCR primers** (SantaLucia 1998 + Owczarzy 2004 $T_m$-matched), and non-central Student-$t$ block power plans.
+   - Provides cryptographic two-phase prospective trial lock/evaluation commands (`mirage preregister-ext03` and `mirage evaluate-ext03`) enforcing temporal causality, alias-disjoint RNA intake, ITT donor denominators, and 4-arm SVD batch-orthogonal mediation.
+
+7. **26-Module `mirage_core` SDK, 14-Command `mirage` CLI, 4-Stage Zero-CSV Pipeline, & Zero-Dependency PEP 517 Wheel**
+   - Decomposes the platform into 26 focused modules (`server/analysis.py` monolith reduced by `-53.2%`), exposing composable in-memory stages (`solve_equilibrium -> estimate_effects -> classify_candidates -> export_files`), `0700` user-owned OS-page-shared `mmap` CSR site caches (eliminating `/tmp` pickle RCE surfaces), a compiler-free pure-Python Kent BigWig v4 reader (`bigwig_pure.py`), and an offline stdlib PEP 517 build backend (`_mirage_build_backend.py`).
+
+8. **Strict-CSP Interactive Web Workbench & Dual-Process SHA-256 External Benchmark Locks (`EXT-01` & `EXT-02`)**
+   - Delivers zero-inline-style CSP SVG visualizations (TargetScan 4-quadrant divergence atlas, hyperbolic competition phase portrait, 5-channel counterfactual waterfall, 4-arm mediation forest plot, APA witness mini-bars, and 4 one-click non-linear discovery showcases) plus cross-process cooperative job cancellation (`DELETE /api/jobs/<id>`).
+   - Ships dual-process SHA-256-locked reproducibility artifacts across **58 deposited GEO libraries** (`28` batch-matched acute contrasts with full `L0`–`L8` sequential + Leave-One-Layer-Out `LOLO` ablation ledger) and **frozen external mock-controlled cohorts** (`GSE52530` HeLa & `GSE197483`+`GSE196460` HEK293T), with `239/239` unit and scientific regression tests passing identically under both NumPy and pure-Python runtimes.
+
+---
+
+## 2. Cumulative 19-Version Progression Summary (`v1.16.0` → `v1.24.0`)
+
+| Version | Date | Schema | Key Scientific, Statistical & Engineering Milestones |
 |---|---|---:|---|
-| **`v1.24.0`** | 2026-12-07 | **`31`** | 2段階占有/FWL結合後効率監査、動的 `.npz` 直交OLS、150遺伝子半減期、12層（`L0`–`L8`＋LOLO）アブレーション、単一パス `AnnData`＋$2^3$ Shapley細胞状態比較（`diff-rewire`）、創発的CVaR特異性＋Gauss–Hermite期待値、臨界APA $\Delta C_t^*$ qPCRプライマー設計、`preregister-ext03`/`evaluate-ext03` CLI、6ドメインモジュール分割（`analysis.py` `-53.2%`削減）、`<5s` `benchmark --quick` |
-| **`v1.23.5`** | 2026-12-06 | **`30`** | 行確率正規化3'UTR Markov `S1`、種別内 $\ln K_D$ 直交化 `S3`、1D Newton結合アイソフォーム高速境界（閾値反転 `0`）、$C^\infty$ 時間連続性（`assayDurationHours`）、Gauss–Markov対比識別性、両鎖 `H840A` Prime Editing、4段階インメモリパイプライン、ゼロ依存PEP 517 Wheel |
-| **`v1.23.4`** | 2026-12-05 | **`29`** | 不変DB用 `.npz` 生物物理サイドカー（`S1`–`S5`）、保存欠損補正シードスポンジ、細胞質 `pM` 濃度、TargetScanゼロ部位盲点サマリ（`D1`）・滴定センサ（`D2`）、純Python BigWig v4リーダー、プロセス間協調キャンセル |
-| **`v1.23.3`** | 2026-12-04 | **`28`** | 80Sリボソーム掃引低親和CDSデコイ（`0.35x`）＆合成天井制限、ゼロPickle `mmap` CSRサイトストア（`0700`安全キャッシュ）、2部位閉形式Boltzmann解、TargetScan対MiRAGE並列スプリットビュー、`psiCHECK-2` `PmeI` オリゴ |
-| **`v1.23.2`** | 2026-12-04 | **`27`** | ゼロ摂動対称GC依存CDSデコイ、35nt協同地平、滑らかな $C^1$ Euler分解較正、G:UゆらぎTDMD、Acklam/Gamma厳密確率変換、回転不変零空間クラスタリング、Freedman–Lane白色化、$3\times 3$ Schur NLME＆阻害剤曲線、Fieller媒介CI、$O(\text{nnz})$ 疎 `AnnData`、全ヒトシード衝突ゼロ直交Arm-4レスキュー |
-| **`v1.23.1`** | 2026-12-04 | **`26`** | 単一ハミルトニアン $O(m\cdot w_{\text{loc}})$ 転送行列＋Grimson `[8,12] nt` 立ち上がり、単調Tandem-APA閾値掃引、Woodbury全トランスクリプトーム結合境界、正規直交基底 $r_g$-df Wald逆推論、`PRAGMA query_only=ON` 読取専用DB不変化 |
-| **`v1.23.0`** | 2026-12-04 | **`25`** | 13nt立体排除＋8–35nt TNRC6 Boltzmann転送行列、`3prime_comp_2` $g_2$ミスマッチ保護＆ZSWIM8 TDMD検出、FWL単一GEMM順列＆$k\ge 3$ 固有部分空間、Log-EC50 NLME、和ゼロ制約バッチ直交4群媒介、`mirage_core` SDK/CLI創設 |
-| **`v1.22.6`** | 2026-12-03 | `24` | 外部2+2再標本化の記述統計厳密化、内部 `miRBooking` 比較器の固定転写産物母集団＆二重質量保存検査、用量較正RNA推定量・遺伝子パネルSHA-256拘束 |
-| **`v1.22.5`** | 2026-12-03 | `24` | 全培養・全用量を横断するドナー単位LODOホールドアウト、単一ドナー依存媒介フラグ、外部GEO研究の独立2プロセス決定論的リプレイ |
-| **`v1.22.4`** | 2026-12-03 | `24` | 凍結外部研究（`GSE52530` HeLa / `GSE197483`+`GSE196460` HEK293T）のタイ考慮Top-20評価、競合背景（`TPM > 0`）と評価閾値（`TPM >= 1`）の分離 |
-| **`v1.22.3`** | 2026-12-03 | `24` | 58個別GEOライブラリ（HeLa 34＋HEK293FT 24）のサンプル単位バッチ整合コントラストリプレイ＆`lsy-6` 陰性対照監査 |
-| **`v1.22.2`** | 2026-12-02 | `24` | 順方向/逆方向AGO2装填則の対称化、ドナー＋バッチ射影ペア媒介対比、交換可能生物学的ユニット順列FDR、ネイティブ3'UTR補償部位監査 |
-| **`v1.22.1`** | 2026-12-02 | `23` | DB＋FASTA統合後の物理部位マスキング一貫化、正則化前ランク＆Moore–Penrose条件付き逆推論、4軸媒介監査、滑らかな $C^\infty$ apo-AGO2代謝回転、3対象（既知/平均/新規ドナー）用量推奨分離 |
-| **`v1.22.0`** | 2026-12-02 | `22` | パラログ分離参照DB純化＆$|cs|$重み付き `mean_isoform_ratio`、全エンドポイント3'UTR FASTA自動走査、未登録ガイド背景スポンジ（`0.35`）、仮想5'-isomiR＆ヘアピン質量保存、FWL `[1, cov_e]` 多ファミリー同時逆推論 |
-| **`v1.20.0`** | 2026-12-01 | `21` | `-2/-3` 3'補償部位のガイド固有テーブル隔離＆McGeary $\ln K_D$ 事前分布、`5nt_linear` 装填モード、DNA結合TF厳選（非TF RBP除外）、多ファミリーリッジWLS、HTTP媒介検証エンドポイント |
-| **`v1.19.0`** | 2026-11-30 | `20` | 連続エルミートTF駆動＆厳密4頂点外包区間、`by_guide + by_family` 座標別ハイブリッド部位解決、6要素部位ID＆5タプル `maskedSiteKeys`、ドナークラスタHC2ワイルドブートストラップ |
-| **`v1.18.0`** | 2026-11-29 | `19` | 一次MRE境界（`primary_isoform_*`）とTF伝播総効果境界（`isoform_*`）の分離＆公開APIリプレイ証明、正規6要素部位キー、段階ペア用量較正と飽和時片側下限 |
-| **`v1.17.0`** | 2026-11-28 | `18` | 同時 `(UTR, affinity)` 符号/1.5倍認定＆非結合モード遺伝子別厳密直積列挙、完全マージ `reproduciblePayloadOverrides`、3段階支持RNA濃度領域、SVDランク判定デザイン行列 |
-| **`v1.16.0`** | 2026-11-27 | `17` | 以前のGitHub公開ベースライン（同時 `(site_affinity, utr_isoform_share)` 境界、ドナー＋バッチ同時識別性、化学量論TPM対組成頑健DE分離、3層媒介整合性分離） |
-
-### 3. 互換性・移行に関する注意事項（Breaking / Schema Notes）
-- **解析状態スキーマ（`ANALYSIS_STATE_SCHEMA_VERSION = 31`）**: `v1.16.0`（スキーマ `17`）以前に生成された `data/results/<jobId>/analysis_state.json` は安全のためクリーンに拒否されます。アップグレード後に Step 1（基本解析）を再実行してください。
-- **参照データベース（`data/reference.sqlite`）**: パラログ分離された正規スキーマ（`mirage_refdb_v4`）を使用します。既存環境で古い DB をお使いの場合は `python3 scripts/build_reference_db.py --reset --acknowledge-third-party-terms`（または `init_db.py` ＋ `fetch_reference_data.py`）で再構築してください。第三者データ本体や生成済み SQLite DB は `.gitignore` によりリポジトリには同梱されません。
+| **`v1.24.0`** | 2026-12-07 | **`31`** | Two-Stage Occupancy/FWL Post-Binding Audit, dynamic `.npz` `site_type_orth_ols`, 150-gene MRE-free half-life atlas, 12-layer (`L0`–`L8` + LOLO) ablation ledger, single-pass $O(\text{nnz})$ `AnnData` + $2^3$ Shapley `diff-rewire`, emergent CVaR specificity + Gauss–Hermite NLME expectation, survival-space APA $\Delta C_t^*$ RT-qPCR primers, turnkey `preregister-ext03`/`evaluate-ext03` CLI, 6-module extraction (`-53.2%` monolith cut), `<5s` `benchmark --quick` |
+| **`v1.23.5`** | 2026-12-06 | **`30`** | Row-stochastic 3'UTR Markov `S1`, within-site-type $\ln K_D$-residualized `S3`, exact 1D Newton coupled isoform bounds (`0` `1.5x` threshold flips), $C^\infty$ `assayDurationHours` continuity, Gauss–Markov pairwise contrast identifiability, `+`/`-` strand `H840A` Prime Editing, 4-stage in-memory pipeline, zero-dependency PEP 517 wheel |
+| **`v1.23.4`** | 2026-12-05 | **`29`** | Immutable-DB `.npz` biophysical sidecar (`S1`–`S5`), conservation-deficit seed sponge, cytoplasmic `pM` molarity, TargetScan zero-site blind-spot (`D1`) & titration sensors (`D2`), pure-Python BigWig v4 reader, cross-process cooperative job cancellation |
+| **`v1.23.3`** | 2026-12-04 | **`28`** | Ribosome-swept `0.35x` low-affinity CDS decoy & synthesis ceiling, zero-pickle `0700` `mmap` CSR site store, closed-form 2-site Boltzmann solver, TargetScan vs. MiRAGE split-view & 4 live showcases, `psiCHECK-2` `PmeI` oligos |
+| **`v1.23.2`** | 2026-12-04 | **`27`** | Zero-perturbation symmetric GC-aware CDS decoy, 35-nt cooperative horizon, smooth $C^1$ Euler-additive calibration, G:U wobble TDMD, exact Acklam/Gamma tails, rotation-invariant nullspace clustering, Freedman–Lane whitening, $3 \times 3$ Schur NLME & inhibitor dose curves, Bell–McCaffrey/Fieller mediation, $O(\text{nnz})$ sparse `AnnData`, zero-collision orthogonal Arm-4 rescue |
+| **`v1.23.1`** | 2026-12-04 | **`26`** | Single-Hamiltonian $O(m \cdot w_{\text{loc}})$ transfer matrix + Grimson `[8, 12] nt` onset, monotonic Tandem-APA $\lambda$ sweep, Woodbury full-transcriptome coupled bounds, full-rank $r_g$-df orthonormal Wald reverse inference, `PRAGMA query_only = ON` DB immutability |
+| **`v1.23.0`** | 2026-12-04 | **`25`** | 13-nt footprint + 8–35 nt TNRC6 Boltzmann transfer matrix, $g_2$-mismatch `3prime_comp_2` rescue & ZSWIM8 TDMD detection, FWL BLAS permutations & $k \ge 3$ subspaces, Log-EC50 NLME, sum-to-zero batch-orthogonal 4-arm mediation, modular `mirage_core` SDK & `mirage` CLI |
+| **`v1.22.6`** | 2026-12-03 | `24` | Descriptive 2+2 external resampling bounds, fixed transcript universe & dual mass-balance check in internal `miRBooking`, matched RNA estimand & gene-panel SHA-256 gate in dose/prospective validators |
+| **`v1.22.5`** | 2026-12-03 | `24` | All-dose donor LODO holdout, single-donor mediation fragility flag, transcript-profile mass sharing in stoichiometric comparator, dual-process deterministic external replay |
+| **`v1.22.4`** | 2026-12-03 | `24` | Frozen `GSE52530` (HeLa) & `GSE197483`/`GSE196460` (HEK293T) external replays with tie-aware Top-20 scoring; separated competition background (`TPM > 0`) vs. evaluation threshold (`TPM >= 1`) |
+| **`v1.22.3`** | 2026-12-03 | `24` | Sample-resolved 58-library (`34` HeLa + `24` HEK293FT) `GSE140217`/`GSE140218` logTPM + SOFT batch-matched contrast replay & `lsy-6` negative-control audit |
+| **`v1.22.2`** | 2026-12-02 | `24` | Forward/inverse AGO2 loading symmetry, donor+batch-projected paired mediation contrasts, exchangeable biological-unit group permutation FDR, native 3'UTR compensatory audit |
+| **`v1.22.1`** | 2026-12-02 | `23` | Unified post-consolidation DB+FASTA site masking, pre-regularization rank & Moore–Penrose conditional deconvolution, 4-axis mediation audit, smooth $C^\infty$ apo-AGO2 turnover, 3-target donor dose calibration |
+| **`v1.22.0`** | 2026-12-02 | `22` | Purified paralog-isolated DB & $\lvert cs \rvert$-weighted `mean_isoform_ratio`, custom 3'UTR FASTA auto-scan across all endpoints, unindexed-guide background sponge (`0.35`), virtual 5'-isomiR & hairpin mass conservation, FWL `[1, cov_e]` simultaneous multi-family deconvolution |
+| **`v1.20.0`** | 2026-12-01 | `21` | Paralog-isolated `-2/-3` `target_guide_binding_site` & McGeary $\ln K_D$ prior, `5nt_linear` loading mode, curated DNA-binding `HUMAN_TF_REGULATORS`, multi-family ridge WLS, partial mediation HTTP endpoint |
+| **`v1.19.0`** | 2026-11-30 | `20` | Continuous $C^1$ Hermite TF drive & exact 4-corner outer box enclosure, hybrid `by_guide + by_family` per-coordinate site resolution, 6-part site identity & 5-tuple `maskedSiteKeys`, donor-cluster HC2 wild bootstrap |
+| **`v1.18.0`** | 2026-11-29 | `19` | Separated primary MRE (`primary_isoform_*`) vs. TF-propagated (`isoform_*`) bounds with public API replay certification, canonical 6-part site key, stage-paired dose calibration & saturated one-sided lower bounds |
+| **`v1.17.0`** | 2026-11-28 | `18` | Separated `utr_only_*` vs. joint `(UTR, affinity)` `isoform_*` certification & multiplexed per-gene Cartesian enumeration, complete merged `reproduciblePayloadOverrides`, `threeStageSupportedRnaDomain`, SVD design rank |
+| **`v1.16.0`** | 2026-11-27 | `17` | Prior GitHub baseline: joint `(site_affinity, utr_isoform_share)` bounds, simultaneous donor+batch rank identifiability, molar stoichiometry vs. composition-robust DE separation, 3-record mediation concordance |
 
 ---
 
-## English Release Notes (`v1.16.0` → `v1.24.0` Cumulative Upgrade)
+## 3. Upgrade & Compatibility Notes
 
-This release delivers the complete 19-version scientific, statistical, biophysical, and principal-engineering evolution of **MiRAGE** from **`v1.16.0` (`ANALYSIS_STATE_SCHEMA_VERSION = 17`)** to **`v1.24.0` (`ANALYSIS_STATE_SCHEMA_VERSION = 31`)**.
+- **Analysis State Schema (`ANALYSIS_STATE_SCHEMA_VERSION = 31`)**: Previously saved `data/results/<jobId>/analysis_state.json` snapshots from `v1.16.0` (schema `17`) through `v1.23.5` (schema `30`) are cleanly rejected to guarantee provenance integrity; re-run Step 1 (`fit_baseline` / baseline simulation) after upgrading.
+- **Reference SQLite Database (`data/reference.sqlite`)**: Uses the paralog-isolated `mirage_refdb_v4` schema while remaining strictly read-only at runtime. Rebuild locally from official upstream sources if upgrading from `v1.16.0`:
+  ```bash
+  python3 scripts/build_reference_db.py --reset --acknowledge-third-party-terms
+  ```
+- **60-Second Quickstart & Offline Wheel Build**:
+  ```bash
+  python3 scripts/init_db.py --reset --with-demo-data
+  python3 -m mirage_core benchmark --quick --db data/reference.sqlite
+  python3 -m pip wheel --no-deps --no-build-isolation -w dist .
+  ```
 
-### Major Highlights Since `v1.16.0`
+---
 
-1. **Single-Hamiltonian 1D Boltzmann Transfer Matrix & Two-Stage Orthogonal Biophysical Audit (`mirage_core/biophysics.py`)**: Embeds 7-nt steric clash exclusion and 8–35 nt TNRC6 avidity directly into the grand-canonical partition function $\ln Z$, marginal occupancies $\theta_r$, and Newton covariance $\operatorname{Cov}(I_a, I_b)$, backed by `Stage-A` thermodynamic occupancy invariants and `Stage-B` Frisch–Waugh–Lovell occupancy-conditioned post-binding residual inference (`clusterSignFlipTwoSidedPValue = 0.001465` across 28 acute contrasts).
-2. **Wheel-Packaged Zero-Pickle Biophysical Sidecar Atlas (`mirage_biophysical_atlas_v1_24_0.npz`, `S1`–`S5`)**: Keeps `data/reference.sqlite` strictly read-only (`PRAGMA query_only = ON`) while supplying row-stochastic human 3'UTR dinucleotide Markov non-conserved seed-sponge capacities (`S1`), tissue-specific cytoplasmic `pM` molarity & lineage/AGO-mRNA stoichiometry (`S2`), dynamic `.npz` within-site-type $\ln K_D$-orthogonalized post-binding context efficacy (`S3`), 150-gene MRE-free tier-provenanced mRNA half-lives + $C^\infty$ pre-steady-state relaxation (`S4`), and pan-tissue vs. lineage-tagged signed TF regulons (`S5`).
-3. **Single-Pass $O(\text{nnz})$ `AnnData` Pseudobulking & Exact $2^3=8$ Shapley Cell-State Competition Rewiring (`mirage_core/sdk.py`, `sc_rewiring.py`, `mirage diff-rewire`)**: Aggregates CSR/CSC/COO/Dense single-cell matrices in a single pass without dense `.toarray()` copies, regularizes `AGO2/AGO1/TNRC6A` stoichiometry via Empirical Bayes, and decomposes cell-state perturbation rewiring $\Delta\Delta\log_2\text{FC}_g(A \to B) = \phi_M(g) + \phi_T(g) + \phi_R(g)$ exactly across all 8 counterfactual corners.
-4. **Emergent CVaR Specificity Sweet-Spot Curves & Boundary-Exact 3D Schur NLME Donor Dosing (`biophysics.py`, `dose_nlme.py`)**: Replaces heuristic hinge penalties with parameter-free CVaR Lagrangians $\mathcal{S}_\lambda(c) = |E_{\text{direct}}^{\text{CVaR}_{25\%}}(c)| - \lambda E_{\text{hijack}}^{\text{CVaR}_{5\%}}(c)$, 5-point Gauss–Hermite donor random-effects integration, LNA/AntagomiR inhibitor dose curves, and $3\times 3$ Schur-complement BLUP inversion.
-5. **Pivotal Freedman–Lane WLS Reverse Deconvolution & Gauss–Markov Contrast Disambiguation (`reverse_inference.py`, `disambiguation.py`)**: Combines heteroscedastic WLS residual whitening, exact Acklam normal ISF + log-gamma $\chi^2$ tails, rotation-invariant nullspace projector clustering, and variance-weighted D-optimal RT-qPCR panel selection for collinear miRNA families.
-6. **Sequence-Grounded Wet-Lab Protocol Compiler & Turnkey `EXT-03` Prospective Trial CLI (`protocol_card.py`, `ext03_trial.py`)**: Synthesizes universal zero-collision orthogonal Arm-4 rescue systems (`0` collisions across all $1,900+$ human 7mer seeds), `+`/`-` strand SpCas9 `H840A` Prime Editing (`pegRNA`) & `psiCHECK-2` (`PmeI`) constructs, exact survival-space critical APA $\psi^* / \Delta C_t^*$ witness RT-qPCR primers, non-central Student-$t$ block power plans, and fail-closed `mirage preregister-ext03` / `evaluate-ext03` workflows.
-7. **26-Module `mirage_core` SDK, 14-Command `mirage` CLI, 4-Stage In-Memory Pipeline, & Zero-Dependency PEP 517 Wheel**: Provides composable `solve_equilibrium -> estimate_effects -> classify_candidates -> export_files` stages, `0700` OS-page-shared `mmap` CSR site stores, compiler-free pure-Python BigWig v4 integration (`bigwig_pure.py`), and air-gapped wheel builds (`pip wheel --no-deps --no-build-isolation .`).
-8. **58-Library Controlled Ablation (`L0`–`L8` + LOLO) & External Mock-Controlled Replay Locks (`EXT-01` & `EXT-02`)**: Ships dual-process SHA-256 verified validation artifacts (`v1_24_0_library_benchmark.json`, `v1_24_0_ablation_table.md`, `v1_24_0_external_mock_validation.json`, `v1_24_0_external_study_table.md`, `counterexample_verification_v1_24_0.json`) with `239/239` unit & regression tests passing identically under both NumPy and pure-Python runtimes.
-
-### Citation (`v1.24.0`)
+## 4. Citation (`v1.24.0`)
 
 Hara, Toshifumi. (2026). *MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator* (Version 1.24.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.21832889
