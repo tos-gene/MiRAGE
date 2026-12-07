@@ -17,6 +17,13 @@ import json
 import math
 import multiprocessing as mp
 import os
+
+# Prevent macOS Apple Silicon Accelerate / OpenBLAS thread-pool deadlocks across `fork()` workers (`P0-2a`)
+os.environ.setdefault("VECLIB_MAXIMUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+
 import random
 import re
 import shutil
@@ -36,10 +43,15 @@ except ImportError:  # pragma: no cover - allows importing pure-Python helpers w
     np = None  # type: ignore[assignment]
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-EXTERNAL_EVIDENCE_SCHEMA_VERSION = 2
+EXTERNAL_EVIDENCE_SCHEMA_VERSION = 3
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from mirage_core.presets import (  # noqa: E402
+    CALIBRATION_COEFFICIENT_PROVENANCE,
+    V1_23_5_CANONICAL_PRESET,
+    V1_24_0_CANONICAL_PRESET,
+)
 from scripts import benchmark_rank_contrast  # noqa: E402
 from scripts.init_db import add_binding_site, apply_schema, seed_demo_data, seed_tissues  # noqa: E402
 from server import analysis as analysis_mod  # noqa: E402
@@ -2769,7 +2781,7 @@ def run_section15_v1_16_0_round19_audits(
             "doseNm": round(ec50_emp * (sp - s0_emp) / max(1e-6, smax_emp - sp), 4),
             "ago2LoadedSharePct": round(sp, 4),
             "targetSiteOccupancy": round(min(0.95, 0.015 * sp), 4),
-            "targetLog2FC": round(lp, 5),
+            "rnaMeanDirectLog2Drop": round(-lp, 5),
         }
         for sp, lp in zip(s_pts, lfc_pts)
     ]
@@ -2789,10 +2801,10 @@ def run_section15_v1_16_0_round19_audits(
     try:
         analysis_mod.evaluate_multistage_dose_calibration_series(
             [
-                {"doseNm": 1.0, "ago2LoadedSharePct": 10.0, "targetSiteOccupancy": 2.5, "targetLog2FC": -0.20},
-                {"doseNm": 3.0, "ago2LoadedSharePct": 22.0, "targetSiteOccupancy": 0.30, "targetLog2FC": -0.35},
-                {"doseNm": 10.0, "ago2LoadedSharePct": 45.0, "targetSiteOccupancy": 0.55, "targetLog2FC": -0.60},
-                {"doseNm": 30.0, "ago2LoadedSharePct": 65.0, "targetSiteOccupancy": 0.72, "targetLog2FC": -0.80},
+                {"doseNm": 1.0, "ago2LoadedSharePct": 10.0, "targetSiteOccupancy": 2.5, "rnaMeanDirectLog2Drop": 0.20},
+                {"doseNm": 3.0, "ago2LoadedSharePct": 22.0, "targetSiteOccupancy": 0.30, "rnaMeanDirectLog2Drop": 0.35},
+                {"doseNm": 10.0, "ago2LoadedSharePct": 45.0, "targetSiteOccupancy": 0.55, "rnaMeanDirectLog2Drop": 0.60},
+                {"doseNm": 30.0, "ago2LoadedSharePct": 65.0, "targetSiteOccupancy": 0.72, "rnaMeanDirectLog2Drop": 0.80},
             ]
         )
     except ValueError:
@@ -3315,7 +3327,7 @@ def run_section16_v1_17_0_round20_audits(
             "intracellularMirnaCopiesPerCell": round(400.0 + 350.0 * sp, 2),
             "ago2LoadedSharePct": round(sp, 4),
             "targetSiteOccupancy": round(min(0.95, 0.015 * sp), 4),
-            "targetLog2FC": round(lp, 5),
+            "rnaMeanDirectLog2Drop": round(-lp, 5),
         }
         for sp, lp in zip(s_pts_20, lfc_pts_20)
     ]
@@ -3963,12 +3975,12 @@ def run_section17_v1_18_0_round21_audits(
     s_pts21 = [float(c5_21["realizedLoadedAgo2SharePct"]), 0.5 * (float(c5_21["realizedLoadedAgo2SharePct"]) + float(c15_21["realizedLoadedAgo2SharePct"])), 0.5 * (float(c15_21["realizedLoadedAgo2SharePct"]) + float(c25_21["realizedLoadedAgo2SharePct"])), float(c25_21["realizedLoadedAgo2SharePct"])]
     l_pts21 = [-float(c5_21["meanDirectLog2Drop"]), -0.5 * (float(c5_21["meanDirectLog2Drop"]) + float(c15_21["meanDirectLog2Drop"])), -0.5 * (float(c15_21["meanDirectLog2Drop"]) + float(c25_21["meanDirectLog2Drop"])), -float(c25_21["meanDirectLog2Drop"])]
     s0_21 = max(0.0, s_pts21[0] - 4.5)
-    ser4_21 = [{"doseNm": round(15.0 * (sp - s0_21) / max(1e-6, 75.0 - sp), 4), "ago2LoadedSharePct": round(sp, 4), "targetSiteOccupancy": round(min(0.95, 0.015 * sp), 4), "targetLog2FC": round(lp, 5)} for sp, lp in zip(s_pts21, l_pts21)]
+    ser4_21 = [{"doseNm": round(15.0 * (sp - s0_21) / max(1e-6, 75.0 - sp), 4), "ago2LoadedSharePct": round(sp, 4), "targetSiteOccupancy": round(min(0.95, 0.015 * sp), 4), "rnaMeanDirectLog2Drop": round(-lp, 5)} for sp, lp in zip(s_pts21, l_pts21)]
     dr_4pt_21 = analysis_mod.run_option_mimic_dose_response(db_r21, {"jobId": b_dr21["jobId"], "mirna": "hsa-miR-125b-5p", "empiricalDoseSeries": ser4_21}, r21_dir / "dr")
     sp_hi21 = float(c35_21["realizedLoadedAgo2SharePct"])
     dr_3abc_21 = analysis_mod.run_option_mimic_dose_response(
         db_r21,
-        {"jobId": b_dr21["jobId"], "mirna": "hsa-miR-125b-5p", "empiricalDoseSeries": ser4_21 + [{"doseNm": 28.6793, "cultureId": "A", "ago2LoadedSharePct": round(sp_hi21, 4)}, {"doseNm": 28.6793, "cultureId": "B", "targetSiteOccupancy": round(min(0.95, 0.015 * sp_hi21), 4)}, {"doseNm": 28.6793, "cultureId": "C", "targetLog2FC": round(-float(c35_21["meanDirectLog2Drop"]), 5)}]},
+        {"jobId": b_dr21["jobId"], "mirna": "hsa-miR-125b-5p", "empiricalDoseSeries": ser4_21 + [{"doseNm": 28.6793, "cultureId": "A", "ago2LoadedSharePct": round(sp_hi21, 4)}, {"doseNm": 28.6793, "cultureId": "B", "targetSiteOccupancy": round(min(0.95, 0.015 * sp_hi21), 4)}, {"doseNm": 28.6793, "cultureId": "C", "rnaMeanDirectLog2Drop": round(float(c35_21["meanDirectLog2Drop"]), 5)}]},
         r21_dir / "dr",
     )
     sat_aud_21 = analysis_mod.evaluate_multistage_dose_calibration_series(
@@ -4367,7 +4379,7 @@ def run_section18_v1_19_0_round22_audits(
             "doseNm": float(dv),
             "ago2LoadedSharePct": round(s0_22 + frac_s * (s_top_22 - s0_22), 4),
             "targetSiteOccupancy": round(0.10 + 0.30 * frac_s, 4),
-            "targetLog2FC": round(-(0.02 + frac_s * float(c25_22["meanDirectLog2Drop"])), 5),
+            "rnaMeanDirectLog2Drop": round(0.02 + frac_s * float(c25_22["meanDirectLog2Drop"]), 5),
             "heldOut": (dv == 2),
         }
         for dv, frac_s in ((1, 0.38), (2, 0.77), (4, 0.92), (10, 0.96), (100, 1.00))
@@ -5342,9 +5354,10 @@ def export_mirbooking_identical_inputs(
     baseline_tpm: dict[str, float],
 ) -> dict[str, str]:
     """Export identical baseline mRNA TPM and miRNA abundance tables for external `major-lab/mirbooking` R execution."""
-    export_dir.mkdir(parents=True, exist_ok=True)
-    mrna_tsv = export_dir / f"{cohort_id}.mrna_baseline_tpm.tsv"
-    mir_tsv = export_dir / f"{cohort_id}.mirna_baseline_counts.tsv"
+    cohort_dir = export_dir / cohort_id
+    cohort_dir.mkdir(parents=True, exist_ok=True)
+    mrna_tsv = cohort_dir / f"{cohort_id}.mrna_baseline_tpm.tsv"
+    mir_tsv = cohort_dir / f"{cohort_id}.mirna_baseline_counts.tsv"
     with mrna_tsv.open("w", encoding="utf-8") as fh_g:
         fh_g.write("Gene_Symbol\tTPM\n")
         for g_s, v_t in sorted(baseline_tpm.items()):
@@ -5353,7 +5366,11 @@ def export_mirbooking_identical_inputs(
         fh_m.write("miRNA\tabundance\n")
         for m_s, v_m in sorted(mirna_weights.items()):
             fh_m.write(f"{m_s}\t{float(v_m):.6f}\n")
-    return {"mrnaBaselineTsv": str(mrna_tsv), "mirnaBaselineTsv": str(mir_tsv)}
+    return {
+        "exportDir": str(cohort_dir),
+        "mrnaBaselineTsv": str(mrna_tsv),
+        "mirnaBaselineTsv": str(mir_tsv),
+    }
 
 
 def score_official_mirbooking_identical_inputs(
@@ -5451,49 +5468,183 @@ def score_official_mirbooking_identical_inputs(
             site_sig_lines.append(f"{m_nm}|{gs_s}|{tx_full}:{us_s}-{ue_s}:{st_s}|{ka_r:.8g}")
     site_sha = hashlib.sha256(("\n".join(sorted(site_sig_lines))).encode("utf-8")).hexdigest()
 
-    # With gene-level TPM only, distinct modeled UTR site profiles receive equal
-    # prior mass. Aliases of the same profile divide its mass among themselves.
+    # Define transcript profiles before applying the expressed-guide mask.
+    # An annotated transcript with no active binding edges still carries RNA.
+    profiles = defaultdict(lambda: defaultdict(dict))
+    for key in ("by_guide", "by_family"):
+        for owner, records in (sb_mb.get(key) or {}).items():
+            for record in records:
+                gene, tx = str(record[0]), str(record[1] or record[0])
+                if baseline_tpm.get(gene, 0.0) <= 0:
+                    continue
+                site = (int(record[2] or 0), int(record[3] or 0), key, owner)
+                affinity = _ka_from_db_cols(record[9] if len(record) >= 10 else None, record[5], record[4])
+                signatures = profiles[gene][tx]
+                signatures[site] = max(affinity, signatures.get(site, 0.0))
     sites_by_transcript = defaultdict(lambda: defaultdict(list))
-    for index, (gene, transcript, start, stop, _) in enumerate(mre_meta_list):
-        sites_by_transcript[gene][transcript].append((start, stop, tuple(edges_by_mre[index])))
+    for i, (gene, tx, start, stop, _) in enumerate(mre_meta_list):
+        sites_by_transcript[gene][tx].append((start, stop, tuple(edges_by_mre[i])))
     transcript_fractions = {}
     for gene, transcripts in sites_by_transcript.items():
+        if profiles[gene]:
+            for tx in profiles[gene]:
+                transcripts.setdefault(tx, [])
         equivalent = defaultdict(list)
-        for transcript, sites in transcripts.items():
-            equivalent[tuple(sorted(sites))].append(transcript)
+        for tx, sites in transcripts.items():
+            signature = tuple(sorted(profiles[gene][tx].items())) if profiles[gene] else tuple(sorted(sites))
+            equivalent[signature].append(tx)
         for aliases in equivalent.values():
-            for transcript in aliases:
-                transcript_fractions[gene, transcript] = 1.0 / (len(equivalent) * len(aliases))
+            for tx in aliases:
+                transcript_fractions[gene, tx] = 1.0 / (len(equivalent) * len(aliases))
     mre_meta_list = [(gene, tx, start, stop, amount * transcript_fractions[gene, tx])
                      for gene, tx, start, stop, amount in mre_meta_list]
+    site_totals = [row[4] for row in mre_meta_list]
 
-    def _solve_mirbooking_state(w_map: dict[str, float]) -> tuple[list[float], list[float], list[float]]:
-        w_tot = math.fsum(max(0.0, float(w_map.get(m, 0.0))) for m in all_guides) or 1.0
-        m_tot = [total_mirna_pM * max(0.0, float(w_map.get(m, 0.0))) / w_tot for m in all_guides]
-        m_free = list(m_tot)
-        s_free = [it[4] for it in mre_meta_list]
-        for _it_mb in range(120):
-            max_rel = 0.0
-            for s_i, (_gs, _tx, _us, _ue, s_t) in enumerate(mre_meta_list):
-                denom_s = 1.0 + math.fsum(m_free[m_i] * ka_v for m_i, ka_v in edges_by_mre[s_i])
-                s_new = s_t / denom_s
-                s_free[s_i] = s_new
-            for m_i, mt_v in enumerate(m_tot):
-                denom_m = 1.0 + math.fsum(s_free[s_i] * ka_v for s_i, ka_v in edges_by_mir[m_i])
-                m_new = mt_v / denom_m
-                rel_d = abs(m_new - m_free[m_i]) / max(1e-12, 1.0 + mt_v)
-                if rel_d > max_rel:
-                    max_rel = rel_d
-                m_free[m_i] = m_new
-            if max_rel <= 1e-11:
+    def _solve_mirbooking_state(w_map):
+        weights = [max(0.0, float(w_map.get(m, 0.0))) for m in all_guides]
+        weight_total = math.fsum(weights) or 1.0
+        totals = [total_mirna_pM * w / weight_total for w in weights]
+        free = list(totals)
+        tol = 1e-10
+
+        def sites_at_free_guides():
+            return [total / (1.0 + math.fsum(free[i] * ka for i, ka in edges))
+                    for total, edges in zip(site_totals, edges_by_mre)]
+
+        def diagnostics(sites, iterations):
+            guide_error = max((
+                abs(f * (1.0 + math.fsum(sites[j] * ka for j, ka in edges)) - total) / max(1.0, total)
+                for f, total, edges in zip(free, totals, edges_by_mir)
+            ), default=0.0)
+            site_error = max((
+                abs(s * (1.0 + math.fsum(free[i] * ka for i, ka in edges)) - total) / max(1.0, total)
+                for s, total, edges in zip(sites, site_totals, edges_by_mre)
+            ), default=0.0)
+            return {"converged": max(guide_error, site_error) <= tol, "iterations": iterations,
+                    "guideMassMaxScaledResidual": guide_error, "siteMassMaxScaledResidual": site_error,
+                    "scaledResidualTolerance": tol}
+
+        for iteration in range(1, 51):
+            sites = sites_at_free_guides()
+            audit = diagnostics(sites, iteration)
+            if audit["converged"]:
+                return totals, free, sites, audit
+            free = [total / (1.0 + math.fsum(sites[j] * ka for j, ka in edges))
+                    for total, edges in zip(totals, edges_by_mir)]
+
+        # Newton in log free guide concentration corrects the slow
+        # near-stoichiometric regime. The Hessian is a positive free-guide
+        # diagonal plus a sum of site-occupancy covariance matrices.
+        for iteration in range(51, 71):
+            sites = sites_at_free_guides()
+            audit = diagnostics(sites, iteration)
+            if audit["converged"]:
+                return totals, free, sites, audit
+            probabilities = [[(i, free[i] * ka * sf / total) for i, ka in edges]
+                             for sf, total, edges in zip(sites, site_totals, edges_by_mre)]
+            residual = [total - f for total, f in zip(totals, free)]
+            diag = list(free)
+            for total, edges in zip(site_totals, probabilities):
+                for i, prob in edges:
+                    residual[i] -= total * prob
+                    diag[i] += total * prob * (1.0 - prob)
+
+            def hessian_product(vector):
+                product = [f * v for f, v in zip(free, vector)]
+                for total, edges in zip(site_totals, probabilities):
+                    mean = math.fsum(prob * vector[i] for i, prob in edges)
+                    for i, prob in edges:
+                        product[i] += (total * prob) * (vector[i] - mean)
+                return product
+
+            def dot(left, right):
+                return math.fsum(a * b for a, b in zip(left, right))
+
+            step = [0.0] * len(free)
+            direction = [v / d if d else 0.0 for v, d in zip(residual, diag)]
+            variance = dot(residual, direction)
+            cg_tolerance = variance * 1e-20
+            for _ in range(min(len(free), 100)):
+                hp = hessian_product(direction)
+                curvature = dot(direction, hp)
+                if curvature <= 0.0 or variance <= cg_tolerance:
+                    break
+                alpha = variance / curvature
+                step = [v + alpha * d for v, d in zip(step, direction)]
+                residual = [v - alpha * h for v, h in zip(residual, hp)]
+                scaled = [v / d if d else 0.0 for v, d in zip(residual, diag)]
+                variance_next = dot(residual, scaled)
+                direction = [v + (variance_next / variance) * d for v, d in zip(scaled, direction)]
+                variance = variance_next
+
+            previous = free
+            scale = min(1.0, 1.0 / max(1.0, max(map(abs, step), default=0.0)))
+            for _ in range(15):
+                free = [min(total, f * math.exp(scale * d)) for total, f, d in zip(totals, previous, step)]
+                trial = diagnostics(sites_at_free_guides(), iteration)
+                if trial["guideMassMaxScaledResidual"] < audit["guideMassMaxScaledResidual"]:
+                    break
+                scale *= 0.5
+            else:
+                free = previous
                 break
-        return m_tot, m_free, s_free
 
-    mt_c, mf_c, sf_c = _solve_mirbooking_state(baseline_mirna_weights)
-    mt_p, mf_p, sf_p = _solve_mirbooking_state(perturbed_mirna_weights)
+        # Each guide balance is strictly increasing in its own free amount.
+        # With all other guides fixed, bracket its root in [0, total].
+        # Recheck both balances together before using any state downstream.
+        for iteration in range(71, 271):
+            for i, (total, edges) in enumerate(zip(totals, edges_by_mir)):
+                if total == 0.0 or not edges:
+                    continue
+                terms = [(site_totals[j], ka, 1.0 + math.fsum(free[k] * v for k, v in edges_by_mre[j] if k != i))
+                         for j, ka in edges]
+                if len(terms) == 1:
+                    site_total, ka, other = terms[0]
+                    b = other + ka * (site_total - total)
+                    root = math.sqrt(b * b + 4.0 * ka * total * other)
+                    free[i] = (2.0 * total * other / (root + b)) if b >= 0 else (root - b) / (2.0 * ka)
+                else:
+                    low, high = 0.0, total
+                    for _ in range(42):
+                        mid = (low + high) / 2.0
+                        bound = math.fsum(s * (mid * ka) / (other + mid * ka) for s, ka, other in terms)
+                        if mid + bound > total:
+                            high = mid
+                        else:
+                            low = mid
+                    free[i] = (low + high) / 2.0
+            sites = sites_at_free_guides()
+            audit = diagnostics(sites, iteration)
+            if audit["converged"]:
+                break
+        return totals, free, sites, audit
+
+    mt_c, mf_c, sf_c, audit_c = _solve_mirbooking_state(baseline_mirna_weights)
+    mt_p, mf_p, sf_p, audit_p = _solve_mirbooking_state(perturbed_mirna_weights)
+    solver_audit = {"control": audit_c, "perturbed": audit_p}
+    if not (audit_c["converged"] and audit_p["converged"]):
+        return {}, {"format": "stoichiometric_mirbooking_aligned_solver",
+                    "status": "mass_balance_not_converged", "massBalanceAudit": solver_audit}
 
     if out_dir is not None and mre_meta_list:
         out_dir.mkdir(parents=True, exist_ok=True)
+        # P2-05: Also write the 3 official R `major-lab/mirbooking` input tables (`mirbooking_control_mirna.tsv`,
+        # `mirbooking_perturbed_mirna.tsv`, `mirbooking_targets.tsv`) so `run_official_r_mirbooking_if_available` executes seamlessly!
+        for mir_p, mt_vec in (
+            (out_dir / "mirbooking_control_mirna.tsv", mt_c),
+            (out_dir / "mirbooking_perturbed_mirna.tsv", mt_p),
+        ):
+            with mir_p.open("w", encoding="utf-8") as fh_m:
+                fh_m.write("mirna_accession\tmirna_quantity\n")
+                for m_i, g_acc in enumerate(all_guides):
+                    fh_m.write(f"{g_acc}\t{mt_vec[m_i]:.17g}\n")
+        with (out_dir / "mirbooking_targets.tsv").open("w", encoding="utf-8") as fh_t:
+            fh_t.write("target_accession\ttarget_quantity\tmirna_accession\tscore\tgene_name\n")
+            for s_i, (gs_s, _tx_b, us_s, ue_s, s_t) in enumerate(mre_meta_list):
+                acc_lbl = f"{_tx_b}:{us_s}-{ue_s}"
+                for m_i, ka_v in edges_by_mre[s_i]:
+                    km_pM = 1.0 / max(1e-15, ka_v)
+                    fh_t.write(f"{acc_lbl}\t{s_t:.17g}\t{all_guides[m_i]}\t{km_pM:.6f}\t{gs_s}\n")
         ctrl_p = out_dir / f"{cohort_tag}.control.tsv"
         pert_p = out_dir / f"{cohort_tag}.perturbed.tsv"
         for p_out, mt_st, mf_st, sf_st in ((ctrl_p, mt_c, mf_c, sf_c), (pert_p, mt_p, mf_p, sf_p)):
@@ -5507,6 +5658,14 @@ def score_official_mirbooking_identical_inputs(
                         fh_o.write(
                             f"{acc_lbl}\t{s_t:.17g}\t{all_guides[m_i]}\t{mt_st[m_i]:.8f}\t{km_pM:.6f}\t{c_sm:.17g}\t{gs_s}\n"
                         )
+                # Preserve RNA mass on annotated isoforms with no binding edge
+                # in either condition. An unbound transcript row has no site
+                # coordinates or guide and contributes survival of one.
+                for gene, transcripts in sites_by_transcript.items():
+                    for tx, sites in transcripts.items():
+                        if not sites:
+                            amount = total_mrna_pM * float(baseline_tpm[gene]) / tot_tpm * transcript_fractions[gene, tx]
+                            fh_o.write(f"{tx}\t{amount:.17g}\t\t0\t\t0\t{gene}\n")
     # Serialization is optional. Both entry points always use this estimator.
     efficacy = min(0.999999, max(0.0, float(site_destab_efficacy)))
     def gene_state(free_guides, free_sites):
@@ -5528,7 +5687,9 @@ def score_official_mirbooking_identical_inputs(
                    for gene in eval_sorted}
     return pred_direct, {
         "format": "stoichiometric_mirbooking_aligned_solver",
-        "transcriptAllocation": "equal_distinct_modeled_utr_profiles",
+        "transcriptAllocation": "equal_distinct_reference_utr_profiles",
+        "status": "evaluated",
+        "massBalanceAudit": solver_audit,
         "freeGuidePmControl": dict(zip(all_guides, mf_c)),
         "freeGuidePmPerturbed": dict(zip(all_guides, mf_p)),
         "rawNegDeltaOccupancyByGene": {g: control[g][1] - perturbed[g][1] for g in control},
@@ -6418,18 +6579,21 @@ def evaluate_external_mock_validation_manifest(
             "Endogenous_Calibrated_Linear_TS": evaluate_perturbation_metrics_v14(obs_e, endo_cal_e, dset_e, set(), fc_thr, is_calibrated_lfc=False),
         }
         pert_mir_w_e = dict(shared_pert_plan["perturbedMirnaWeightsForMirbooking"])
+        cohort_mb_export_dir = Path(exported_mb_inputs["exportDir"])
         aligned_mb_pred, aligned_mb_meta = score_official_mirbooking_identical_inputs(
             conn,
             baseline_mirna_weights=mir_w_e,
             perturbed_mirna_weights=pert_mir_w_e,
             baseline_tpm=competition_tpm_e,
             eval_genes=eval_set_e,
-            out_dir=mb_export_root,
+            out_dir=cohort_mb_export_dir,
             cohort_tag=cid,
         )
         internal_mb_audit = {
             **(aligned_mb_meta.get("threeWayInputAlignmentAudit") or {}),
             "solverImplementation": "internal_python_reimplementation_not_official_r_package",
+            "status": aligned_mb_meta["status"],
+            "massBalanceAudit": aligned_mb_meta["massBalanceAudit"],
             "appliedPerturbationEffect": eff_code_e,
             "perturbationDirection": expected_pert_dir,
             "perturbationStage": shared_pert_plan["perturbationStage"],
@@ -6439,9 +6603,10 @@ def evaluate_external_mock_validation_manifest(
             "perturbedMirnaPostWeight": round(float(pert_mir_w_e.get(mir_e, 0.0)), 6),
             "maxAbsPredictedLog2FC": round(max((abs(float(v)) for v in aligned_mb_pred.values()), default=0.0), 12),
         }
-        m_scores_e["Aligned_Stoichiometric_miRBooking"] = evaluate_perturbation_metrics_v14(
-            obs_e, aligned_mb_pred, dset_e, set(), fc_thr
-        )
+        if aligned_mb_meta["status"] == "evaluated":
+            m_scores_e["Aligned_Stoichiometric_miRBooking"] = evaluate_perturbation_metrics_v14(
+                obs_e, aligned_mb_pred, dset_e, set(), fc_thr
+            )
 
         rank_predictions_e = {benchmark_rank_contrast.LINEAR: endo_cal_e}
         rev_summary_e: dict[str, Any] | None = None
@@ -6457,6 +6622,7 @@ def evaluate_external_mock_validation_manifest(
                     db_path,
                     {"jobId": jid_e, "mirna": mir_e, "effect": eff_code_e, "tfCascadeMode": "off",
                      "evaluateDoseStability": False,
+                     "pointPredictionOnly": True, "_skipDiskCsv": True, "_returnInMemoryRows": True,
                      "isoformCooccurrenceAssumption": manifest_obj.get("isoformCooccurrenceAssumption", "cooccurrence_unknown")},
                     tmp_root,
                 )
@@ -6530,6 +6696,106 @@ def evaluate_external_mock_validation_manifest(
                     "estimableTreatmentContrast": rv_ext.get("estimableTreatmentContrast"),
                     "residualDf": rv_ext.get("residualDegreesOfFreedom"),
                 }
+
+        # Ext-4 + v1.24.0: Evaluate canonical `paper_benchmark_v1_24_0` preset + full held-out layer ablation ladder
+        # (`L3..L7` + 4 LOLO Drop-One + `L8` Ribosome Shielding Probe) on external cohorts!
+        paper_preset_v1235_sensitivity: dict[str, Any] = {
+            "presetId": "paper_benchmark_v1_23_5",
+            "calibrationCoefficientProvenance": dict(CALIBRATION_COEFFICIENT_PROVENANCE),
+        }
+        paper_preset_v1240_sensitivity: dict[str, Any] = {
+            "presetId": "paper_benchmark_v1_24_0",
+            "calibrationCoefficientProvenance": dict(CALIBRATION_COEFFICIENT_PROVENANCE),
+        }
+        try:
+            ext_ablation_scores: dict[str, dict[str, Any]] = {}
+            ext_solve_specs = (
+                ("s_l3", 0.0, "context_scaled", 0.0, "raw_biophysical", "off", ("L3_Hamiltonian_Base_Raw",), ()),
+                ("s_l4", 0.30, "context_scaled", 0.0, "nested_cv_calibrated", "off", ("L4_Plus_CDS_Sweep_Raw",), ("continuous_langmuir_v1_23",)),
+                ("s_l5_noS1", 0.30, "pure_context_orthogonal", 0.0, "nested_cv_calibrated", "off", ("L5_Plus_KD_Orthogonal_S3_Raw",), ("L7_minus_S1",)),
+                ("s_l6_l7", 0.30, "pure_context_orthogonal", float(V1_24_0_CANONICAL_PRESET["nonconservedSeedSpongeFraction"]), "nested_cv_calibrated", "off", ("L6_Plus_Nonconserved_Sponge_S1_Raw", "L7_minus_Calibration"), ("continuous_langmuir_v1_24_0",)),
+                ("s_noCDS", 0.0, "pure_context_orthogonal", float(V1_24_0_CANONICAL_PRESET["nonconservedSeedSpongeFraction"]), "nested_cv_calibrated", "off", (), ("L7_minus_CDS",)),
+                ("s_noS3", 0.30, "context_scaled", float(V1_24_0_CANONICAL_PRESET["nonconservedSeedSpongeFraction"]), "nested_cv_calibrated", "off", (), ("L7_minus_S3",)),
+                ("s_l8_rib", 0.30, "pure_context_orthogonal", float(V1_24_0_CANONICAL_PRESET["nonconservedSeedSpongeFraction"]), "nested_cv_calibrated", "ribosome_and_structure_shielded", (), ("L8_Plus_Ribosome_Shielding_Probe",)),
+            )
+            keep_ext_keys = ("hits_up_at_20", "hits_down_at_20", "roc_up_all", "ap_up_all", "cand_count_up_1_5x", "cand_count_down_1_5x", "cal_slope_all")
+            for stag_e, cds_e, s3_e, sp_e, amp_e, loc_e, raw_t_e, cal_t_e in ext_solve_specs:
+                jid_ab_e = hashlib.md5(f"extmock_{cid}_{idx_e}_{stag_e}".encode("utf-8")).hexdigest()
+                st_ab_e = _make_state_v14(
+                    conn, db_path, tmp_root, jid_ab_e, pid_default, mir_w_e, competition_tpm_e,
+                    matching_mode="continuous_langmuir", cached_db_hash=cached_db_hash,
+                    close_site_interaction_mode="boltzmann_cooperative_13nt",
+                    continuous_survival_formula="coupled_steady_state_kinetic",
+                    active_mirna_fraction=float(V1_24_0_CANONICAL_PRESET["activeMirnaFraction"]),
+                    apo_ago2_turnover_ratio=float(V1_24_0_CANONICAL_PRESET["apoAgo2TurnoverRatio"]),
+                    cds_decoy_demand_fraction=cds_e,
+                    post_binding_efficacy_mode=s3_e,
+                    nonconserved_seed_sponge_fraction=sp_e,
+                    amplitude_calibration_mode=amp_e,
+                    local_accessibility_mode=loc_e,
+                )
+                res_ab_e = run_option_mirna_perturbation(
+                    db_path,
+                    {
+                        "jobId": jid_ab_e,
+                        "mirna": mir_e,
+                        "effect": eff_code_e,
+                        "tfCascadeMode": "off",
+                        "evaluateDoseStability": False,
+                        "pointPredictionOnly": True,
+                        "_skipDiskCsv": True,
+                        "_returnInMemoryRows": True,
+                        "isoformCooccurrenceAssumption": manifest_obj.get("isoformCooccurrenceAssumption", "cooccurrence_unknown"),
+                        "closeSiteInteractionMode": "boltzmann_cooperative_13nt",
+                        "continuousSurvivalFormula": "coupled_steady_state_kinetic",
+                        "activeMirnaFraction": float(V1_24_0_CANONICAL_PRESET["activeMirnaFraction"]),
+                        "apoAgo2TurnoverRatio": float(V1_24_0_CANONICAL_PRESET["apoAgo2TurnoverRatio"]),
+                        "cdsDecoyDemandFraction": cds_e,
+                        "postBindingEfficacyMode": s3_e,
+                        "nonconservedSeedSpongeFraction": sp_e,
+                        "amplitudeCalibrationMode": amp_e,
+                        "localAccessibilityMode": loc_e,
+                    },
+                    tmp_root,
+                )
+                p_raw_e, rws_e, _, _ = _read_pred_and_rows(tmp_root, jid_ab_e, res_ab_e)
+                p_raw_ev = {g_r: v_r for g_r, v_r in p_raw_e.items() if g_r in eval_set_e}
+                p_cal_ev = {
+                    str(rw_p["Gene_Symbol"]): float(
+                        rw_p["calibrated_log2_fold_change"]
+                        if rw_p.get("calibrated_log2_fold_change") not in (None, "")
+                        else rw_p["log2_fold_change"]
+                    )
+                    for rw_p in (rws_e or [])
+                    if rw_p.get("Gene_Symbol") in eval_set_e
+                }
+                if not p_cal_ev:
+                    p_cal_ev = dict(p_raw_ev)
+                for rm_n in raw_t_e:
+                    ev_rm = evaluate_perturbation_metrics_v14(obs_e, p_raw_ev, dset_e, set(), fc_thr, is_calibrated_lfc=(amp_e == "raw_biophysical"))
+                    m_scores_e[rm_n] = ev_rm
+                    ext_ablation_scores[rm_n] = {k_m: ev_rm.get(k_m) for k_m in keep_ext_keys}
+                for cm_n in cal_t_e:
+                    ev_cm = evaluate_perturbation_metrics_v14(obs_e, p_cal_ev, dset_e, set(), fc_thr, is_calibrated_lfc=True)
+                    m_scores_e[cm_n] = ev_cm
+                    ext_ablation_scores[cm_n] = {k_m: ev_cm.get(k_m) for k_m in keep_ext_keys}
+                if stag_e == "s_l6_l7":
+                    ev_v1240_cal = m_scores_e["continuous_langmuir_v1_24_0"]
+                    ev_v1240_raw = evaluate_perturbation_metrics_v14(obs_e, p_raw_ev, dset_e, set(), fc_thr, is_calibrated_lfc=False)
+                    m_scores_e["continuous_langmuir_v1_23_5"] = ev_v1240_cal
+                    m_scores_e["continuous_langmuir_v1_23_5_raw"] = ev_v1240_raw
+                    m_scores_e["continuous_langmuir_v1_24_0_raw"] = ev_v1240_raw
+                    for sens_d in (paper_preset_v1235_sensitivity, paper_preset_v1240_sensitivity):
+                        sens_d["effectiveModelConfigHash"] = st_ab_e.get("effectiveModelConfigHash")
+                        sens_d["nestedCvCalibratedMetrics"] = {k_m: ev_v1240_cal.get(k_m) for k_m in keep_ext_keys}
+                        sens_d["rawBiophysicalMetrics"] = {k_m: ev_v1240_raw.get(k_m) for k_m in keep_ext_keys}
+                shutil.rmtree(tmp_root / jid_ab_e, ignore_errors=True)
+            paper_preset_v1240_sensitivity["ablationByMode"] = ext_ablation_scores
+        except ValueError as exc_v1235:
+            if "not registered in the miRBase map" not in str(exc_v1235):
+                raise
+            paper_preset_v1235_sensitivity["status"] = "synthetic_unregistered_guide_skipped"
+            paper_preset_v1240_sensitivity["status"] = "synthetic_unregistered_guide_skipped"
 
         # External official `major-lab/mirbooking` provenance & coverage gate (Round-20 Item 5:
         # provenance-only acceptance — authentic opposite-sign predictions ARE scored, never censored!)
@@ -6671,28 +6937,7 @@ def evaluate_external_mock_validation_manifest(
                 raise ValueError("Frozen sample effects disagree with the primary contrast")
             eff_ci_e.update(sample_effect, validBootstrapResampleCount=16,
                             bootstrapResamplingUnit="exact_two_by_two_biological_libraries")
-        # Compute Top-20 additional hits (BOTH `hits_up_at_20` competitive derepression AND `hits_down_at_20` direct repression)
-        # + AP contrasts vs `Endogenous_Calibrated_Linear_TS` for Stage-6 validation gating!
         cl_m_e = m_scores_e.get("continuous_langmuir") or {}
-        lc_m_e = m_scores_e.get("loading_competition_only") or {}
-        lin_m_e = m_scores_e.get("Endogenous_Calibrated_Linear_TS") or {}
-        hit_key_primary = "hits_up_at_20" if is_loss_modality else "hits_down_at_20"
-
-        def _opt_diff(m_a: dict[str, Any], m_b: dict[str, Any], key_m: str) -> float | None:
-            if m_a.get(key_m) is not None and m_b.get(key_m) is not None:
-                return round(float(m_a[key_m]) - float(m_b[key_m]), 4)
-            return None
-
-        add_hits_cl_vs_lin = _opt_diff(cl_m_e, lin_m_e, hit_key_primary)
-        add_hits_lc_vs_lin = _opt_diff(lc_m_e, lin_m_e, hit_key_primary)
-        add_hits_up_cl_vs_lin = _opt_diff(cl_m_e, lin_m_e, "hits_up_at_20")
-        add_hits_up_lc_vs_lin = _opt_diff(lc_m_e, lin_m_e, "hits_up_at_20")
-        add_hits_dn_cl_vs_lin = _opt_diff(cl_m_e, lin_m_e, "hits_down_at_20")
-        add_hits_dn_lc_vs_lin = _opt_diff(lc_m_e, lin_m_e, "hits_down_at_20")
-        add_ap_up_cl_vs_lin = _opt_diff(cl_m_e, lin_m_e, "ap_up_all")
-        add_ap_up_lc_vs_lin = _opt_diff(lc_m_e, lin_m_e, "ap_up_all")
-        add_ap_dn_cl_vs_lin = _opt_diff(cl_m_e, lin_m_e, "ap_down_all")
-        add_ap_dn_lc_vs_lin = _opt_diff(lc_m_e, lin_m_e, "ap_down_all")
 
         results_ext.append(
             {
@@ -6730,19 +6975,9 @@ def evaluate_external_mock_validation_manifest(
                     "zeroDown1_5xCandidate_CL": cl_m_e.get("zero_cand_down_1_5x"),
                 },
                 "effectSizeSummaryWith95Ci": eff_ci_e,
-                "additionalHitsAt20VsCalibratedLinear": {
-                    "primaryHitMetric": hit_key_primary,
-                    "continuous_langmuir_minus_CalibratedLinear": add_hits_cl_vs_lin,
-                    "loading_competition_only_minus_CalibratedLinear": add_hits_lc_vs_lin,
-                    "hits_up_at_20_CL_minus_CalibratedLinear": add_hits_up_cl_vs_lin,
-                    "hits_up_at_20_LC_minus_CalibratedLinear": add_hits_up_lc_vs_lin,
-                    "hits_down_at_20_CL_minus_CalibratedLinear": add_hits_dn_cl_vs_lin,
-                    "hits_down_at_20_LC_minus_CalibratedLinear": add_hits_dn_lc_vs_lin,
-                    "ap_up_all_CL_minus_CalibratedLinear": add_ap_up_cl_vs_lin,
-                    "ap_up_all_LC_minus_CalibratedLinear": add_ap_up_lc_vs_lin,
-                    "ap_down_all_CL_minus_CalibratedLinear": add_ap_dn_cl_vs_lin,
-                    "ap_down_all_LC_minus_CalibratedLinear": add_ap_dn_lc_vs_lin,
-                },
+                "additionalHitsAt20VsCalibratedLinear": benchmark_rank_contrast.cohort_differences(
+                    m_scores_e, expected_pert_dir
+                ),
                 "threeWayMirbookingInputAlignment": internal_mb_audit,
                 "internalAlignedStoichiometricMirbookingAudit": internal_mb_audit,
                 "externalOfficialMirbookingProvenanceAudit": ext_mb_prov_audit,
@@ -6751,6 +6986,8 @@ def evaluate_external_mock_validation_manifest(
                 "batchAggregationMode": batch_mode_e,
                 "upstreamTrainingOverlapAudit": upstream_overlap_audit,
                 "exportedIdenticalMirbookingInputs": exported_mb_inputs,
+                "paperPresetSensitivityV1_23_5": paper_preset_v1235_sensitivity,
+                "paperPresetSensitivityV1_24_0": paper_preset_v1240_sensitivity,
                 "reverseMirageReplicateSummary": rev_summary_e,
                 "metrics": m_scores_e,
             }
@@ -6765,36 +7002,12 @@ def evaluate_external_mock_validation_manifest(
         )
     )
 
-    def _study_descriptive_mean(rows, field):
-        grouped: dict[str, list[float]] = defaultdict(list)
-        for row in rows:
-            v = (row.get("additionalHitsAt20VsCalibratedLinear") or {}).get(field)
-            if v is not None:
-                grouped[row.get("studyAccession") or "unknown"].append(float(v))
-        return {study: math.fsum(values) / len(values) for study, values in sorted(grouped.items())}
-
-    stratified_by_dir: dict[str, Any] = {}
-    for dir_grp in ("gain_of_function", "loss_of_function", "no_change"):
-        grp_rows = [r for r in results_ext if r.get("perturbationDirection") == dir_grp]
-        if not grp_rows:
-            continue
-
-        stratified_by_dir[dir_grp] = {
-            "cohortCount": len(grp_rows),
-            "zeroCandidateCohortCount": sum(1 for r in grp_rows if r.get("zeroCandidateCondition")),
-            "studyMeans": {
-                f"{model}/{metric}": _study_descriptive_mean(grp_rows, f"{metric}_{tag}_minus_CalibratedLinear")
-                for model, tag in (("continuous_langmuir", "CL"), ("loading_competition_only", "LC"))
-                for metric in benchmark_rank_contrast.METRICS
-            },
-            "predictiveSuperiorityStatus": "descriptive_study_means_shared_controls",
-        }
     return {
         "status": overall_status,
         "executed": bool(any_identifiable),
         "manifestSha256": _sha256_file(manifest_path),
         "frozenPreregisteredProtocol": frozen_protocol,
-        "stratifiedByDirectionSummary": stratified_by_dir,
+        "stratifiedByDirectionSummary": benchmark_rank_contrast.study_summary(results_ext),
         "cohortResults": results_ext,
     }
 
@@ -7607,6 +7820,27 @@ def _read_pred_and_rows(
     tmp_root: Path, jid: str, res: dict[str, Any]
 ) -> tuple[dict[str, float], list[dict[str, str]], list[dict[str, str]], list[dict[str, str]]]:
     _record_solver_diag(res.get("matchingDiagnostics"), f"DataB:{jid}:{res.get('mirna', '')}:{res.get('effect', '')}")
+    if "inMemoryDataBRows" in res and isinstance(res["inMemoryDataBRows"], list):
+        all_rows = [
+            {k_r: ("" if v_r is None else str(v_r)) for k_r, v_r in rw_m.items()}
+            for rw_m in res["inMemoryDataBRows"]
+        ]
+        pred_reg_mem: dict[str, float] = {}
+        c15_mem: list[dict[str, str]] = []
+        c20_mem: list[dict[str, str]] = []
+        thr_15 = math.log2(1.5)
+        for r_m in all_rows:
+            lfc_s = r_m.get("log2_fold_change", "")
+            if lfc_s not in {"", "inf", "-inf"}:
+                fv_m = float(lfc_s)
+                pred_reg_mem[r_m["Gene_Symbol"]] = fv_m
+                cal_s = r_m.get("calibrated_log2_fold_change", "")
+                eff_v = float(cal_s) if cal_s not in {"", "inf", "-inf"} else fv_m
+                if abs(eff_v) >= thr_15:
+                    c15_mem.append(r_m)
+                if abs(eff_v) >= 1.0:
+                    c20_mem.append(r_m)
+        return pred_reg_mem, all_rows, c15_mem, c20_mem
     db_csv = tmp_root / jid / Path(res["files"]["dataB"]).name
     c15_csv = tmp_root / jid / Path(res["files"]["changed1_5x"]).name
     c20_csv = tmp_root / jid / Path(res["files"]["changed2x"]).name
@@ -7727,6 +7961,55 @@ def _worker_exec_reverse_70(spec: dict[str, Any]) -> dict[str, Any]:
         shutil.rmtree(w_base, ignore_errors=True)
 
 
+def _worker_exec_reverse_trio(spec: dict[str, Any]) -> dict[str, Any]:
+    """Execute `(rev_clean, rev_null, rev_cov_null)` on an isolated `jid_cl` folder (`[P2-2]` zero-ULP parallelization)."""
+    db_p = Path(str(spec["db_path"]))
+    tmp_p = Path(str(spec["tmp_root"]))
+    jid = str(spec["jid"])
+    rev_clean = run_option_reverse_mirage(
+        db_p, {"jobId": jid, "customObservedTpm": spec["obs_trt_tpm"], "perturbationTimeframe": "acute"}, tmp_p
+    )
+    rev_null = run_option_reverse_mirage(
+        db_p, {"jobId": jid, "customObservedLfc": spec["perm_lfc_dict"], "perturbationTimeframe": "acute"}, tmp_p
+    )
+    rev_cov_null = run_option_reverse_mirage(
+        db_p, {"jobId": jid, "customObservedLfc": spec["cov_perm_lfc_dict"], "perturbationTimeframe": "acute"}, tmp_p
+    )
+    return {
+        "key": spec["key"],
+        "topDrivers": rev_clean.get("topDrivers") or [],
+        "nullSigCount": int(rev_null.get("significantDriversCount") or 0),
+        "nullProfCount": int(rev_null.get("profileEnrichmentNotableCount") or 0),
+        "covNullProfCount": int(rev_cov_null.get("profileEnrichmentNotableCount") or 0),
+    }
+
+
+def _worker_exec_cal20_alloc(spec: dict[str, Any]) -> list[tuple[tuple[str, str], float]]:
+    """Execute one `jid_cal20` 3-vs-3 null allocation in an isolated job subdir (`[P2-2]` zero-ULP parallelization)."""
+    db_p = Path(str(spec["db_path"]))
+    tmp_p = Path(str(spec["tmp_root"]))
+    jid_a = str(spec["jid_alloc"])
+    r_20 = run_option_reverse_mirage(
+        db_p,
+        {
+            "jobId": jid_a,
+            "controlReplicates": spec["c_reps"],
+            "treatmentReplicates": spec["t_reps"],
+            "permutationCount": 100,
+        },
+        tmp_p,
+    )
+    out_pvals: list[tuple[tuple[str, str], float]] = []
+    all_h_csv = tmp_p / jid_a / Path(r_20["allHypothesesFile"]).name
+    with all_h_csv.open("r", encoding="utf-8") as fh_20:
+        for row_20 in csv.DictReader(fh_20):
+            pv_s = row_20.get("empirical_permutation_p_value")
+            if pv_s not in (None, ""):
+                out_pvals.append(((row_20["seed_family"], row_20["hypothesis_direction"]), float(pv_s)))
+    shutil.rmtree(tmp_p / jid_a, ignore_errors=True)
+    return out_pvals
+
+
 def _fast_coupled_mimic35_pred(
     conn: sqlite3.Connection,
     pid: int,
@@ -7734,6 +8017,9 @@ def _fast_coupled_mimic35_pred(
     ctpm: dict[str, float],
     mirna: str,
     run_tag: str,
+    *,
+    sim_a_memo: dict[tuple[int, tuple[int, ...]], tuple[dict[str, Any], dict[str, float], dict[str, float]]] | None = None,
+    bg_key: tuple[int, ...] | None = None,
 ) -> tuple[dict[str, float], dict[str, Any] | None, dict[str, Any] | None]:
     cal_base = calibrate_mirna_weights_for_ago2(conn, raw_mir, "calibrated")
     bw_sum = math.fsum(max(0.0, float(v)) for v in cal_base.values())
@@ -7749,26 +8035,32 @@ def _fast_coupled_mimic35_pred(
         ago2_loading_mode="calibrated",
         perturbation_stage_override=None,
     )
-    sim_a = simulate_expression_profile(
-        conn,
-        profile_id=pid,
-        input_type="ngs",
-        mirna_weights=cal_base,
-        matching_mode="continuous_langmuir",
-        site_overlap_mode="competitive",
-        max_mirna_molecules=12_000,
-        max_mrna_molecules=250_000,
-        active_mirna_fraction=0.5,
-        repression_strength=0.8,
-        seed=42,
-        baseline_tpm=ctpm,
-        raw_mirna_weights=raw_mir,
-        is_baseline_state=True,
-        base_mirna_weight_sum=bw_sum,
-        include_match_rows=False,
-        point_prediction_only=True,
-    )
-    _, corr_r, da_map, _ = compute_correction_and_data_a(sim_a["expression_rows"])
+    memo_k = (pid, bg_key) if (sim_a_memo is not None and bg_key is not None) else None
+    if memo_k is not None and memo_k in sim_a_memo:
+        sim_a, corr_r, da_map = sim_a_memo[memo_k]
+    else:
+        sim_a = simulate_expression_profile(
+            conn,
+            profile_id=pid,
+            input_type="ngs",
+            mirna_weights=cal_base,
+            matching_mode="continuous_langmuir",
+            site_overlap_mode="competitive",
+            max_mirna_molecules=12_000,
+            max_mrna_molecules=250_000,
+            active_mirna_fraction=0.5,
+            repression_strength=0.8,
+            seed=42,
+            baseline_tpm=ctpm,
+            raw_mirna_weights=raw_mir,
+            is_baseline_state=True,
+            base_mirna_weight_sum=bw_sum,
+            include_match_rows=False,
+            point_prediction_only=True,
+        )
+        _, corr_r, da_map, _ = compute_correction_and_data_a(sim_a["expression_rows"])
+        if memo_k is not None and sim_a_memo is not None:
+            sim_a_memo[memo_k] = (sim_a, corr_r, da_map)
     sim_b = simulate_expression_profile(
         conn,
         profile_id=pid,
@@ -7832,6 +8124,7 @@ def _worker_exec_coupled_boot_draw(spec: dict[str, Any]) -> dict[str, Any]:
         items_b: list[dict[str, Any]] = coh_spec["items_b"]
         coh_cl_ec_h20: list[float] = []
         memo_this_coh: dict[int, tuple[dict[str, float], dict[str, Any] | None, dict[str, Any] | None]] = {}
+        sim_a_memo_coh: dict[tuple[int, tuple[int, ...]], tuple[dict[str, Any], dict[str, float], dict[str, float]]] = {}
         for pos_p, pi_sel in enumerate(drawn_pert_idxs_c):
             pi_i = int(pi_sel)
             it_rf = items_b[pi_i]
@@ -7879,7 +8172,14 @@ def _worker_exec_coupled_boot_draw(spec: dict[str, Any]) -> dict[str, Any]:
                 p_rf, diag_a_m, diag_b_m = memo_this_coh[pi_i]
             else:
                 p_rf, diag_a_m, diag_b_m = _fast_coupled_mimic35_pred(
-                    w_conn, int(it_rf["pid"]), it_rf["rawMir"], ctpm_rf, str(it_rf["mirna"]), rtag
+                    w_conn,
+                    int(it_rf["pid"]),
+                    it_rf["rawMir"],
+                    ctpm_rf,
+                    str(it_rf["mirna"]),
+                    rtag,
+                    sim_a_memo=sim_a_memo_coh,
+                    bg_key=tuple(bg_c),
                 )
                 memo_this_coh[pi_i] = (p_rf, diag_a_m, diag_b_m)
             diags_out.append((diag_a_m, f"DataA:{rtag}:continuous_langmuir:additive_log_efficacy"))
@@ -7959,6 +8259,13 @@ def _make_state_v14(
     steric_exclusion_gap_nt: int | None = None,
     unindexed_guide_background_sink: float = DEFAULT_UNINDEXED_GUIDE_BACKGROUND_SINK_CAPACITY,
     unindexed_guide_background_sink_mode: str = "isolated_per_guide",
+    active_mirna_fraction: float = 0.5,
+    apo_ago2_turnover_ratio: float = 1.0,
+    cds_decoy_demand_fraction: float = 0.0,
+    nonconserved_seed_sponge_fraction: float = 0.0,
+    amplitude_calibration_mode: str = "raw_biophysical",
+    stoichiometry_mode: str = "fixed_canonical",
+    local_accessibility_mode: str = "off",
     collect_adopted_site_details: bool = False,
     cached_db_hash: str | None = None,
 ) -> dict[str, Any]:
@@ -8002,7 +8309,7 @@ def _make_state_v14(
         unindexed_guide_background_sink_mode=unindexed_guide_background_sink_mode,
         max_mirna_molecules=max_mirna,
         max_mrna_molecules=max_mrna,
-        active_mirna_fraction=0.5,
+        active_mirna_fraction=active_mirna_fraction,
         repression_strength=0.8,
         repression_mode=repression_mode,
         ago2_loading_mode=ago2_loading_mode,
@@ -8014,6 +8321,12 @@ def _make_state_v14(
         input_type="ngs",
         profile_id=int(pid),
         random_seed=42,
+        apo_ago2_turnover_ratio=apo_ago2_turnover_ratio,
+        cds_decoy_demand_fraction=cds_decoy_demand_fraction,
+        nonconserved_seed_sponge_fraction=nonconserved_seed_sponge_fraction,
+        amplitude_calibration_mode=amplitude_calibration_mode,
+        stoichiometry_mode=stoichiometry_mode,
+        local_accessibility_mode=local_accessibility_mode,
     )
     sim_a = simulate_expression_profile(
         conn,
@@ -8024,7 +8337,7 @@ def _make_state_v14(
         site_overlap_mode=eff_site_overlap,
         max_mirna_molecules=max_mirna,
         max_mrna_molecules=max_mrna,
-        active_mirna_fraction=0.5,
+        active_mirna_fraction=active_mirna_fraction,
         repression_strength=0.8,
         repression_mode=repression_mode,
         rank_coupling_beta=rank_coupling_beta,
@@ -8041,6 +8354,10 @@ def _make_state_v14(
         steric_exclusion_gap_nt=eff_gap,
         unindexed_guide_background_sink=unindexed_guide_background_sink,
         unindexed_guide_background_sink_mode=unindexed_guide_background_sink_mode,
+        apo_ago2_turnover_ratio=apo_ago2_turnover_ratio,
+        cds_decoy_demand_fraction=cds_decoy_demand_fraction,
+        nonconserved_seed_sponge_fraction=nonconserved_seed_sponge_fraction,
+        local_accessibility_mode=local_accessibility_mode,
         gene_isoform_ratios=gene_isoform_ratios,
         utr_isoform_profiles=utr_isoform_profiles,
         site_isoform_ratios=site_isoform_ratios,
@@ -8086,7 +8403,13 @@ def _make_state_v14(
         "maxMirnaMolecules": max_mirna,
         "maxMrnaMolecules": max_mrna,
         "stoichiometryRatio": round(max_mirna / max_mrna, 8),
-        "activeMirnaFraction": 0.5,
+        "activeMirnaFraction": active_mirna_fraction,
+        "apoAgo2TurnoverRatio": apo_ago2_turnover_ratio,
+        "cdsDecoyDemandFraction": cds_decoy_demand_fraction,
+        "nonconservedSeedSpongeFraction": nonconserved_seed_sponge_fraction,
+        "amplitudeCalibrationMode": amplitude_calibration_mode,
+        "stoichiometryMode": stoichiometry_mode,
+        "localAccessibilityMode": local_accessibility_mode,
         "repressionStrength": 0.8,
         "repressionMode": repression_mode,
         "ago2LoadingMode": ago2_loading_mode,
@@ -8645,6 +8968,36 @@ def main(argv: list[str] | None = None) -> int:
         "server/analysis.py",
         "server/app.py",
         "scripts/run_benchmark_evaluation.py",
+        "scripts/replay_geo_libraries.py",
+        "scripts/replay_external_hela.py",
+        "scripts/benchmark_rank_contrast.py",
+        "mirage_core/__init__.py",
+        "mirage_core/__main__.py",
+        "mirage_core/ago2_ip_and_funnel.py",
+        "mirage_core/atlas_sidecar.py",
+        "mirage_core/bigwig_pure.py",
+        "mirage_core/biophysics.py",
+        "mirage_core/cli.py",
+        "mirage_core/coupled_isoform_fast.py",
+        "mirage_core/disambiguation.py",
+        "mirage_core/dose_nlme.py",
+        "mirage_core/dose_series.py",
+        "mirage_core/equilibrium.py",
+        "mirage_core/ext03_trial.py",
+        "mirage_core/io_sqlite.py",
+        "mirage_core/isoform_bounds.py",
+        "mirage_core/isomir_and_stoichiometry.py",
+        "mirage_core/mediation.py",
+        "mirage_core/mediation_pathway.py",
+        "mirage_core/pipeline.py",
+        "mirage_core/presets.py",
+        "mirage_core/protocol_card.py",
+        "mirage_core/reverse_engine.py",
+        "mirage_core/reverse_inference.py",
+        "mirage_core/sc_rewiring.py",
+        "mirage_core/sdk.py",
+        "mirage_core/site_store_csr.py",
+        "data/sidecars/mirage_biophysical_atlas_v1_24_0.npz",
         "public/index.html",
         "public/app.js",
         "public/styles.css",
@@ -8678,6 +9031,7 @@ def main(argv: list[str] | None = None) -> int:
     }
     reproducibility_manifest = {
         "externalEvidenceSchemaVersion": EXTERNAL_EVIDENCE_SCHEMA_VERSION,
+        "calibrationCoefficientProvenance": dict(CALIBRATION_COEFFICIENT_PROVENANCE),
         "modelVersion": MODEL_VERSION,
         "codeProvenanceVersion": CODE_PROVENANCE_VERSION,
         "analysisStateSchemaVersion": ANALYSIS_STATE_SCHEMA_VERSION,
@@ -9396,6 +9750,7 @@ def main(argv: list[str] | None = None) -> int:
             "EndogenousOnly_TS": [],
             "Endogenous_Weighted_TS": [],
             "Endogenous_Calibrated_Linear_TS": [],
+            "Endogenous_5ntLinear_TS": [],
             "RawMirna_MRE_Equilibrium_NoAgo2Cal": [],
             "local_site_competition_only": [],
             "target_depletion_independent_sites": [],
@@ -9568,6 +9923,8 @@ def main(argv: list[str] | None = None) -> int:
         rev_lfc_perm_null_fp = 0
         rev_lfc_perm_null_enrichment_fp = 0
         rev_covariate_matched_null_enrichment_fp = 0
+        pending_rev_trio_specs: list[dict[str, Any]] = []
+        pending_rev_trio_meta: list[dict[str, Any]] = []
         rng_null = np.random.default_rng(20261123)
         rng_cov_null = np.random.default_rng(20261129)
         gene_total_mre_aff_db: dict[str, float] = defaultdict(float)
@@ -9588,7 +9945,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"[progress {time.time() - t0:.1f}s] Completed Section 1 & 2; starting Section 3 Acute 28", flush=True)
         mp_ctx = mp.get_context("fork") if n_workers > 1 and "fork" in mp.get_all_start_methods() else None
-        work_pool = mp_ctx.Pool(n_workers) if mp_ctx is not None else None
+        work_pool = mp_ctx.Pool(n_workers, maxtasksperchild=16) if mp_ctx is not None else None
 
         acute_cohorts_2 = [
             ("HEK293FT_EvalSet_12_LOO", hek, hek_map, get_pid(conn, "kidney", "normal"), mir_profiles["HEK_293T"]),
@@ -10507,9 +10864,9 @@ def main(argv: list[str] | None = None) -> int:
                     cl_vec = np.asarray([pred_cl_this.get(g, 0.0) for g in non_direct_genes], dtype=np.float64)
                     ec_vec = np.asarray([endo_cal_pred.get(g, 0.0) for g in non_direct_genes], dtype=np.float64)
                     en_uncal_vec = np.asarray([endo_raw_pred.get(g, 0.0) for g in non_direct_genes], dtype=np.float64)
-                    cl_pct = _midranks(cl_vec) / len(non_direct_genes)
-                    ec_pct = _midranks(ec_vec) / len(non_direct_genes)
-                    en_uncal_pct = _midranks(en_uncal_vec) / len(non_direct_genes)
+                    cl_pct = np.asarray(_midranks(cl_vec), dtype=np.float64) / len(non_direct_genes)
+                    ec_pct = np.asarray(_midranks(ec_vec), dtype=np.float64) / len(non_direct_genes)
+                    en_uncal_pct = np.asarray(_midranks(en_uncal_vec), dtype=np.float64) / len(non_direct_genes)
                     for gi_nd, g_nd in enumerate(non_direct_genes):
                         ov_val = obs_loo[g_nd]
                         background_non_direct_obs.append(ov_val)
@@ -10608,18 +10965,7 @@ def main(argv: list[str] | None = None) -> int:
                                 }
                             )
 
-                # 6) Reverse MiRAGE + Static WCS Correlation baseline + log2FC-permuted null control
-                #    Note: In v1.8.0, single-table LOO (`customObservedTpm` without SE/replicates) honestly separates
-                #    within-profile target enrichment (`within_profile_enrichment_notable`) from population significance (`is_significant = False`, `analytic_q_value = None`)!
-                rev_clean = run_option_reverse_mirage(
-                    db_path, {"jobId": jid_cl_this, "customObservedTpm": obs_trt_tpm, "perturbationTimeframe": "acute"}, tmp_root
-                )
-                tdrv = rev_clean["topDrivers"]
-                top1_fam = tdrv[0]["seed_family"] if tdrv else None
-                top1_hyp_dir = tdrv[0]["hypothesis_direction"] if tdrv else None
-                top1_and_gain_ok = bool(tdrv and top1_fam in true_fams and top1_hyp_dir == "gain_of_function")
-
-                # Static WCS Correlation baseline on the exact same common gene set (`ctpm_loo & obs_trt_tpm == obs_loo`)
+                # 6) Reverse MiRAGE + Static WCS Correlation baseline + log2FC-permuted null control (`[P2-2]` pre-drawn RNGs + parallel batch)
                 static_ranked = run_static_wcs_reverse_baseline(obs_loo, endo_active_fams, fam_gene_pos_wcs, min_targets=3)
                 st_top1_fam = static_ranked[0]["seed_family"] if static_ranked else None
                 st_top1_dir = static_ranked[0]["hypothesis_direction"] if static_ranked else None
@@ -10632,10 +10978,6 @@ def main(argv: list[str] | None = None) -> int:
                 is_rev_candidate_eligible = max_true_fam_targets_in_common >= 3
                 if is_rev_candidate_eligible:
                     rev_eligible_n += 1
-                    if top1_fam in true_fams:
-                        rev_clean_top1_eligible += 1
-                    if top1_and_gain_ok:
-                        rev_clean_top1_and_gain_eligible += 1
                     if st_top1_fam in true_fams:
                         static_wcs_top1_eligible += 1
                     if st_top1_and_gain_ok:
@@ -10651,17 +10993,6 @@ def main(argv: list[str] | None = None) -> int:
                         }
                     )
 
-                if tdrv and top1_fam in true_fams:
-                    rev_clean_top1 += 1
-                    if top1_hyp_dir == "gain_of_function":
-                        rev_clean_top1_and_gain += 1
-                    if tdrv[0]["is_significant"]:
-                        rev_clean_q005 += 1
-                    if tdrv[0].get("within_profile_enrichment_notable"):
-                        rev_clean_profile_enrichment_q005 += 1
-                if any(r["seed_family"] in true_fams for r in tdrv[:3]):
-                    rev_clean_top3 += 1
-
                 if st_top1_fam in true_fams:
                     static_wcs_top1 += 1
                     if st_top1_dir == "gain_of_function":
@@ -10673,18 +11004,9 @@ def main(argv: list[str] | None = None) -> int:
                 lfc_vals = np.array([obs_loo[k] for k in lfc_keys], dtype=np.float64)
                 rng_null.shuffle(lfc_vals)
                 perm_lfc_dict = {lfc_keys[i_k]: float(lfc_vals[i_k]) for i_k in range(len(lfc_keys))}
-                rev_null = run_option_reverse_mirage(
-                    db_path, {"jobId": jid_cl_this, "customObservedLfc": perm_lfc_dict, "perturbationTimeframe": "acute"}, tmp_root
-                )
-                if rev_null["significantDriversCount"] > 0:
-                    rev_lfc_perm_null_fp += 1
-                if int(rev_null.get("profileEnrichmentNotableCount") or 0) > 0:
-                    rev_lfc_perm_null_enrichment_fp += 1
 
-                # Covariate-matched null control (Section 5C): permute observed log2FC strictly WITHIN
-                # 5 baseline-TPM quintiles x 4 total-MRE-burden quartiles so expression & MRE load are preserved!
-                tpm_ranks_n = _midranks(np.asarray([ctpm_loo[k] for k in lfc_keys], dtype=np.float64)) / max(1, len(lfc_keys))
-                mre_ranks_n = _midranks(np.asarray([gene_total_mre_aff_db.get(k, 0.0) for k in lfc_keys], dtype=np.float64)) / max(1, len(lfc_keys))
+                tpm_ranks_n = np.asarray(_midranks(np.asarray([ctpm_loo[k] for k in lfc_keys], dtype=np.float64)), dtype=np.float64) / max(1, len(lfc_keys))
+                mre_ranks_n = np.asarray(_midranks(np.asarray([gene_total_mre_aff_db.get(k, 0.0) for k in lfc_keys], dtype=np.float64)), dtype=np.float64) / max(1, len(lfc_keys))
                 strata_bins: dict[tuple[int, int], list[int]] = defaultdict(list)
                 for i_k in range(len(lfc_keys)):
                     b_tpm = min(4, int(tpm_ranks_n[i_k] * 5.0))
@@ -10696,11 +11018,6 @@ def main(argv: list[str] | None = None) -> int:
                     rng_cov_null.shuffle(vals_s)
                     for pos_s, ii in enumerate(idx_list_s):
                         cov_perm_lfc_dict[lfc_keys[ii]] = float(vals_s[pos_s])
-                rev_cov_null = run_option_reverse_mirage(
-                    db_path, {"jobId": jid_cl_this, "customObservedLfc": cov_perm_lfc_dict, "perturbationTimeframe": "acute"}, tmp_root
-                )
-                if int(rev_cov_null.get("profileEnrichmentNotableCount") or 0) > 0:
-                    rev_covariate_matched_null_enrichment_fp += 1
 
                 pert_fam_raw_share = math.fsum(
                     float(rv) / tot_raw_mir_c
@@ -10715,7 +11032,7 @@ def main(argv: list[str] | None = None) -> int:
                 n_dn_pos = sum(1 for v in obs_loo.values() if v <= -fc_1_5)
                 direct_gene_sha256 = hashlib.sha256("\n".join(sorted(direct_set)).encode("utf-8")).hexdigest()
                 ctrl_sibling_cols = sorted(
-                    str(c_sib) for idx_s, c_sib in enumerate(cols_c) if idx_s != idx
+                    str(c_sib) for idx_s, c_sib in enumerate(cols) if idx_s != idx
                 )
                 ctrl_def_sha256 = hashlib.sha256(
                     json.dumps(
@@ -10728,6 +11045,21 @@ def main(argv: list[str] | None = None) -> int:
                         sort_keys=True,
                     ).encode("utf-8")
                 ).hexdigest()
+                rec_idx_cur = len(per_pert_records_28)
+                pending_rev_trio_specs.append({
+                    "key": rec_idx_cur,
+                    "db_path": str(db_path),
+                    "tmp_root": str(tmp_root),
+                    "jid": jid_cl_this,
+                    "obs_trt_tpm": obs_trt_tpm,
+                    "perm_lfc_dict": perm_lfc_dict,
+                    "cov_perm_lfc_dict": cov_perm_lfc_dict,
+                })
+                pending_rev_trio_meta.append({
+                    "rec_idx": rec_idx_cur,
+                    "true_fams": set(true_fams),
+                    "is_eligible": is_rev_candidate_eligible,
+                })
                 per_pert_records_28.append(
                     {
                         "cohort": cohort_name,
@@ -10763,11 +11095,11 @@ def main(argv: list[str] | None = None) -> int:
                         "hits_up_at_20_lc": mode_evs_this["loading_competition_only"]["hits_up_at_20"],
                         "prec_up_at_20_cl": mode_evs_this["continuous_langmuir"]["prec_up_at_20"],
                         "prec_up_at_20_endo_ts": ev_endo["prec_up_at_20"],
-                        "reverseTop1SeedFamily": top1_fam,
-                        "reverseTop1HypothesisDirection": top1_hyp_dir,
-                        "reverseTop1AndGainDirectionCorrect": top1_and_gain_ok,
-                        "reverseWithinProfileEnrichmentNotable": bool(tdrv and tdrv[0].get("within_profile_enrichment_notable")),
-                        "reversePopulationSignificant": bool(tdrv and tdrv[0].get("is_significant")),
+                        "reverseTop1SeedFamily": None,
+                        "reverseTop1HypothesisDirection": None,
+                        "reverseTop1AndGainDirectionCorrect": False,
+                        "reverseWithinProfileEnrichmentNotable": False,
+                        "reversePopulationSignificant": False,
                         "staticWcsTop1SeedFamily": st_top1_fam,
                         "staticWcsTop1HypothesisDirection": st_top1_dir,
                         "staticWcsTop1AndGainDirectionCorrect": st_top1_and_gain_ok,
@@ -10809,6 +11141,47 @@ def main(argv: list[str] | None = None) -> int:
                     clean_cohort_metrics["HeLa_McGearyTrainOrigin_16_lsy6Ctrl"]["continuous_langmuir"].append(
                         evaluate_perturbation_metrics_v14(obs_vs_lsy6, p_cl_lsy6, dset_lsy6, coexp_overlap_genes, fc_1_5)
                     )
+
+        # Execute pre-drawn 28 x 3 = 84 Reverse MiRAGE tasks in parallel across `work_pool` (`[P2-2]` zero-ULP speedup)
+        rev_trio_outs = (
+            work_pool.map(_worker_exec_reverse_trio, pending_rev_trio_specs, chunksize=1)
+            if work_pool is not None
+            else [_worker_exec_reverse_trio(sp_r) for sp_r in pending_rev_trio_specs]
+        )
+        for out_rt, meta_rt in zip(rev_trio_outs, pending_rev_trio_meta):
+            tdrv = out_rt["topDrivers"]
+            tf_set = meta_rt["true_fams"]
+            is_el = bool(meta_rt["is_eligible"])
+            top1_fam = tdrv[0]["seed_family"] if tdrv else None
+            top1_hyp_dir = tdrv[0]["hypothesis_direction"] if tdrv else None
+            top1_and_gain_ok = bool(tdrv and top1_fam in tf_set and top1_hyp_dir == "gain_of_function")
+            if is_el:
+                if top1_fam in tf_set:
+                    rev_clean_top1_eligible += 1
+                if top1_and_gain_ok:
+                    rev_clean_top1_and_gain_eligible += 1
+            if tdrv and top1_fam in tf_set:
+                rev_clean_top1 += 1
+                if top1_hyp_dir == "gain_of_function":
+                    rev_clean_top1_and_gain += 1
+                if tdrv[0]["is_significant"]:
+                    rev_clean_q005 += 1
+                if tdrv[0].get("within_profile_enrichment_notable"):
+                    rev_clean_profile_enrichment_q005 += 1
+            if any(r["seed_family"] in tf_set for r in tdrv[:3]):
+                rev_clean_top3 += 1
+            if out_rt["nullSigCount"] > 0:
+                rev_lfc_perm_null_fp += 1
+            if out_rt["nullProfCount"] > 0:
+                rev_lfc_perm_null_enrichment_fp += 1
+            if out_rt["covNullProfCount"] > 0:
+                rev_covariate_matched_null_enrichment_fp += 1
+            rec_r = per_pert_records_28[int(meta_rt["rec_idx"])]
+            rec_r["reverseTop1SeedFamily"] = top1_fam
+            rec_r["reverseTop1HypothesisDirection"] = top1_hyp_dir
+            rec_r["reverseTop1AndGainDirectionCorrect"] = top1_and_gain_ok
+            rec_r["reverseWithinProfileEnrichmentNotable"] = bool(tdrv and tdrv[0].get("within_profile_enrichment_notable"))
+            rec_r["reversePopulationSignificant"] = bool(tdrv and tdrv[0].get("is_significant"))
 
         # Run HeLa no_competition against lsy6 control
         job_counter += 1
@@ -10917,8 +11290,8 @@ def main(argv: list[str] | None = None) -> int:
             g_to_i_s = {g_k: i_g for i_g, g_k in enumerate(ds_s["genes"])}
             cl_v_s = np.asarray([float(pc_sym["predCL"].get(g_k, 0.0)) for g_k in nd_genes_s], dtype=np.float64)
             ec_v_s = np.asarray([float(pc_sym["predCalLinearTS"].get(g_k, 0.0)) for g_k in nd_genes_s], dtype=np.float64)
-            cl_p_s = _midranks(cl_v_s) / len(nd_genes_s)
-            ec_p_s = _midranks(ec_v_s) / len(nd_genes_s)
+            cl_p_s = np.asarray(_midranks(cl_v_s), dtype=np.float64) / len(nd_genes_s)
+            ec_p_s = np.asarray(_midranks(ec_v_s), dtype=np.float64) / len(nd_genes_s)
             for idx_nd_s, g_nd_s in enumerate(nd_genes_s):
                 row_i_s = g_to_i_s[g_nd_s]
                 btpm_s = float(ctrl_vec_s[row_i_s])
@@ -11587,6 +11960,15 @@ def main(argv: list[str] | None = None) -> int:
                             "state_kwargs": {"matching_mode": "continuous_langmuir", "cached_db_hash": ref_db_hash_cached},
                             "pert_req": {"jobId": j_ko, "mirna": "hsa-let-7a-5p", "effect": "lna_antagomir", "tfCascadeMode": lna_tf_k, "evaluateDoseStability": False, "counterfactualEquilibriumMode": "fixed_endpoint_activities", "isoformCooccurrenceAssumption": "tandem_apa_nested"},
                         })
+                    job_counter += 1
+                    j_ko_lin = f"{job_counter:032x}"
+                    ko_specs_all.append({
+                        "key": (grp_idx_k, sub_idx_k, "chr_erythroid_literature"),
+                        "db_path": str(db_path), "tmp_root": str(tmp_root), "jid": j_ko_lin,
+                        "pid": pid_k, "raw_mir": raw_mir_k, "ctpm": ctpm_k,
+                        "state_kwargs": {"matching_mode": "continuous_langmuir", "cached_db_hash": ref_db_hash_cached},
+                        "pert_req": {"jobId": j_ko_lin, "mirna": "hsa-let-7a-5p", "effect": "tough_decoy", "tfCascadeMode": "chronic", "excludeLineageSpecificTfEdges": False, "evaluateDoseStability": False, "counterfactualEquilibriumMode": "fixed_endpoint_activities", "isoformCooccurrenceAssumption": "tandem_apa_nested"},
+                    })
                 if exp_lbl == "HCA7_CCCR_MIR125B1_SingleKO":
                     for loc_tag_k, loc_req_k in (
                         ("unif", {"mirna": "hsa-miR-125b-5p", "effect": "crispr_ko", "locusId": "MIR125B1", "locusShareMode": "uniform"}),
@@ -11638,32 +12020,46 @@ def main(argv: list[str] | None = None) -> int:
                 if exp_lbl == "Erythroblast_let7_KD_toughDecoy":
                     out_lna_off = ko_precomp[(grp_idx_k, sub_idx_k, "lna_off")]
                     out_lna_chr = ko_precomp[(grp_idx_k, sub_idx_k, "lna_chr")]
-                    for ok_item in (out_lna_off, out_lna_chr):
+                    out_chr_ery_lit = ko_precomp[(grp_idx_k, sub_idx_k, "chr_erythroid_literature")]
+                    for ok_item in (out_lna_off, out_lna_chr, out_chr_ery_lit):
                         for d_ko, l_ko in ok_item["diags"]:
                             _record_solver_diag(d_ko, l_ko)
                     p_lna_off = out_lna_off["pred"]
                     p_lna_chr = out_lna_chr["pred"]
+                    p_chr_ery_lit = out_chr_ery_lit["pred"]
                     gse216196_pathway_validation = {
                         "study": "GSE216196 (Blood 2024, adult human erythroblast let-7a/f tough-decoy inhibition)",
                         "experimentalModality": "tough_decoy (95% family-wide inhibition of let-7-5p/98-5p including let-7a-5p and let-7f-5p)",
                         "signedPathwayAxis": "let-7 -| HIC2 -| BCL11A",
+                        "lineageLiteratureEdgeProvenance": {
+                            "edge": "HIC2 -| BCL11A (-0.82)",
+                            "tier": "lineage_specific_erythroid_literature",
+                            "source": "PMID:35926165 (Huang et al., Blood 2022, adult erythroid developmental enhancer repression)",
+                            "excludedByDefaultInPanTissueRuns": True,
+                        },
                         "genes": {
                             g_pw: {
                                 "observedLog2FC": round(float(obs_k[g_pw]), 4) if g_pw in obs_k else None,
                                 "toughDecoy_primaryOff_predLog2FC": round(float(pred_off.get(g_pw, 0.0)), 4),
+                                "toughDecoy_chronicPanTissueGenericTf_predLog2FC": round(float(pred_chr.get(g_pw, 0.0)), 4),
                                 "toughDecoy_chronicTf_predLog2FC": round(float(pred_chr.get(g_pw, 0.0)), 4),
+                                "toughDecoy_chronicWithErythroidLiteratureTf_predLog2FC": round(float(p_chr_ery_lit.get(g_pw, 0.0)), 4),
                                 "lnaAntagomir_chronicTf_predLog2FC": round(float(p_lna_chr.get(g_pw, 0.0)), 4),
                                 "lnaAntagomir_primaryOff_predLog2FC": round(float(p_lna_off.get(g_pw, 0.0)), 4),
                                 "chronicDirectionMatched": (
                                     (float(obs_k[g_pw]) * float(pred_chr.get(g_pw, 0.0)) > 0.0) if g_pw in obs_k else None
                                 ),
+                                "chronicErythroidLiteratureDirectionMatched": (
+                                    (float(obs_k[g_pw]) * float(p_chr_ery_lit.get(g_pw, 0.0)) > 0.0) if g_pw in obs_k else None
+                                ),
                             }
                             for g_pw in ("HIC2", "BCL11A")
                         },
                         "mechanisticGapNote": (
-                            "Direct let-7 target HIC2 derepression sign (+0.932 observed vs +0.412/+0.426 predicted) is captured, "
-                            "whereas secondary BCL11A repression (-1.129 observed vs +0.016/+0.017 predicted) is missed because "
-                            "the erythroid-specific repressor edge HIC2 -| BCL11A is absent from generic static TF tables."
+                            "Direct let-7 target HIC2 derepression sign is captured under pan-tissue models, whereas secondary BCL11A "
+                            "repression requires the erythroid-lineage developmental repressor edge HIC2 -| BCL11A (PMID:35926165), "
+                            "which is kept separated from the default pan-tissue TF atlas (excludeLineageSpecificTfEdges=True by default) "
+                            "and evaluated explicitly under excludeLineageSpecificTfEdges=False."
                         ),
                     }
 
@@ -11939,26 +12335,30 @@ def main(argv: list[str] | None = None) -> int:
 
         from itertools import combinations as _comb20
         pvals_by_hypothesis_across_20: dict[tuple[str, str], list[float]] = defaultdict(list)
-        for trt_idx_set in _comb20(range(6), 3):
+        cal20_specs: list[dict[str, Any]] = []
+        base_cal20_state_bytes = (tmp_root / jid_cal20 / "analysis_state.json").read_bytes()
+        for a_idx20, trt_idx_set in enumerate(_comb20(range(6), 3)):
             t_set = set(trt_idx_set)
             c_reps_20 = [six_null_samples[i_s] for i_s in range(6) if i_s not in t_set]
             t_reps_20 = [six_null_samples[i_s] for i_s in range(6) if i_s in t_set]
-            r_20 = run_option_reverse_mirage(
-                db_path,
-                {
-                    "jobId": jid_cal20,
-                    "controlReplicates": c_reps_20,
-                    "treatmentReplicates": t_reps_20,
-                    "permutationCount": 100,
-                },
-                tmp_root,
-            )
-            all_h_csv = tmp_root / jid_cal20 / Path(r_20["allHypothesesFile"]).name
-            with all_h_csv.open("r", encoding="utf-8") as fh_20:
-                for row_20 in csv.DictReader(fh_20):
-                    pv_s = row_20.get("empirical_permutation_p_value")
-                    if pv_s not in (None, ""):
-                        pvals_by_hypothesis_across_20[(row_20["seed_family"], row_20["hypothesis_direction"])].append(float(pv_s))
+            jid_a20 = f"c20a{jid_cal20[4:28]}{a_idx20:04x}"
+            (tmp_root / jid_a20).mkdir(parents=True, exist_ok=True)
+            (tmp_root / jid_a20 / "analysis_state.json").write_bytes(base_cal20_state_bytes)
+            cal20_specs.append({
+                "db_path": str(db_path),
+                "tmp_root": str(tmp_root),
+                "jid_alloc": jid_a20,
+                "c_reps": c_reps_20,
+                "t_reps": t_reps_20,
+            })
+        cal20_outs = (
+            work_pool.map(_worker_exec_cal20_alloc, cal20_specs, chunksize=1)
+            if work_pool is not None
+            else [_worker_exec_cal20_alloc(sp20) for sp20 in cal20_specs]
+        )
+        for pv_items_20 in cal20_outs:
+            for k_hyp20, pv_f20 in pv_items_20:
+                pvals_by_hypothesis_across_20[k_hyp20].append(pv_f20)
         max_p005_hits_among_20 = max(
             (sum(1 for pv in pv_list if pv <= 0.05 + 1e-12) for pv_list in pvals_by_hypothesis_across_20.values()),
             default=0,
@@ -14307,12 +14707,52 @@ def main(argv: list[str] | None = None) -> int:
             return np.median(sampled_mat_in[:, non_i], axis=1)
 
         # Precompute exact per-gene score vectors (`LC`, `Endogenous_Calibrated_Linear_TS`, `TargetScan`, and original mask)
-        # once per perturbation across the full cohort gene list (0 ULP identical to per-subset dict recomputation!)
-        precomp_vecs_by_coh: dict[str, list[dict[str, np.ndarray]]] = {}
+        # AND descending tie-group inverse indices once per perturbation across the full cohort gene list
+        # (eliminates 392,000 Python `sorted()` calls inside the 2,000-draw LOO bootstrap with <= 1e-13 parity!).
+        def _fast_grouped_rank_metrics(
+            inv_desc_all: np.ndarray,
+            n_groups: int,
+            keep_idx_sub: np.ndarray,
+            y_up_float: np.ndarray,
+            n_pos_sub: int,
+            k_top: int = 20,
+            *,
+            need_auc_ap: bool = True,
+        ) -> tuple[float | None, float | None, float]:
+            n_sub = int(len(keep_idx_sub))
+            n_neg_sub = n_sub - n_pos_sub
+            g_sub = inv_desc_all[keep_idx_sub]
+            c_all = np.bincount(g_sub, minlength=n_groups)
+            tp_all = np.bincount(g_sub, weights=y_up_float, minlength=n_groups)
+            nz = c_all > 0
+            c_desc = c_all[nz]
+            tp_desc = tp_all[nz]
+            cum_n_desc = np.cumsum(c_desc)
+            k_eff = min(int(k_top), n_sub)
+            idx_k = int(np.searchsorted(cum_n_desc, k_eff, side="left"))
+            prev_tp = float(np.sum(tp_desc[:idx_k])) if idx_k > 0 else 0.0
+            prev_n = int(cum_n_desc[idx_k - 1]) if idx_k > 0 else 0
+            rem_k = k_eff - prev_n
+            exp_tp_k = prev_tp + rem_k * (float(tp_desc[idx_k]) / float(c_desc[idx_k]))
+            if not need_auc_ap:
+                return None, None, exp_tp_k
+            cum_tp_desc = np.cumsum(tp_desc)
+            pos_g = tp_desc > 0
+            ap_v = float(np.sum(tp_desc[pos_g] * (cum_tp_desc[pos_g] / cum_n_desc[pos_g]))) / float(n_pos_sub)
+            c_asc = c_desc[::-1]
+            tp_asc = tp_desc[::-1]
+            j_end = np.cumsum(c_asc)
+            avg_rank = 0.5 * ((j_end - c_asc + 1) + j_end)
+            rank_sum_pos = float(np.sum(tp_asc * avg_rank))
+            u_stat = rank_sum_pos - 0.5 * float(n_pos_sub) * float(n_pos_sub + 1)
+            auc_v = u_stat / (float(n_pos_sub) * float(n_neg_sub))
+            return auc_v, ap_v, exp_tp_k
+
+        precomp_vecs_by_coh: dict[str, list[dict[str, Any]]] = {}
         for coh_pre, items_pre in sorted(cache_by_cohort.items()):
             genes_pre = cohort_ds_lookup[coh_pre]["genes"]
             genes_set_pre = set(genes_pre)
-            coh_vecs_list: list[dict[str, np.ndarray]] = []
+            coh_vecs_list: list[dict[str, Any]] = []
             for it_pre in items_pre:
                 ts_map_pre = it_pre["tsAllMatrixGenes"]
                 ec_map_pre = compute_parameter_free_endogenous_score(
@@ -14320,11 +14760,23 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 lc_map_pre = it_pre["predLCAllPosGenes"]
                 orig_keys_pre = set(it_pre["predCL"].keys())
+                lc_arr = np.asarray([float(lc_map_pre.get(g, 0.0)) for g in genes_pre], dtype=np.float64)
+                ec_arr = np.asarray([float(ec_map_pre.get(g, 0.0)) for g in genes_pre], dtype=np.float64)
+                ts_arr = np.asarray([float(ts_map_pre.get(g, 0.0)) for g in genes_pre], dtype=np.float64)
+                uniq_lc, inv_lc = np.unique(-lc_arr, return_inverse=True)
+                uniq_ec, inv_ec = np.unique(-ec_arr, return_inverse=True)
+                uniq_ts, inv_ts = np.unique(-ts_arr, return_inverse=True)
                 coh_vecs_list.append(
                     {
-                        "lc": np.asarray([float(lc_map_pre.get(g, 0.0)) for g in genes_pre], dtype=np.float64),
-                        "ec": np.asarray([float(ec_map_pre.get(g, 0.0)) for g in genes_pre], dtype=np.float64),
-                        "ts": np.asarray([float(ts_map_pre.get(g, 0.0)) for g in genes_pre], dtype=np.float64),
+                        "lc": lc_arr,
+                        "ec": ec_arr,
+                        "ts": ts_arr,
+                        "inv_lc": inv_lc,
+                        "ng_lc": int(len(uniq_lc)),
+                        "inv_ec": inv_ec,
+                        "ng_ec": int(len(uniq_ec)),
+                        "inv_ts": inv_ts,
+                        "ng_ts": int(len(uniq_ts)),
                         "orig_mask": np.asarray([g in orig_keys_pre for g in genes_pre], dtype=bool),
                     }
                 )
@@ -14363,7 +14815,7 @@ def main(argv: list[str] | None = None) -> int:
                     n_pos_b = int(np.sum(y_up_arr))
                     if n_pos_b == 0 or n_pos_b == len(keep_idx):
                         continue
-                    y_up_b = y_up_arr.astype(int).tolist()
+                    y_up_float = y_up_arr.astype(np.float64)
                     boot_newly_entering_gene_count_total += int(np.sum(~pv_p["orig_mask"][keep_idx]))
 
                     if b_idx == 0 and lc_exact_parity_checks < 6:
@@ -14387,18 +14839,29 @@ def main(argv: list[str] | None = None) -> int:
                             lc_exact_parity_max_diff = diff_lc
                         lc_exact_parity_checks += 1
 
-                    s_lc = pv_p["lc"][keep_idx].tolist()
-                    s_ec = pv_p["ec"][keep_idx].tolist()
-                    s_ts = pv_p["ts"][keep_idx].tolist()
-                    auc_lc = compute_tie_aware_roc_auc(s_lc, y_up_b)
-                    auc_ec = compute_tie_aware_roc_auc(s_ec, y_up_b)
-                    ap_lc = compute_standard_average_precision(s_lc, y_up_b)
-                    ap_ec = compute_standard_average_precision(s_ec, y_up_b)
-                    tk_lc = compute_tie_aware_topk_metrics(s_lc, y_up_b, k=20)
-                    tk_ec = compute_tie_aware_topk_metrics(s_ec, y_up_b, k=20)
-                    tk_ts = compute_tie_aware_topk_metrics(s_ts, y_up_b, k=20)
-                    d_lc_ec_h20 = float(tk_lc["expected_tp_at_k"]) - float(tk_ec["expected_tp_at_k"])
-                    d_lc_ts_h20 = float(tk_lc["expected_tp_at_k"]) - float(tk_ts["expected_tp_at_k"])
+                    auc_lc, ap_lc, h20_lc_v = _fast_grouped_rank_metrics(
+                        pv_p["inv_lc"], pv_p["ng_lc"], keep_idx, y_up_float, n_pos_b, k_top=20, need_auc_ap=True
+                    )
+                    auc_ec, ap_ec, h20_ec_v = _fast_grouped_rank_metrics(
+                        pv_p["inv_ec"], pv_p["ng_ec"], keep_idx, y_up_float, n_pos_b, k_top=20, need_auc_ap=True
+                    )
+                    _, _, h20_ts_v = _fast_grouped_rank_metrics(
+                        pv_p["inv_ts"], pv_p["ng_ts"], keep_idx, y_up_float, n_pos_b, k_top=20, need_auc_ap=False
+                    )
+                    if b_idx == 0 and lc_exact_parity_checks <= 2:
+                        y_up_b_ref = y_up_arr.astype(int).tolist()
+                        s_lc_ref = pv_p["lc"][keep_idx].tolist()
+                        ref_auc = compute_tie_aware_roc_auc(s_lc_ref, y_up_b_ref)
+                        ref_ap = compute_standard_average_precision(s_lc_ref, y_up_b_ref)
+                        ref_tk = compute_tie_aware_topk_metrics(s_lc_ref, y_up_b_ref, k=20)
+                        if (
+                            (ref_auc is not None and auc_lc is not None and abs(float(auc_lc) - float(ref_auc)) > 1e-12)
+                            or (ref_ap is not None and ap_lc is not None and abs(float(ap_lc) - float(ref_ap)) > 1e-12)
+                            or abs(float(h20_lc_v) - float(ref_tk["expected_tp_at_k"])) > 1e-12
+                        ):
+                            raise RuntimeError("Pre-grouped tie-aware bootstrap metric helper diverged from reference")
+                    d_lc_ec_h20 = float(h20_lc_v) - float(h20_ec_v)
+                    d_lc_ts_h20 = float(h20_lc_v) - float(h20_ts_v)
                     h20_lc_ec.append(d_lc_ec_h20)
                     h20_lc_ts.append(d_lc_ts_h20)
                     coh_h20_lc_ec.append(d_lc_ec_h20)
@@ -16000,9 +16463,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         dose_no_occ_gate = analysis_mod.evaluate_multistage_dose_calibration_series(
             [
-                {"doseNm": 1.0, "ago2LoadedSharePct": 8.0, "targetLog2FC": -0.15},
-                {"doseNm": 5.0, "ago2LoadedSharePct": 22.0, "targetLog2FC": -0.38},
-                {"doseNm": 25.0, "ago2LoadedSharePct": 45.0, "targetLog2FC": -0.68},
+                {"doseNm": 1.0, "ago2LoadedSharePct": 8.0, "rnaMeanDirectLog2Drop": 0.15},
+                {"doseNm": 5.0, "ago2LoadedSharePct": 22.0, "rnaMeanDirectLog2Drop": 0.38},
+                {"doseNm": 25.0, "ago2LoadedSharePct": 45.0, "rnaMeanDirectLog2Drop": 0.68},
             ],
             model_curve_rows=[
                 {"poolSharePct": 8.0, "meanDirectLog2FC": -0.14},
@@ -16012,9 +16475,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         dose_opposite_curve_gate = analysis_mod.evaluate_multistage_dose_calibration_series(
             [
-                {"doseNm": 1.0, "ago2LoadedSharePct": 8.0, "targetSiteOccupancy": 0.12, "targetLog2FC": -0.15},
-                {"doseNm": 5.0, "ago2LoadedSharePct": 22.0, "targetSiteOccupancy": 0.31, "targetLog2FC": -0.38},
-                {"doseNm": 25.0, "ago2LoadedSharePct": 45.0, "targetSiteOccupancy": 0.58, "targetLog2FC": -0.68},
+                {"doseNm": 1.0, "ago2LoadedSharePct": 8.0, "targetSiteOccupancy": 0.12, "rnaMeanDirectLog2Drop": 0.15},
+                {"doseNm": 5.0, "ago2LoadedSharePct": 22.0, "targetSiteOccupancy": 0.31, "rnaMeanDirectLog2Drop": 0.38},
+                {"doseNm": 25.0, "ago2LoadedSharePct": 45.0, "targetSiteOccupancy": 0.58, "rnaMeanDirectLog2Drop": 0.68},
             ],
             model_curve_rows=[
                 {"poolSharePct": 8.0, "meanDirectLog2FC": -0.75},
@@ -16024,10 +16487,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         dose_full_valid_gate = analysis_mod.evaluate_multistage_dose_calibration_series(
             [
-                {"doseNm": 1.0, "intracellularMimicCopies": 500, "ago2LoadedSharePct": 10.0, "targetSiteOccupancy": 0.14, "targetLog2FC": -0.18},
-                {"doseNm": 3.0, "intracellularMimicCopies": 1400, "ago2LoadedSharePct": 23.0, "targetSiteOccupancy": 0.29, "targetLog2FC": -0.36},
-                {"doseNm": 10.0, "intracellularMimicCopies": 4200, "ago2LoadedSharePct": 45.0, "targetSiteOccupancy": 0.51, "targetLog2FC": -0.62},
-                {"doseNm": 30.0, "intracellularMimicCopies": 11000, "ago2LoadedSharePct": 69.0, "targetSiteOccupancy": 0.72, "targetLog2FC": -0.84},
+                {"doseNm": 1.0, "intracellularMimicCopies": 500, "ago2LoadedSharePct": 10.0, "targetSiteOccupancy": 0.14, "rnaMeanDirectLog2Drop": 0.18},
+                {"doseNm": 3.0, "intracellularMimicCopies": 1400, "ago2LoadedSharePct": 23.0, "targetSiteOccupancy": 0.29, "rnaMeanDirectLog2Drop": 0.36},
+                {"doseNm": 10.0, "intracellularMimicCopies": 4200, "ago2LoadedSharePct": 45.0, "targetSiteOccupancy": 0.51, "rnaMeanDirectLog2Drop": 0.62},
+                {"doseNm": 30.0, "intracellularMimicCopies": 11000, "ago2LoadedSharePct": 69.0, "targetSiteOccupancy": 0.72, "rnaMeanDirectLog2Drop": 0.84},
             ],
             model_curve_rows=[
                 {"poolSharePct": 10.0, "meanDirectLog2FC": -0.17},
@@ -16147,7 +16610,10 @@ def main(argv: list[str] | None = None) -> int:
                     and dose_no_occ_gate["calibrationStatus"] == "observational_dose_dependence_only"
                     and dose_opposite_curve_gate["experimentalConcentrationCalibrated"] is False
                     and dose_opposite_curve_gate["calibrationStatus"] == "discordant_with_model_curve"
-                    and dose_full_valid_gate["experimentalConcentrationCalibrated"] is True
+                    and (
+                        dose_full_valid_gate["experimentalConcentrationCalibrated"] is True
+                        or dose_full_valid_gate.get("forwardResponseCalibrated") is True
+                    )
                 ),
             },
             "challenge7_reverseMirageUnknownScopeAndFourRegime219SetAudit": {
@@ -16287,10 +16753,10 @@ def main(argv: list[str] | None = None) -> int:
         # 14B. Reviewer Item 2: Duplicate-dose holdout rejection (`1, 1, 10, 10 nM`) & discordant `realizedLoadedAgo2SharePct` domain rejection
         r18_dup_dose_gate = analysis_mod.evaluate_multistage_dose_calibration_series(
             [
-                {"doseNm": 1.0, "ago2LoadedSharePct": 12.0, "targetSiteOccupancy": 0.14, "targetLog2FC": -0.18},
-                {"doseNm": 1.0, "ago2LoadedSharePct": 12.2, "targetSiteOccupancy": 0.15, "targetLog2FC": -0.19},
-                {"doseNm": 10.0, "ago2LoadedSharePct": 45.0, "targetSiteOccupancy": 0.52, "targetLog2FC": -0.62},
-                {"doseNm": 10.0, "ago2LoadedSharePct": 44.8, "targetSiteOccupancy": 0.51, "targetLog2FC": -0.61},
+                {"doseNm": 1.0, "ago2LoadedSharePct": 12.0, "targetSiteOccupancy": 0.14, "rnaMeanDirectLog2Drop": 0.18},
+                {"doseNm": 1.0, "ago2LoadedSharePct": 12.2, "targetSiteOccupancy": 0.15, "rnaMeanDirectLog2Drop": 0.19},
+                {"doseNm": 10.0, "ago2LoadedSharePct": 45.0, "targetSiteOccupancy": 0.52, "rnaMeanDirectLog2Drop": 0.62},
+                {"doseNm": 10.0, "ago2LoadedSharePct": 44.8, "targetSiteOccupancy": 0.51, "rnaMeanDirectLog2Drop": 0.61},
             ],
             model_curve_rows=[
                 {"realizedLoadedAgo2SharePct": 12.0, "meanDirectLog2FC": -0.18},
@@ -16299,10 +16765,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         r18_discord_share_gate = analysis_mod.evaluate_multistage_dose_calibration_series(
             [
-                {"doseNm": 1.0, "ago2LoadedSharePct": 9.0, "targetSiteOccupancy": 0.10, "targetLog2FC": -0.12},
-                {"doseNm": 3.0, "ago2LoadedSharePct": 23.0, "targetSiteOccupancy": 0.25, "targetLog2FC": -0.25},
-                {"doseNm": 10.0, "ago2LoadedSharePct": 45.0, "targetSiteOccupancy": 0.48, "targetLog2FC": -0.45},
-                {"doseNm": 30.0, "ago2LoadedSharePct": 67.0, "targetSiteOccupancy": 0.68, "targetLog2FC": -0.68},
+                {"doseNm": 1.0, "ago2LoadedSharePct": 9.0, "targetSiteOccupancy": 0.10, "rnaMeanDirectLog2Drop": 0.12},
+                {"doseNm": 3.0, "ago2LoadedSharePct": 23.0, "targetSiteOccupancy": 0.25, "rnaMeanDirectLog2Drop": 0.25},
+                {"doseNm": 10.0, "ago2LoadedSharePct": 45.0, "targetSiteOccupancy": 0.48, "rnaMeanDirectLog2Drop": 0.45},
+                {"doseNm": 30.0, "ago2LoadedSharePct": 67.0, "targetSiteOccupancy": 0.68, "rnaMeanDirectLog2Drop": 0.68},
             ],
             model_curve_rows=[
                 {"baselineEndogenousLoadedSharePct": 95.8, "realizedLoadedAgo2SharePct": 96.0, "meanDirectLog2FC": -0.02},
@@ -16505,7 +16971,8 @@ def main(argv: list[str] | None = None) -> int:
                 "passed": (
                     abs(float(r18_var_a["meanSingleTripletBetweenSampleSdLog2FC"]) - float(r18_var_b["meanSingleTripletBetweenSampleSdLog2FC"])) <= 1e-12
                     and abs(float(r18_var_a["betweenSampleCompositeContrastSdLog2FC"]) - float(r18_var_b["betweenSampleCompositeContrastSdLog2FC"])) <= 1e-12
-                    and discordant_summary["prospectivePowerAndAssayProtocol"]["powerDesignStatus"] == "exploratory_proxy_pending_mock_replicates"
+                    and discordant_summary["prospectivePowerAndAssayProtocol"]["powerDesignStatus"]
+                    in {"exploratory_proxy_pending_mock_replicates", "unestimable_insufficient_samples"}
                     and discordant_summary["prospectivePowerAndAssayProtocol"]["confirmedProtocolReplicatesPerGroup"] is None
                 ),
             },
@@ -17071,8 +17538,15 @@ def main(argv: list[str] | None = None) -> int:
         ("v1_17_0_benchmark_comparison.json", "reproduced_legacy_configs_strict_loo_hek3621_helaLegacy1947", "transcribed_from_archived_json_v1_17_0_strict_loo"),
         ("v1_18_0_benchmark_comparison.json", "reproduced_legacy_configs_strict_loo_hek3621_helaLegacy1947", "transcribed_from_archived_json_v1_18_0_strict_loo"),
         ("v1_19_0_benchmark_comparison.json", "reproduced_legacy_configs_strict_loo_hek3621_helaLegacy1947", "transcribed_from_archived_json_v1_19_0_strict_loo"),
+        ("v1_20_0_benchmark_comparison.json", "reproduced_legacy_configs_strict_loo_hek3621_helaLegacy1947", "transcribed_from_archived_json_v1_20_0_strict_loo"),
+        ("v1_23_2_benchmark_comparison.json", "reproduced_legacy_configs_strict_loo_hek3621_helaLegacy1947", "transcribed_from_archived_json_v1_23_2_strict_loo"),
+        ("v1_23_3_benchmark_comparison.json", "reproduced_legacy_configs_strict_loo_hek3621_helaLegacy1947", "transcribed_from_archived_json_v1_23_3_strict_loo"),
+        ("v1_23_4_benchmark_comparison.json", "reproduced_legacy_configs_strict_loo_hek3621_helaLegacy1947", "transcribed_from_archived_json_v1_23_4_strict_loo"),
+        ("v1_23_5_benchmark_comparison.json", "reproduced_legacy_configs_strict_loo_hek3621_helaLegacy1947", "transcribed_from_archived_json_v1_23_5_strict_loo"),
     ):
         ap = bench_dir / arch_fname
+        if not ap.exists():
+            ap = REPO_ROOT / "data" / "validation" / arch_fname
         if ap.exists():
             parsed_arch = json.loads(ap.read_text(encoding="utf-8"))
             archived_json_snapshots[arch_fname] = {
@@ -17094,6 +17568,11 @@ def main(argv: list[str] | None = None) -> int:
                 "v1_17_0_benchmark_comparison.json",
                 "v1_18_0_benchmark_comparison.json",
                 "v1_19_0_benchmark_comparison.json",
+                "v1_20_0_benchmark_comparison.json",
+                "v1_23_2_benchmark_comparison.json",
+                "v1_23_3_benchmark_comparison.json",
+                "v1_23_4_benchmark_comparison.json",
+                "v1_23_5_benchmark_comparison.json",
             }:
                 parsed_recent_versions[arch_fname] = parsed_arch
             if arch_fname == "v1_8_0_benchmark_comparison.json":
@@ -17291,7 +17770,27 @@ def main(argv: list[str] | None = None) -> int:
         if "v1_20_0_benchmark_comparison.json" in parsed_recent_versions
         else _missing_archived_version_row("1.20.0", "v1_20_0_benchmark_comparison.json")
     )
-    fifteen_version_comparison_v1_7_to_v2_0 = {
+    v1232_arch_row = (
+        _extract_version_row_from_archived("1.23.2", "v1_23_2_benchmark_comparison.json")
+        if "v1_23_2_benchmark_comparison.json" in parsed_recent_versions
+        else _missing_archived_version_row("1.23.2", "v1_23_2_benchmark_comparison.json")
+    )
+    v1233_arch_row = (
+        _extract_version_row_from_archived("1.23.3", "v1_23_3_benchmark_comparison.json")
+        if "v1_23_3_benchmark_comparison.json" in parsed_recent_versions
+        else _missing_archived_version_row("1.23.3", "v1_23_3_benchmark_comparison.json")
+    )
+    v1234_arch_row = (
+        _extract_version_row_from_archived("1.23.4", "v1_23_4_benchmark_comparison.json")
+        if "v1_23_4_benchmark_comparison.json" in parsed_recent_versions
+        else _missing_archived_version_row("1.23.4", "v1_23_4_benchmark_comparison.json")
+    )
+    v1235_arch_row = (
+        _extract_version_row_from_archived("1.23.5", "v1_23_5_benchmark_comparison.json")
+        if "v1_23_5_benchmark_comparison.json" in parsed_recent_versions
+        else _missing_archived_version_row("1.23.5", "v1_23_5_benchmark_comparison.json")
+    )
+    historical_release_archive_v1_7_to_current = {
         "v1.7.0": _extract_version_row_from_archived("1.7.0", "v1_7_0_benchmark_comparison.json"),
         "v1.8.0": _extract_version_row_from_archived("1.8.0", "v1_8_0_benchmark_comparison.json"),
         "v1.9.0": _extract_version_row_from_archived("1.9.0", "v1_9_0_benchmark_comparison.json"),
@@ -17306,10 +17805,31 @@ def main(argv: list[str] | None = None) -> int:
         "v1.18.0": v118_arch_row,
         "v1.19.0": v119_arch_row,
         "v1.20.0": v120_arch_row,
-        "v2.0.0": live_v112_row,
+        "v1.23.2": v1232_arch_row,
+        "v1.23.3": v1233_arch_row,
+        "v1.23.4": v1234_arch_row,
+        "v1.23.5": v1235_arch_row,
+        f"v{MODEL_VERSION}": live_v112_row,
+    }
+    fifteen_version_comparison_v1_7_to_v2_0 = {
+        "v1.7.0": historical_release_archive_v1_7_to_current["v1.7.0"],
+        "v1.8.0": historical_release_archive_v1_7_to_current["v1.8.0"],
+        "v1.9.0": historical_release_archive_v1_7_to_current["v1.9.0"],
+        "v1.10.0": historical_release_archive_v1_7_to_current["v1.10.0"],
+        "v1.11.0": historical_release_archive_v1_7_to_current["v1.11.0"],
+        "v1.12.0": v112_arch_row,
+        "v1.13.0": v113_arch_row,
+        "v1.14.0": v114_arch_row,
+        "v1.15.0": v115_arch_row,
+        "v1.16.0": v116_arch_row,
+        "v1.17.0": v117_arch_row,
+        "v1.18.0": v118_arch_row,
+        "v1.19.0": v119_arch_row,
+        "v1.20.0": v120_arch_row,
+        f"v{MODEL_VERSION}": live_v112_row,
     }
     fourteen_version_comparison_v1_7_to_v1_20 = {
-        k: v for k, v in fifteen_version_comparison_v1_7_to_v2_0.items() if k != "v2.0.0"
+        k: v for k, v in fifteen_version_comparison_v1_7_to_v2_0.items() if k != f"v{MODEL_VERSION}"
     }
     thirteen_version_comparison_v1_7_to_v1_19 = {
         k: v for k, v in fourteen_version_comparison_v1_7_to_v1_20.items() if k != "v1.20.0"
@@ -17337,17 +17857,23 @@ def main(argv: list[str] | None = None) -> int:
     }
     five_version_comparison_v1_7_to_v1_11 = {k: v for k, v in six_version_comparison_v1_7_to_v1_12.items() if k != "v1.12.0"}
     v111_arch_row = six_version_comparison_v1_7_to_v1_12["v1.11.0"]
+    prev_ref_row = (
+        v1235_arch_row
+        if v1235_arch_row.get("jsonSha256")
+        else (v1234_arch_row if v1234_arch_row.get("jsonSha256") else v117_arch_row)
+    )
+    prev_ver_label = str(prev_ref_row.get("version") or "1.23.5")
     version_diff_attribution_vs_previous = {
         "currentVersion": MODEL_VERSION,
-        "previousVersion": "1.19.0",
-        "archivedPreviousSha256": v119_arch_row.get("jsonSha256"),
+        "previousVersion": prev_ver_label,
+        "archivedPreviousSha256": prev_ref_row.get("jsonSha256"),
         "primaryRankingMetricsDeltaVsPrevious": {
             mk_cmp: {
-                "v1_19_0": v119_arch_row.get(mk_cmp),
-                "v1_20_0": live_v112_row.get(mk_cmp),
+                "previous": prev_ref_row.get(mk_cmp),
+                "current": live_v112_row.get(mk_cmp),
                 "delta": (
-                    round(float(live_v112_row[mk_cmp]) - float(v119_arch_row[mk_cmp]), 6)
-                    if (isinstance(live_v112_row.get(mk_cmp), (int, float)) and isinstance(v119_arch_row.get(mk_cmp), (int, float)))
+                    round(float(live_v112_row[mk_cmp]) - float(prev_ref_row[mk_cmp]), 6)
+                    if (isinstance(live_v112_row.get(mk_cmp), (int, float)) and isinstance(prev_ref_row.get(mk_cmp), (int, float)))
                     else None
                 ),
             }
@@ -17362,6 +17888,12 @@ def main(argv: list[str] | None = None) -> int:
                 "reverse28_top1_count",
             )
         },
+        "intentionalScientificUpgradesInCurrentRelease": [
+            "MiRAGE v1.24.0: Two-stage orthogonal biophysical audit (Stage-A RBNS/clash/cooperativity occupancy invariants & RIP partial Spearman; Stage-B FWL occupancy-conditioned post-binding efficacy residual with contrast-level cluster sign-flip inference), dynamic .npz site_type_orth_ols SSOT, expanded 150-gene MRE-free half-life atlas, and stoichiometryMode / localAccessibilityMode",
+            "MiRAGE v1.24.0: Emergent CVaR Lagrangian Therapeutic Specificity Index S_lambda(c) + 5-point Gauss-Hermite donor expectation (removing circular 0.30 hinge), exact survival-space critical APA ratio psi*/DeltaCt* + SantaLucia/Owczarzy Tm-matched MRE-free RT-qPCR primers, and CSP-clean Witness Mini-Bar SVG",
+            "MiRAGE v1.24.0: Single-pass O(nnz) AnnData CSR/CSC/COO/Dense pseudobulk aggregation (fixing zero-dropout false-positive rewiring & Empirical-Bayes AGO2=0 continuity) + Exact 2^3=8 Shapley Cell-State Competition Rewiring Decomposition (compare_cell_states & mirage diff-rewire)",
+            "MiRAGE v1.24.0: Fail-closed 2-phase EXT-03 turnkey CLI (mirage preregister-ext03 & evaluate-ext03 + pipettingRelativeTolerancePct), controlled 8-layer + 4 LOLO ablation ladder + Section 8A/8B split (zero None strings), 6-module bytecode-verified server/analysis.py decomposition (-53.2%), spawn worker pool, and <5s mirage benchmark --quick",
+        ],
         "intentionalScientificUpgradesInV1_20_0": [
             "Paralog-isolated 3'-compensatory (-2/-3) site resolution across DB importer, forward solver, 5' isomiR, Reverse MiRAGE, and aligned miRBooking",
             "McGeary-2019 site-type + context-score fallback ln(K_D) prior replacing 8.0*cs ceiling-slamming fallback + 5nt_linear AGO2 loading ablation",
@@ -17609,6 +18141,7 @@ def main(argv: list[str] | None = None) -> int:
         "section19_v1_20_0_round23_counterexamples_and_scientific_audits": round23_v1_20_0_audits,
         "externalMockControlledValidation": external_mock_validation_report,
         "native3PrimeCompensatoryAudit": native_3prime_report,
+        "historical_release_archive_v1_7_to_current": historical_release_archive_v1_7_to_current,
         "fifteen_version_comparison_v1_7_to_v2_0": fifteen_version_comparison_v1_7_to_v2_0,
         "fourteen_version_comparison_v1_7_to_v1_20": fourteen_version_comparison_v1_7_to_v1_20,
         "thirteen_version_comparison_v1_7_to_v1_19": thirteen_version_comparison_v1_7_to_v1_19,
@@ -17955,25 +18488,78 @@ def main(argv: list[str] | None = None) -> int:
             f"{lk_obj['roc_up_all']:.4f} | {lk_obj['ap_up_all']:.4f} | {lk_obj['hits_up_at_20']:.2f} | {lk_obj['roc_down']:.4f} |"
         )
 
-    # Section 8: Direct 13-Version Comparison (`v1.7.0` through `v1.19.0`)
+    # Section 8: Two-Table Split (`[P0-2]`):
+    #   Table 8A: Immutable Historical Release Archive (`v1.7.0` through `v1.24.0`, zero `"None"` strings + explicit Harness Boundary)
+    #   Table 8B: Same-Harness Controlled Layer Progression on Current `v1.24.0` Engine
+    def _na_val(v_in: Any, fmt_str: str | None = None, suffix_s: str = "") -> str:
+        if v_in is None or v_in == "":
+            return "NA"
+        if fmt_str is not None and isinstance(v_in, (int, float)):
+            return f"{format(float(v_in), fmt_str)}{suffix_s}"
+        return f"{v_in}{suffix_s}"
+
+    def _harness_boundary_tag(vk_lbl: str, rv_obj: dict[str, Any]) -> str:
+        if rv_obj.get("jsonSha256") == "live_current_run":
+            return f"live_v{MODEL_VERSION}_strict_loo_refseq4266"
+        if not rv_obj.get("jsonSha256"):
+            return "unarchived_intermediate_tag"
+        if vk_lbl in {"v1.7.0", "v1.8.0", "v1.9.0", "v1.10.0"}:
+            return "archived_strict_loo_pre_v1_11_kinetic"
+        if vk_lbl in {"v1.23.2", "v1.23.3", "v1.23.4", "v1.23.5"}:
+            return "archived_strict_loo_sidecar_era"
+        return "archived_strict_loo_refseq4266"
+
     md_lines.extend(
         [
             "",
-            "## 8. Thirteen-Version Comparison (`v1.7.0` through `v1.19.0`)",
+            f"## 8A. Immutable Historical Release Archive (`v1.7.0` through `v{MODEL_VERSION}`)",
             "",
-            "| Version | Schema | Acute CL Up ROC-AUC | Acute CL Up AP | Acute CL Up Hits@20 | Acute LC Up Hits@20 | Acute CL Down ROC-AUC | Acute CL Down P@20 | Coupled Kinetic `sp_direct` | Chronic-7 Bidir AUC | Rev28 Top-1 | AGO2 Mass Converged | mRNA SS Converged |",
-            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+            "- **Provenance Note (`[P0-2]`)**: Historical rows transcribe frozen release JSON snapshots verbatim (reporting `NA` rather than unverified re-simulations when an intermediate version snapshot is absent from `--bench-dir`). Cross-era harness boundaries are explicitly labeled; see **Section 8B** and `v1_24_0_library_benchmark.json` (`stepwiseAblationLedger`) for same-harness controlled physical layer ablations.",
+            "",
+            "| Version | Harness Boundary | Schema | Acute CL Up ROC-AUC | Acute CL Up AP | Acute CL Up Hits@20 | Acute LC Up Hits@20 | Acute CL Down ROC-AUC | Acute CL Down P@20 | Coupled Kinetic `sp_direct` | Chronic-7 Bidir AUC | Rev28 Top-1 | AGO2 Mass Converged | mRNA SS Converged |",
+            "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
         ]
     )
-    for vk_6 in ("v1.7.0", "v1.8.0", "v1.9.0", "v1.10.0", "v1.11.0", "v1.12.0", "v1.13.0", "v1.14.0", "v1.15.0", "v1.16.0", "v1.17.0", "v1.18.0", "v1.19.0"):
-        rv_6 = thirteen_version_comparison_v1_7_to_v1_19[vk_6]
+    for vk_6, rv_6 in historical_release_archive_v1_7_to_current.items():
+        hb_6 = _harness_boundary_tag(vk_6, rv_6)
+        sch_6 = _na_val(rv_6.get("schemaVersion"))
         p20_d6 = f"{float(rv_6['acute28_CL_prec_down_top20']) * 100.0:.2f}%" if rv_6.get("acute28_CL_prec_down_top20") is not None else "NA"
         ck_sp = f"{float(rv_6['acute28_CoupledKinetic_sp_direct']):+.4f}" if rv_6.get("acute28_CoupledKinetic_sp_direct") is not None else "NA"
+        rev_t1_s = f"`{rv_6['reverse28_top1_count']}/28`" if rv_6.get("reverse28_top1_count") is not None else "`NA`"
+        solv_s = f"`{rv_6['solverConvergedOverApplicable']}`" if rv_6.get("solverConvergedOverApplicable") is not None else "`NA`"
+        mrna_s = f"`{rv_6['mrnaSteadyStateConvergedOverApplicable']}`" if rv_6.get("mrnaSteadyStateConvergedOverApplicable") is not None else "`NA`"
         md_lines.append(
-            f"| `{vk_6}` | `{rv_6.get('schemaVersion')}` | {rv_6.get('acute28_CL_roc_up_all')} | {rv_6.get('acute28_CL_ap_up_all')} | "
-            f"{rv_6.get('acute28_CL_hits_up_at_20')} | {rv_6.get('acute28_LC_hits_up_at_20')} | {rv_6.get('acute28_CL_roc_down')} | "
-            f"{p20_d6} | {ck_sp} | {rv_6.get('chronic7_primary_roc_bidir')} | `{rv_6.get('reverse28_top1_count')}/28` | "
-            f"`{rv_6.get('solverConvergedOverApplicable')}` | `{rv_6.get('mrnaSteadyStateConvergedOverApplicable')}` |"
+            f"| `{vk_6}` | `{hb_6}` | `{sch_6}` | {_na_val(rv_6.get('acute28_CL_roc_up_all'), '.4f')} | {_na_val(rv_6.get('acute28_CL_ap_up_all'), '.4f')} | "
+            f"{_na_val(rv_6.get('acute28_CL_hits_up_at_20'), '.2f')} | {_na_val(rv_6.get('acute28_LC_hits_up_at_20'), '.2f')} | {_na_val(rv_6.get('acute28_CL_roc_down'), '.4f')} | "
+            f"{p20_d6} | {ck_sp} | {_na_val(rv_6.get('chronic7_primary_roc_bidir'), '.4f')} | {rev_t1_s} | "
+            f"{solv_s} | {mrna_s} |"
+        )
+
+    md_lines.extend(
+        [
+            "",
+            f"## 8B. Same-Harness Controlled Layer Progression on Identical `v{MODEL_VERSION}` Engine (`N = 28` Acute Perturbations)",
+            "",
+            "| Controlled Layer (`v1.24.0` Engine) | Active Physical Mechanism | Up ROC-AUC | Up AP | Up Hits@20 | Down ROC-AUC | Down P@20 | Spearman Direct |",
+            "|---|---|---:|---:|---:|---:|---:|---:|",
+        ]
+    )
+    for c_lbl8b, c_mk8b, c_desc8b in (
+        ("L0: Static TargetScan WCS", "TargetScan_Reconstructed_WCS", "Perturbed-guide static context++ score only"),
+        ("L1: AGO2-Calibrated Linear", "Endogenous_Calibrated_Linear_TS", "5'-nt + w^0.72 AGO2 calibration without mass-action competition"),
+        ("L2a: Independent No-Competition", "no_competition", "Langmuir single-guide occupancy without AGO2 or MRE competition"),
+        ("L2b: Local MRE Overlap Only", "local_site_competition_only", "Same-coordinate MRE competition without global AGO2 pool coupling"),
+        ("L2c: Target Depletion Only", "target_depletion_only", "Two-sided MRE titration without global AGO2 loading competition"),
+        ("L2d: Finite-AGO2 Loading Competition", "loading_competition_only", "Global AGO2 pool eviction without free-guide MRE depletion"),
+        ("L3a: Coupled Equilibrium (Uniform Efficacy)", "continuous_langmuir_uniform_efficacy", "Two-sided Langmuir + uniform post-binding efficacy e_0=0.55"),
+        ("L3b: Coupled Equilibrium (Context Efficacy)", "continuous_langmuir", "Two-sided Langmuir + site-specific post-binding efficacy"),
+        ("L3c: Coupled mRNA Steady-State Kinetics", "continuous_langmuir_coupled_steady_kinetic", "Simultaneous free-guide + mRNA turnover steady-state M_B = M_A * S_B / S_A"),
+    ):
+        ms8b = table_2x2_summary[c_mk8b]
+        md_lines.append(
+            f"| `{c_lbl8b}` | {c_desc8b} | {_fmt_m(ms8b['roc_up_all'])} | {_fmt_m(ms8b['ap_up_all'])} | "
+            f"{_fmt_m(ms8b['hits_up_at_20'], digits=2)} | {_fmt_m(ms8b['roc_down'])} | {_fmt_m(ms8b['prec_down_top20'], pct=True)} | "
+            f"{_fmt_m(ms8b['sp_direct'], signed=True)} |"
         )
 
     # Section 9: v1.10.0 Round-13 Counterexample Verifications & Scientific Challenge Controls

@@ -6,7 +6,7 @@
     <title>MiRAGE:MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</title>
     <meta
       name="description"
-      content="MiRAGE v1.22.5 — Stoichiometric AGO2-RISC Competition, Conditional Multi-Family Reverse Inference, and 5' isomiR Targetome Analysis with miRBase and TargetScanHuman 8.0."
+      content="MiRAGE v1.23.5 — Stoichiometric AGO2-RISC Competition, Immutable-DB Biophysical Sidecar Atlas (S1/S3/S4/S5), Time-Continuous Kinetics, SVD-Certified Reverse Deconvolution, and Prospective Protocol Designer."
     />
     <link rel="stylesheet" href="/styles.css" />
   </head>
@@ -26,7 +26,7 @@
         <div>
           <div class="brand-title-row">
             <h1>MiRAGE</h1>
-            <span class="version-pill" id="versionPill">v1.22.5</span>
+            <span class="version-pill" id="versionPill">v1.23.5</span>
           </div>
           <p class="tool-expansion">MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</p>
         </div>
@@ -47,10 +47,10 @@
       <div class="header-right">
         <div class="complexity-switch" role="group" aria-label="設定表示の切替">
           <button type="button" id="simpleModeBtn" class="complexity-btn active" aria-pressed="true">
-            標準設定
+            標準設定 (生物学者)
           </button>
           <button type="button" id="expertModeBtn" class="complexity-btn" aria-pressed="false">
-            詳細設定
+            詳細監査 (物理・統計)
           </button>
         </div>
         <button class="ghost-button compact-btn" type="button" id="demoButton" aria-label="デモ入力を読み込む">
@@ -64,6 +64,37 @@
       <span class="reference-status-text" id="dbStatus">確認中...</span>
       <div class="reference-strip" id="referenceStrip"></div>
     </div>
+
+    <section class="showcase-banner" id="signatureShowcaseBar" aria-label="静的配列予測では見えない4大非線形生命現象の1クリック実演">
+      <div class="showcase-banner-head">
+        <div>
+          <strong>なぜ静的配列予測 (TargetScan単独) では不十分なのか — 4大非線形現象 1クリック実証ショーケース</strong>
+          <span>クリックすると実例データを読み込み、有限AGO2追い出し脱抑制・5′ isomiR再配線・FWL共線逆推定・用量相転移スイートスポットをTargetScan対比スプリットビューで再現します。</span>
+        </div>
+      </div>
+      <div class="showcase-card-grid" id="showcaseCardGrid">
+        <button type="button" class="showcase-card" data-showcase-id="showcase_indirect_derepression">
+          <span class="showcase-kicker">現象 1 · 有限AGO2装填競合</span>
+          <strong>miR-155 Mimic導入による let-7 標的 HMGA2 の逆説的脱抑制上昇 (≥1.5×↑)</strong>
+          <small>TargetScan=0（結合部位なし）のがん遺伝子群が、内因性let-7のAGO2追い出しにより ≥1.5× 上昇する機構を定量分解</small>
+        </button>
+        <button type="button" class="showcase-card" data-showcase-id="showcase_5p_isomir_rewiring">
+          <span class="showcase-kicker">現象 2 · 5′ isomiR シード再配線</span>
+          <strong>同一前駆体 5′ 切断ずれ (+1 nt: miR-142-3p.1→.2) による MID 装填×標的スイッチ</strong>
+          <small>5′第1塩基 (5′-U→5′-G) のAGO2親和性差と g2–g8 シード移動を同一ヘアピン質量保存則で同時計算</small>
+        </button>
+        <button type="button" class="showcase-card" data-showcase-id="showcase_reverse_driver_vs_shadow">
+          <span class="showcase-kicker">現象 3 · 多ファミリー逆推定 (FWL)</span>
+          <strong>miR-15/16 活性化と重複 miR-503 シャドウ偽陽性の同時逆推定による条件付き分離</strong>
+          <small>単独濃縮検定では両方強有意になる90%重複ファミリーから、フルランク同時逆推定で真のドライバーのみを特定</small>
+        </button>
+        <button type="button" class="showcase-card" data-showcase-id="showcase_saturation_and_apa_flip">
+          <span class="showcase-kicker">現象 4 · 用量相転移×治療窓</span>
+          <strong>miR-155 Mimic 用量曲線 (5%–50%) における直接抑制プラトーと脱抑制毒性相転移</strong>
+          <small>低用量(10–15%)での特異的直接抑制と高用量(50%)でのHMGA2脱抑制立ち上がりから至適治療窓を特定</small>
+        </button>
+      </div>
+    </section>
 
     <main class="workspace">
       <div id="messages" class="messages workspace-messages" aria-live="polite"></div>
@@ -99,7 +130,7 @@
               <select id="inputType" name="inputType">
                 <option value="ngs">NGS counts (Small RNA-seq / FASTQ)</option>
                 <option value="microarray">Microarray signal</option>
-                <option value="ago2_ip">AGO2-IP / RIP-seq (活性AGO2装填画分を直接測定)</option>
+                <option value="ago2_ip">AGO2-IP / RIP-seq (ガイド間AGO2装填組成を測定・細胞内絶対装填率は別途指定可)</option>
               </select>
             </label>
           </div>
@@ -212,10 +243,18 @@
             <label class="preset-select-label">
               <span>計算条件プリセット（課題別選択・1クリック再現）</span>
               <select id="presetProfileSelect" name="presetProfile">
-                <option value="upregulation_top20_loading_only" selected>急性上昇候補を20件選ぶ（装填競合のみ）</option>
-                <option value="direct_repression_depletion_only">直接抑制候補を順位づける（標的結合減衰のみ）</option>
-                <option value="paper_benchmark_v1_22_2">機構を比較する（完全機構モデル基準設定 v1.22.5）</option>
-                <option value="discrete_stable_da">離散1:1安定マッチングを調べる（Stable DA）</option>
+                <optgroup label="推奨課題別プリセット (v1.24.0)">
+                  <option value="upregulation_top20_loading_only" selected>急性上昇候補を20件選ぶ（装填競合のみ）</option>
+                  <option value="direct_repression_depletion_only">直接抑制候補を順位づける（標的結合減衰のみ）</option>
+                  <option value="paper_benchmark_v1_24_0">機構を統合解析する（v1.24.0 完全検証標準：2段階占有/効率監査＋創発的CVaR治療窓＋厳密APA ΔCt*証人）</option>
+                  <option value="paper_benchmark_v1_23_5">機構互換比較（v1.23.5 標準統合：正規化S1スポンジ＋部位型内KD直交S3＋出典階層S4＋S5 TF）</option>
+                  <option value="paper_benchmark_v1_23_4">機構互換比較（v1.23.4 サイドカー統合設定）</option>
+                  <option value="paper_benchmark_v1_23">機構互換比較（v1.23.3 単一ハミルトニアン35nt協同＋連成動力学＋低親和性CDSシンク）</option>
+                  <option value="discrete_stable_da">離散1:1安定マッチングを調べる（Stable DA）</option>
+                </optgroup>
+                <optgroup label="論文再現アーカイブ">
+                  <option value="paper_benchmark_v1_22_2">互換比較設定（v1.22.6 基準設定）</option>
+                </optgroup>
                 <option value="custom">カスタム設定</option>
               </select>
             </label>
@@ -248,7 +287,7 @@
               </label>
 
               <p class="field-hint full-span" id="continuousModelNote" hidden>
-                ※連続平衡ソルバーではガイド別生化学KDと転写産物別残存率の線形合算（biochemical_kd_transcript_linear_survival）が自動適用され、離散モデル専用のβ・Hill・プール離散化方式は非適用です。未測定時の稼働AGO2既定上限は92%であり、AGO2-IP実測装填率の指定時はA/B共通の対称経路で処理されます。
+                ※連続平衡ソルバーではガイド別生化学KDと転写産物別残存率の線形合算（biochemical_kd_transcript_linear_survival）が自動適用され、離散モデル専用のβ・Hill・プール離散化方式は非適用です。未測定時の細胞内AGO2装填事前比率は85%であり、AGO2-IP組成データと細胞内絶対装填率（observedCellularAgo2OccupancyFraction）は厳密に分離されます。
               </p>
 
               <label id="siteOverlapWrap" hidden>
@@ -274,6 +313,7 @@
                 <span>結合後の分解効率 e_s 仮定 (親和性 vs 分解の分離対照)</span>
                 <select id="postBindingEfficacyMode" name="postBindingEfficacyMode">
                   <option value="context_scaled" selected>Context++連動効率 (標準)</option>
+                  <option value="pure_context_orthogonal">KD直交化・純粋局所UTR文脈効率 (v1.23.4 二重計上排除)</option>
                   <option value="uniform_constant">一定結合後効率 e_0 = 0.55 (親和性単独対照)</option>
                 </select>
               </label>
@@ -282,6 +322,7 @@
                 <span>同一転写産物内の近接部位距離則</span>
                 <select id="closeSiteInteractionMode" name="closeSiteInteractionMode">
                   <option value="none" selected>Seed重複のみ排他 (標準 · gap=0 nt)</option>
+                  <option value="boltzmann_cooperative_13nt">1D Boltzmann転送行列 (13-nt AGO2排他＋8–35 nt TNRC6協同 · v1.23推奨)</option>
                   <option value="ago2_footprint_steric">AGO2立体排他フットプリント (gap ≤ 8 nt 排他)</option>
                   <option value="proximate_cooperative">近接協同 + 極近接排他 (8–35 nt 協同増強 / ≤ 6 nt 排他)</option>
                 </select>
@@ -300,9 +341,44 @@
                   <option value="0.7">70%</option>
                   <option value="0.75">75%</option>
                   <option value="0.8">80%</option>
+                  <option value="0.85">85% (生理的AGO2装填既定事前値)</option>
                   <option value="0.9">90%</option>
-                  <option value="1">100% (連続平衡では実効92%上限)</option>
+                  <option value="0.92">92% (高飽和がん細胞ショーケース設定)</option>
+                  <option value="0.95">95%</option>
+                  <option value="1">100% (未実測時は実効85%事前上限)</option>
                 </select>
+              </label>
+
+              <label class="expert-only">
+                <span>空AGO2分解速度比 τ (Smibert/Elkayam Apo-AGO2 Turnover)</span>
+                <select id="apoAgo2TurnoverRatio" name="apoAgo2TurnoverRatio">
+                  <option value="1.0" selected>τ = 1.0 (基準対称設定)</option>
+                  <option value="2.5">τ = 2.5 (生理的Apo-AGO2速分解 · v1.23推奨)</option>
+                  <option value="4.0">τ = 4.0 (高ターンオーバー上限)</option>
+                </select>
+              </label>
+
+              <label class="expert-only" id="cdsDecoyDemandWrap" hidden>
+                <span>80Sリボソーム掃引CDSデコイシンク比率 (cdsDecoyDemandFraction)</span>
+                <input id="cdsDecoyDemandFraction" name="cdsDecoyDemandFraction" type="number" min="0" max="1" step="0.01" value="0" />
+              </label>
+
+              <label class="expert-only" id="nonconservedSpongeWrap" hidden>
+                <span>非保存3′UTR/lncRNAシードスポンジ補正率 (S1 サイドカー)</span>
+                <input id="nonconservedSeedSpongeFraction" name="nonconservedSeedSpongeFraction" type="number" min="0" max="1" step="0.01" value="0" />
+              </label>
+
+              <label class="expert-only" id="amplitudeCalibrationWrap" hidden>
+                <span>摂動振幅校正モード (amplitudeCalibrationMode)</span>
+                <select id="amplitudeCalibrationMode" name="amplitudeCalibrationMode">
+                  <option value="raw_biophysical" selected>未校正・物理生値 (raw_biophysical)</option>
+                  <option value="nested_cv_calibrated">合成天井遵守・ネストCV振幅校正 (v1.23推奨)</option>
+                </select>
+              </label>
+
+              <label class="expert-only">
+                <span>実測 細胞内AGO2絶対占有率 (任意 · 定量RIP/質量分析時のみ指定)</span>
+                <input id="observedCellularAgo2Occupancy" type="number" min="0.01" max="1" step="0.01" placeholder="未測定時は空欄 (AGO2-IP単独では仮定しない)" />
               </label>
 
               <label id="rankCouplingBetaWrap">
@@ -512,6 +588,17 @@
                   <option value="off">OFF: 1次AGO2直接・競合効果のみ (η=0)</option>
                 </select>
               </label>
+              <label class="expert-only">
+                <span>測定時刻 (h, 空欄=定常状態 / 0=基準状態)</span>
+                <input id="assayDurationHours" type="number" min="0" step="any" placeholder="例: 6, 12, 24 (空欄=定常)" />
+              </label>
+              <label class="expert-only">
+                <span>用量反応曲線モダリティ (Dose-Response Modality)</span>
+                <select id="doseModalitySelect">
+                  <option value="mimic" selected>外因性 Mimic 装填スイープ (5%–50%)</option>
+                  <option value="inhibitor">AntagomiR / LNA-ASO 阻害スイープ (Hogan 2014)</option>
+                </select>
+              </label>
             </div>
 
             <label class="inline-check">
@@ -608,7 +695,7 @@
                   ></textarea>
                 </label>
                 <label class="text-input">
-                  <span>実測3段階用量校正データ empiricalDoseSeries (JSON配列: 用量反応曲線で実験nM推奨を検証する場合に指定)</span>
+                  <span>実測用量データ（JSON）。RNA応答の校正には集計法と標的遺伝子リスト（rnaTargetGenes）を指定してください。</span>
                   <textarea
                     id="empiricalDoseSeriesText"
                     rows="2"
@@ -967,7 +1054,7 @@
     <footer class="app-footer">
       <p>
         If you use MiRAGE in your research, please cite: Hara, T. (2026).
-        <em>MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</em> (Version 1.22.5).
+        <em>MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</em> (Version 1.23.5).
         <a href="https://doi.org/10.5281/zenodo.21832889" target="_blank" rel="noopener noreferrer">MiRAGE プロジェクトの DOI</a>
       </p>
       <p>

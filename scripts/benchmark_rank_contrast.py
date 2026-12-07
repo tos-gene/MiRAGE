@@ -11,6 +11,47 @@ from collections import Counter
 MODES = ("continuous_langmuir", "loading_competition_only")
 LINEAR = "Endogenous_Calibrated_Linear_TS"
 METRICS = ("hits_up_at_20", "hits_down_at_20")
+MODEL_TAGS = dict(zip(MODES, ("CL", "LC")))
+
+
+def cohort_differences(scores, direction):
+    primary = METRICS[0] if direction == "loss_of_function" else METRICS[1]
+    result = {"primaryHitMetric": primary}
+    base = scores.get(LINEAR, {})
+    for model, tag in MODEL_TAGS.items():
+        for metric in (*METRICS, "ap_up_all", "ap_down_all"):
+            observed, reference = scores.get(model, {}).get(metric), base.get(metric)
+            result[f"{metric}_{tag}_minus_CalibratedLinear"] = (
+                round(observed - reference, 4) if observed is not None and reference is not None else None
+            )
+        result[f"{model}_minus_CalibratedLinear"] = result[f"{primary}_{tag}_minus_CalibratedLinear"]
+    return result
+
+
+def study_summary(cohorts):
+    summary = {}
+    for direction in ("gain_of_function", "loss_of_function", "no_change"):
+        rows = [r for r in cohorts if r.get("perturbationDirection") == direction]
+        if not rows:
+            continue
+        means = {}
+        for model, tag in MODEL_TAGS.items():
+            for metric in METRICS:
+                groups = {}
+                for row in rows:
+                    if row.get("cohortStatus") != "evaluated":
+                        continue
+                    diff = cohort_differences(row["metrics"], direction)[f"{metric}_{tag}_minus_CalibratedLinear"]
+                    if diff is not None:
+                        groups.setdefault(row.get("studyAccession") or "unknown", []).append(diff)
+                means[f"{model}/{metric}"] = {k: math.fsum(v) / len(v) for k, v in sorted(groups.items())}
+        summary[direction] = {
+            "cohortCount": len(rows),
+            "zeroCandidateCohortCount": sum(bool(row.get("zeroCandidateCondition")) for row in rows),
+            "studyMeans": means,
+            "predictiveSuperiorityStatus": "descriptive_study_means_shared_controls",
+        }
+    return summary
 
 
 def digest(value):
@@ -141,10 +182,12 @@ def compare(observed, predictions, control, treated, design, threshold=math.log2
         ordered += n
     observed_values = [observed[g] for g in active]
     loo = [lfc([i for i in range(len(controls)) if i != leave], ()) for leave in range(len(controls))] if pairs else []
-    rows = {f"{k[0]}/{k[1]}": {"difference": hits(k, observed_values), "ci95": _interval(counts[k]),
+    rows = {f"{k[0]}/{k[1]}": {"difference": hits(k, observed_values), "resamplingPercentileRange": _interval(counts[k]),
                                 "leaveOneDonorOutDifference": [hits(k, v) for v in loo]} for k in deltas}
     return {"status": "evaluated", "method": "paired_donor_bootstrap" if shared else "independent_arm_bootstrap",
-            "conditionalOnFixedRanks": True, "enumerated": exact, "controlUnits": len(controls),
+            "conditionalOnFixedRanks": True, "enumerated": exact,
+            "resamplingQuantiles": [0.025, 0.975],
+            "populationConfidenceIntervalStatus": "not_estimated_fixed_rank_resampling", "controlUnits": len(controls),
             "treatedUnits": len(treatments), "resamplePatterns": patterns,
             "orderedResamples": ordered, "rankWeightsSha256": digest(weights),
             "contrastsVsCalibratedLinear": rows}
@@ -194,9 +237,16 @@ def score_frozen_evidence(evidence):
         raise ValueError("Invalid biological resampling outcomes")
     effects = [((2-j)*library[2] + j*library[3] - (2-i)*library[0] - i*library[1])/2
                for i in range(3) for j in range(3)]
-    # Each extreme has at least 1/16 probability under the empirical resampling distribution.
-    direct = {"meanDirectMinusBackgroundLog2FC": round(effects[4], 5),
-              "ci95": [round(min(effects), 5), round(max(effects), 5)]}
+    # The extremes describe resampling the observed libraries. With 2+2 IID
+    # continuous observations under a true zero effect, they cover zero only
+    # in four of the six exchangeable assignments.
+    direct = {
+        "meanDirectMinusBackgroundLog2FC": round(effects[4], 5),
+        "observedLibraryResamplingRange": [round(min(effects), 5), round(max(effects), 5)],
+        "ci95": [None, None],
+        "ciEstimable": False,
+        "populationConfidenceIntervalStatus": "not_estimated_two_libraries_per_arm",
+    }
     points, differences = {}, {}
     multiplicities = (1, 2, 1, 2, 4, 2, 1, 2, 1)
     for metric, direction in zip(METRICS, "+-"):

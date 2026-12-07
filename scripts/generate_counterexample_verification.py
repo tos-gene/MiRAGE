@@ -510,7 +510,7 @@ def _run_round25_v1_22_1_audits(tmp_root: Path, real_db_opt: Path | None) -> dic
                     "donorId": d_id,
                     "ago2LoadedSharePct": sh_v,
                     "targetSiteOccupancy": min(0.95, 0.014 * sh_v),
-                    "directTargetMedianLog2FC": -0.015 * sh_v,
+                    "rnaMeanDirectLog2Drop": 0.015 * sh_v,
                 }
             )
     one_donor_rep = []
@@ -524,7 +524,7 @@ def _run_round25_v1_22_1_audits(tmp_root: Path, real_db_opt: Path | None) -> dic
                     "technicalReplicateId": f"T{rep_k}",
                     "ago2LoadedSharePct": sh_v,
                     "targetSiteOccupancy": min(0.95, 0.014 * sh_v),
-                    "directTargetMedianLog2FC": -0.015 * sh_v,
+                    "rnaMeanDirectLog2Drop": 0.015 * sh_v,
                 }
             )
     cal_het = analysis_mod.evaluate_multistage_dose_calibration_series(two_donor_het, mcurve_25, baseline_endogenous_share_pct=0.0)

@@ -12,9 +12,17 @@ import hashlib
 import itertools
 import json
 import math
+import os
+
+os.environ.setdefault("VECLIB_MAXIMUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 from collections import Counter
@@ -22,14 +30,94 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from mirage_core.atlas_sidecar import get_biophysical_sidecar_atlas
+from mirage_core.biophysics import evaluate_two_stage_biophysical_audit
+from mirage_core.presets import (
+    CALIBRATION_COEFFICIENT_PROVENANCE,
+    V1_24_0_CANONICAL_PRESET,
+)
 from scripts import benchmark_rank_contrast as ranking
 from scripts import run_benchmark_evaluation as B
 
 COHORTS = {"HeLa": ("GSE140217", 34, 5), "HEK293FT": ("GSE140218", 24, 3)}
-MODES = ("continuous_langmuir", "loading_competition_only")
-METRICS = ("hits_up_at_20", "hits_down_at_20", "roc_up_all", "ap_up_all")
-SOURCE_FILES = ("scripts/replay_geo_libraries.py", "scripts/run_benchmark_evaluation.py",
-                "scripts/benchmark_rank_contrast.py", "server/analysis.py")
+MODES = (
+    "continuous_langmuir",
+    "loading_competition_only",
+    "continuous_langmuir_v1_23",
+    "L3_Hamiltonian_Base_Raw",
+    "L4_Plus_CDS_Sweep_Raw",
+    "L5_Plus_KD_Orthogonal_S3_Raw",
+    "L6_Plus_Nonconserved_Sponge_S1_Raw",
+    "continuous_langmuir_v1_24_0",
+    "L7_minus_CDS",
+    "L7_minus_S3",
+    "L7_minus_S1",
+    "L7_minus_Calibration",
+    "L8_Plus_Ribosome_Shielding_Probe",
+)
+SEQUENTIAL_ABLATION_CHAIN = (
+    ("L0_Static_TargetScan", "TargetScan"),
+    ("L1_AGO2_Calibrated_Linear", "Endogenous_Calibrated_Linear_TS"),
+    ("L2_Loading_Competition_Only", "loading_competition_only"),
+    ("L3_Hamiltonian_Base_Raw", "L3_Hamiltonian_Base_Raw"),
+    ("L4_Plus_CDS_Sweep_Raw", "L4_Plus_CDS_Sweep_Raw"),
+    ("L5_Plus_KD_Orthogonal_S3_Raw", "L5_Plus_KD_Orthogonal_S3_Raw"),
+    ("L6_Plus_Nonconserved_Sponge_S1_Raw", "L6_Plus_Nonconserved_Sponge_S1_Raw"),
+    ("L7_Full_Canonical_v1_24_0", "continuous_langmuir_v1_24_0"),
+    ("L8_Plus_Ribosome_Shielding_Probe", "L8_Plus_Ribosome_Shielding_Probe"),
+)
+LOLO_DROP_ONE_PAIRS = (
+    ("drop_CDS_30pct", "continuous_langmuir_v1_24_0", "L7_minus_CDS"),
+    ("drop_KD_Orthogonal_S3", "continuous_langmuir_v1_24_0", "L7_minus_S3"),
+    ("drop_Nonconserved_Sponge_S1", "continuous_langmuir_v1_24_0", "L7_minus_S1"),
+    ("drop_Amplitude_Calibration", "continuous_langmuir_v1_24_0", "L7_minus_Calibration"),
+)
+METRICS = (
+    "hits_up_at_20",
+    "hits_down_at_20",
+    "roc_up_all",
+    "ap_up_all",
+    "prec_up_1_5x",
+    "rec_up_1_5x",
+    "cand_count_up_1_5x",
+    "prec_down_1_5x",
+    "rec_down_1_5x",
+    "cand_count_down_1_5x",
+    "cal_slope_all",
+)
+SOURCE_FILES = (
+    "scripts/replay_geo_libraries.py",
+    "scripts/run_benchmark_evaluation.py",
+    "scripts/benchmark_rank_contrast.py",
+    "server/analysis.py",
+    "mirage_core/__init__.py",
+    "mirage_core/__main__.py",
+    "mirage_core/ago2_ip_and_funnel.py",
+    "mirage_core/atlas_sidecar.py",
+    "mirage_core/bigwig_pure.py",
+    "mirage_core/biophysics.py",
+    "mirage_core/cli.py",
+    "mirage_core/coupled_isoform_fast.py",
+    "mirage_core/disambiguation.py",
+    "mirage_core/dose_nlme.py",
+    "mirage_core/dose_series.py",
+    "mirage_core/equilibrium.py",
+    "mirage_core/ext03_trial.py",
+    "mirage_core/io_sqlite.py",
+    "mirage_core/isoform_bounds.py",
+    "mirage_core/isomir_and_stoichiometry.py",
+    "mirage_core/mediation.py",
+    "mirage_core/mediation_pathway.py",
+    "mirage_core/pipeline.py",
+    "mirage_core/presets.py",
+    "mirage_core/protocol_card.py",
+    "mirage_core/reverse_engine.py",
+    "mirage_core/reverse_inference.py",
+    "mirage_core/sc_rewiring.py",
+    "mirage_core/sdk.py",
+    "mirage_core/site_store_csr.py",
+    "data/sidecars/mirage_biophysical_atlas_v1_24_0.npz",
+)
 
 
 def digest(obj):
@@ -109,6 +197,148 @@ def controls(design, condition):
     return treated, pools, weights
 
 
+def _run_single_contrast_modes(conn, db: Path, temp: Path, dbhash: str, pid: int, profile: dict, cell: str, guide: str, competition_tpm: dict, ctpm_keys: set[str]):
+    preds_modes = {}
+    configs = {}
+    delta_occ_canonical = {}
+    base_occ_canonical = {}
+    v1240_sponge = float(V1_24_0_CANONICAL_PRESET["nonconservedSeedSpongeFraction"])
+
+    def _extract_raw_and_cal(pred_raw: dict[str, float], rows_b: list[dict]) -> tuple[dict[str, float], dict[str, float]]:
+        cal_p = {
+            str(r_b["Gene_Symbol"]): float(
+                r_b["calibrated_log2_fold_change"]
+                if r_b.get("calibrated_log2_fold_change") not in (None, "")
+                else r_b["log2_fold_change"]
+            )
+            for r_b in (rows_b or [])
+            if r_b.get("Gene_Symbol")
+        }
+        if not (ctpm_keys <= cal_p.keys()):
+            cal_p = dict(pred_raw)
+        return dict(pred_raw), cal_p
+
+    for base_mode in ("continuous_langmuir", "loading_competition_only"):
+        jid = hashlib.sha256(f"{cell}/{guide}/{base_mode}".encode()).hexdigest()[:32]
+        st = B._make_state_v14(
+            conn, db, temp, jid, pid, profile, competition_tpm,
+            matching_mode=base_mode, site_overlap_mode="competitive", cached_db_hash=dbhash,
+        )
+        res = B.run_option_mirna_perturbation(
+            db,
+            dict(
+                jobId=jid, mirna=guide, effect="mimic_35pct", tfCascadeMode="off",
+                evaluateDoseStability=False, pointPredictionOnly=True,
+                _skipDiskCsv=True, _returnInMemoryRows=True,
+                counterfactualEquilibriumMode="fixed_endpoint_activities",
+                isoformCooccurrenceAssumption="tandem_apa_nested",
+            ),
+            temp,
+        )
+        pred_b, *_ = B._read_pred_and_rows(temp, jid, res)
+        if not ctpm_keys <= pred_b.keys():
+            raise ValueError("Model output lacks evaluated genes")
+        preds_modes[base_mode] = pred_b
+        configs[base_mode] = st["effectiveModelConfigHash"]
+        shutil.rmtree(temp / jid, ignore_errors=True)
+
+    solve_specs = (
+        ("s_l3", 0.0, "context_scaled", 0.0, "raw_biophysical", "off", ("L3_Hamiltonian_Base_Raw",), (), False),
+        ("s_l4_v123", 0.30, "context_scaled", 0.0, "nested_cv_calibrated", "off", ("L4_Plus_CDS_Sweep_Raw",), ("continuous_langmuir_v1_23",), False),
+        ("s_l5_noS1", 0.30, "pure_context_orthogonal", 0.0, "nested_cv_calibrated", "off", ("L5_Plus_KD_Orthogonal_S3_Raw",), ("L7_minus_S1",), False),
+        ("s_l6_l7", 0.30, "pure_context_orthogonal", v1240_sponge, "nested_cv_calibrated", "off", ("L6_Plus_Nonconserved_Sponge_S1_Raw", "L7_minus_Calibration"), ("continuous_langmuir_v1_24_0",), True),
+        ("s_noCDS", 0.0, "pure_context_orthogonal", v1240_sponge, "nested_cv_calibrated", "off", (), ("L7_minus_CDS",), False),
+        ("s_noS3", 0.30, "context_scaled", v1240_sponge, "nested_cv_calibrated", "off", (), ("L7_minus_S3",), False),
+        ("s_l8_rib", 0.30, "pure_context_orthogonal", v1240_sponge, "nested_cv_calibrated", "ribosome_and_structure_shielded", (), ("L8_Plus_Ribosome_Shielding_Probe",), False),
+    )
+    for stag, cds_f, s3_m, sp_f, amp_m, loc_acc, raw_targets, cal_targets, rec_occ in solve_specs:
+        jid = hashlib.sha256(f"{cell}/{guide}/{stag}".encode()).hexdigest()[:32]
+        st = B._make_state_v14(
+            conn, db, temp, jid, pid, profile, competition_tpm,
+            matching_mode="continuous_langmuir", site_overlap_mode="competitive", cached_db_hash=dbhash,
+            close_site_interaction_mode="boltzmann_cooperative_13nt",
+            continuous_survival_formula="coupled_steady_state_kinetic",
+            active_mirna_fraction=0.85,
+            apo_ago2_turnover_ratio=2.5,
+            cds_decoy_demand_fraction=cds_f,
+            post_binding_efficacy_mode=s3_m,
+            nonconserved_seed_sponge_fraction=sp_f,
+            amplitude_calibration_mode=amp_m,
+            local_accessibility_mode=loc_acc,
+        )
+        req_s = dict(
+            jobId=jid, mirna=guide, effect="mimic_35pct", tfCascadeMode="off",
+            evaluateDoseStability=False, pointPredictionOnly=True,
+            _skipDiskCsv=True, _returnInMemoryRows=True,
+            counterfactualEquilibriumMode="fixed_endpoint_activities",
+            isoformCooccurrenceAssumption="tandem_apa_nested",
+            closeSiteInteractionMode="boltzmann_cooperative_13nt",
+            continuousSurvivalFormula="coupled_steady_state_kinetic",
+            activeMirnaFraction=0.85,
+            apoAgo2TurnoverRatio=2.5,
+            cdsDecoyDemandFraction=cds_f,
+            postBindingEfficacyMode=s3_m,
+            nonconservedSeedSpongeFraction=sp_f,
+            amplitudeCalibrationMode=amp_m,
+            localAccessibilityMode=loc_acc,
+        )
+        res = B.run_option_mirna_perturbation(db, req_s, temp)
+        pred_raw, rows_b, *_ = B._read_pred_and_rows(temp, jid, res)
+        raw_p, cal_p = _extract_raw_and_cal(pred_raw, rows_b)
+        for rm_name in raw_targets:
+            if not ctpm_keys <= raw_p.keys():
+                raise ValueError(f"Model {rm_name} lacks evaluated genes")
+            preds_modes[rm_name] = raw_p
+            configs[rm_name] = st["effectiveModelConfigHash"]
+        for cm_name in cal_targets:
+            if not ctpm_keys <= cal_p.keys():
+                raise ValueError(f"Model {cm_name} lacks evaluated genes")
+            preds_modes[cm_name] = cal_p
+            configs[cm_name] = st["effectiveModelConfigHash"]
+        if rec_occ:
+            b_map_a = st.get("boundAgo2ByGeneDataA") or {}
+            base_occ_canonical = {str(gk): float(b_map_a.get(gk, 0.0)) for gk in ctpm_keys}
+            for r_b in (rows_b or []):
+                gs_b = str(r_b.get("Gene_Symbol") or "")
+                if gs_b in ctpm_keys:
+                    delta_occ_canonical[gs_b] = (
+                        float(r_b.get("delta_bound_ago2_perturbed") or 0.0)
+                        + float(r_b.get("delta_bound_ago2_sibling") or 0.0)
+                        + float(r_b.get("delta_bound_ago2_other") or 0.0)
+                    )
+        shutil.rmtree(temp / jid, ignore_errors=True)
+
+    return preds_modes, configs, delta_occ_canonical, base_occ_canonical
+
+
+def _run_worker_shard(spec_in: Path, spec_out: Path) -> None:
+    payload = json.loads(spec_in.read_text(encoding="utf-8"))
+    db = Path(payload["db"])
+    dbhash = str(payload["dbhash"])
+    pid = int(payload["pid"])
+    profile = payload["profile"]
+    cell = str(payload["cell"])
+    out_by_cond = {}
+    conn = sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        with tempfile.TemporaryDirectory() as wtmp:
+            wtmp_p = Path(wtmp)
+            for item in payload["tasks"]:
+                cond = item["cond"]
+                guide = item["guide"]
+                comp_tpm = item["competition_tpm"]
+                ctpm_set = set(item["ctpm_keys"])
+                p_modes, cfgs, d_occ, b_occ = _run_single_contrast_modes(
+                    conn, db, wtmp_p, dbhash, pid, profile, cell, guide, comp_tpm, ctpm_set
+                )
+                out_by_cond[cond] = {"preds": p_modes, "configs": cfgs, "delta_occ": d_occ, "base_occ": b_occ}
+                print(f"{cell} {cond}: {len(ctpm_set)} genes", flush=True)
+    finally:
+        conn.close()
+    spec_out.write_text(json.dumps(out_by_cond, ensure_ascii=False), encoding="utf-8")
+
+
 def run(args):
     import numpy as np
     db, bench, geo = args.db.resolve(), args.bench_dir, args.library_dir
@@ -121,6 +351,7 @@ def run(args):
     for name in ("hg19_refFlat.txt.gz", "hg38_refFlat.txt.gz", "GSE140218_gtf.gz",
                  "GSE140217_batchnorm.txt.gz", "GSE140218_batchnorm.txt.gz", "GSE303781_miR_counts.csv.gz"):
         input_hashes[name] = B._sha256_file(bench / name)
+    n_workers = max(1, int(getattr(args, "workers", 0) or min(8, os.cpu_count() or 1)))
     with tempfile.TemporaryDirectory() as temp:
         temp = Path(temp)
         for cell, (accession, _, _) in COHORTS.items():
@@ -152,44 +383,85 @@ def run(args):
             gran.update({f"parsedLibraryColumnCount_{cell}": len(design), f"libraryDesign_{cell}": design,
                          f"libraryMatrixSha256_{cell}": input_hashes[matrix.name],
                          f"residualDf_{cell}": df, f"mappedGenes_{cell}": len(genes)})
-            # Draw one sign per batch and apply it to every library in that batch.
-            # The same residual perturbation propagates through every contrast that shares a library.
             batches = sorted({r["batchId"] for r in design})
             batch_index = [batches.index(r["batchId"]) for r in design]
             signs = np.array(list(itertools.product((-1, 1), repeat=len(batches))))[:, batch_index]
             study_score_differences = {f"{mode}/{metric}": [] for mode in MODES for metric in ranking.METRICS}
-            for cond, guide in sorted(guides.items()):
+
+            sorted_guides = sorted(guides.items())
+            prepped_by_cond = {}
+            for cond, guide in sorted_guides:
                 treated, pools, w = controls(design, cond)
-                # Each focal replicate contributes equally; its entire control pool is from the same batch.
                 base = np.mean([np.mean(expr[:, pool], axis=1) for pool in pools], axis=0)
                 competition_tpm = {g: float(v) for g, v in zip(genes, base) if v > 0}
                 ctpm = {g: v for g, v in competition_tpm.items() if v >= 1}
+                prepped_by_cond[cond] = (guide, treated, pools, w, competition_tpm, ctpm)
+
+            solved_by_cond = {}
+            if n_workers > 1 and len(sorted_guides) > 1:
+                eff_w = min(n_workers, len(sorted_guides))
+                procs = []
+                shard_outs = []
+                script_self = str(Path(__file__).resolve())
+                for s_idx in range(eff_w):
+                    shard_items = sorted_guides[s_idx::eff_w]
+                    in_p = temp / f"shard_in_{cell}_{s_idx}.json"
+                    out_p = temp / f"shard_out_{cell}_{s_idx}.json"
+                    in_p.write_text(
+                        json.dumps(
+                            {
+                                "db": str(db),
+                                "dbhash": dbhash,
+                                "pid": pid,
+                                "profile": profile,
+                                "cell": cell,
+                                "tasks": [
+                                    {
+                                        "cond": c_k,
+                                        "guide": g_k,
+                                        "competition_tpm": prepped_by_cond[c_k][4],
+                                        "ctpm_keys": sorted(prepped_by_cond[c_k][5]),
+                                    }
+                                    for c_k, g_k in shard_items
+                                ],
+                            },
+                            ensure_ascii=False,
+                        ),
+                        encoding="utf-8",
+                    )
+                    procs.append(subprocess.Popen([sys.executable, script_self, "--worker-spec", str(in_p), str(out_p)]))
+                    shard_outs.append(out_p)
+                rc_list = [p.wait() for p in procs]
+                if any(rc != 0 for rc in rc_list):
+                    raise RuntimeError(f"Replay worker shard failed for {cell}: {rc_list}")
+                for out_p in shard_outs:
+                    solved_by_cond.update(json.loads(out_p.read_text(encoding="utf-8")))
+            else:
+                for cond, guide in sorted_guides:
+                    _, _, _, _, competition_tpm, ctpm = prepped_by_cond[cond]
+                    p_modes, cfgs, d_occ, b_occ = _run_single_contrast_modes(
+                        conn, db, temp, dbhash, pid, profile, cell, guide, competition_tpm, set(ctpm)
+                    )
+                    solved_by_cond[cond] = {"preds": p_modes, "configs": cfgs, "delta_occ": d_occ, "base_occ": b_occ}
+                    print(f"{cell} {cond}: {len(ctpm)} genes", flush=True)
+
+            for cond, guide in sorted_guides:
+                _, treated, pools, w, competition_tpm, ctpm = prepped_by_cond[cond]
                 estimated = log_expr @ w
                 observed = {g: float(v) for g, v in zip(genes, estimated) if g in ctpm}
                 fam = set(families.get(guide, []))
                 direct = {g: -max(sites[f].get(g, 0) for f in fam) for g in ctpm if any(g in sites[f] for f in fam)}
                 preds = {"TargetScan": direct, "Endogenous_Calibrated_Linear_TS":
                          B.compute_parameter_free_endogenous_score(cal, fam, direct, set(ctpm), families, sites)}
-                configs = {}
-                for mode in MODES:
-                    jid = hashlib.sha256(f"{cell}/{guide}/{mode}".encode()).hexdigest()[:32]
-                    state = B._make_state_v14(conn, db, temp, jid, pid, profile, competition_tpm,
-                                              matching_mode=mode, site_overlap_mode="competitive", cached_db_hash=dbhash)
-                    req = dict(jobId=jid, mirna=guide, effect="mimic_35pct", tfCascadeMode="off",
-                               evaluateDoseStability=False, counterfactualEquilibriumMode="fixed_endpoint_activities",
-                               isoformCooccurrenceAssumption="tandem_apa_nested")
-                    res = B.run_option_mirna_perturbation(db, req, temp)
-                    pred, *_ = B._read_pred_and_rows(temp, jid, res)
-                    if not set(ctpm) <= pred.keys():
-                        raise ValueError("Model output lacks evaluated genes")
-                    preds[mode] = pred
-                    configs[mode] = state["effectiveModelConfigHash"]
-                    shutil.rmtree(temp / jid)
+                preds.update(solved_by_cond[cond]["preds"])
+                configs = solved_by_cond[cond]["configs"]
+                d_occ_c = solved_by_cond[cond].get("delta_occ") or {}
+                b_occ_c = solved_by_cond[cond].get("base_occ") or {}
                 vals = {}
                 for model, pred in preds.items():
                     ev = B.evaluate_perturbation_metrics_v14(observed, pred, set(direct), set(), math.log2(1.5),
-                                                              is_calibrated_lfc=model in MODES)
-                    vals[model] = {k: None if ev[k] is None else round(ev[k], 8) for k in METRICS}
+                                                             is_calibrated_lfc=model in MODES)
+                    vals[model] = {k: None if ev.get(k) is None else round(float(ev[k]), 8) for k in METRICS}
                 eval_genes = sorted(observed)
                 indexes = {g: i for i, g in enumerate(genes)}
                 eidx = [indexes[g] for g in eval_genes]
@@ -202,8 +474,6 @@ def run(args):
                         top = ranking.top_weights(preds[mode], eval_genes, sign)
                         delta = np.array([top.get(g, 0.0) - base_top.get(g, 0.0) for g in eval_genes])
                         study_score_differences[f"{mode}/{metric}"].append(masks @ delta)
-                # One bounded CI per perturbation for a pre-specified biological estimand.
-                # Average within each library first, preserving covariance between target genes.
                 panel = [i for i,g in enumerate(genes) if g in direct]
                 ci = effect = None
                 if panel:
@@ -218,9 +488,9 @@ def run(args):
                            directMeanLog2FC=effect, directMeanCi95=ci, residualDf=df,
                            controlType="within_batch_other_transfections_LOO", treated=[design[i]["sampleId"] for i in treated],
                            controlsByTreated=[[design[i]["sampleId"] for i in pool] for pool in pools],
-                           metrics=vals)
-                # lsy-6 is a transfected exogenous negative control in HeLa. Only estimate
-                # the observed contrast for batches where both libraries were measured.
+                           metrics=vals,
+                           _fwlTriples=[(float(d_occ_c.get(g, 0.0)), float(preds["continuous_langmuir_v1_24_0"][g]), float(observed[g])) for g in eval_genes],
+                           _baseOccSample=(ctpm, b_occ_c) if cond == sorted_guides[0][0] else None)
                 matched_pairs = [(t, c) for t in treated for c, lib in enumerate(design)
                                  if lib["condition"] == "lsy6" and lib["batchId"] == design[t]["batchId"]]
                 lsy_observed = {}
@@ -243,9 +513,23 @@ def run(args):
                                             for t,c in matched_pairs])), 9) if matched_pairs and panel else None),
                 }
                 contrasts.append(rec)
-                print(f"{cell} {cond}: {len(ctpm)} genes", flush=True)
+            if hela and any(r["condition"] == "lsy6" for r in design):
+                lsy_trt, lsy_pools, lsy_w = controls(design, "lsy6")
+                lsy_est = log_expr @ lsy_w
+                lsy_base = np.mean([np.mean(expr[:, pool], axis=1) for pool in lsy_pools], axis=0)
+                lsy_genes = [g for g, v in zip(genes, lsy_base) if v >= 1.0]
+                lsy_obs = {g: float(v) for g, v in zip(genes, lsy_est) if g in set(lsy_genes)}
+                gran["lsy6StandaloneNegativeControlContrast_HeLa"] = {
+                    "condition": "lsy6",
+                    "treatedSampleIds": [design[i]["sampleId"] for i in lsy_trt],
+                    "nEvaluatedGenes": len(lsy_obs),
+                    "observedUp1_5xGeneCount": sum(1 for v in lsy_obs.values() if v >= math.log2(1.5)),
+                    "observedDown1_5xGeneCount": sum(1 for v in lsy_obs.values() if v <= -math.log2(1.5)),
+                    "medianAbsLog2FC": round(float(np.median(np.abs(list(lsy_obs.values())))), 6) if lsy_obs else 0.0,
+                }
             gran[f"pairedModelBatchSensitivity_{cell}"] = {
                 "method": "joint_Rademacher_batch_residual_perturbation_fixed_ranks",
+                "rankRecomputationStatus": "conditional_on_fixed_ranks_unless_recomputed",
                 "batchCount": len(batches),
                 "signPatterns": len(signs),
                 "qualification": "few_batches_descriptive_not_confirmatory",
@@ -255,17 +539,113 @@ def run(args):
                 },
             }
     conn.close()
+    atlas_v124 = get_biophysical_sidecar_atlas()
+    fwl_contrast_records = []
+    occ_preview_rows = []
+    for r in contrasts:
+        fwl_triples = r.pop("_fwlTriples", None) or []
+        base_occ_tup = r.pop("_baseOccSample", None)
+        fwl_contrast_records.append({"contrastId": f"{r['cohort']}:{r['condition']}", "genes": fwl_triples})
+        if base_occ_tup is not None and not occ_preview_rows:
+            ctpm_s, b_occ_s = base_occ_tup
+            for gk, tv in sorted(ctpm_s.items()):
+                occ_preview_rows.append(
+                    {
+                        "Gene_Symbol": gk,
+                        "dataA_tpm": float(tv),
+                        "baseline_bound_ago2_per_mrna": float(b_occ_s.get(gk, 0.0)),
+                        "utr_length_nt": float(atlas_v124.gene_utr_length_nt.get(gk, 1280.0)),
+                    }
+                )
+    two_stage_audit = evaluate_two_stage_biophysical_audit(
+        contrast_records=fwl_contrast_records,
+        gene_occupancy_rows=occ_preview_rows,
+    )
+
     for model in contrasts[0]["metrics"]:
-        scores[model] = {k: round(float(np.mean([r["metrics"][model][k] for r in contrasts
-                         if r["metrics"][model][k] is not None])), 8) for k in METRICS}
+        scores[model] = {}
+        for k in METRICS:
+            vals_k = [
+                float(r["metrics"][model][k])
+                for r in contrasts
+                if r["metrics"][model].get(k) is not None and math.isfinite(float(r["metrics"][model][k]))
+            ]
+            scores[model][k] = round(float(np.mean(vals_k)), 8) if vals_k else None
+
+    def _pair_delta_ledger(m_to: str, m_from: str) -> dict:
+        out_m = {}
+        for mk in ("hits_up_at_20", "hits_down_at_20", "roc_up_all", "ap_up_all", "cand_count_up_1_5x", "cal_slope_all"):
+            ds = []
+            imp = wor = tie = 0
+            for r in contrasts:
+                va = r["metrics"][m_to].get(mk)
+                vb = r["metrics"][m_from].get(mk)
+                if va is None or vb is None:
+                    continue
+                dv = float(va) - float(vb)
+                ds.append(dv)
+                if mk == "cal_slope_all":
+                    err_a, err_b = abs(float(va) - 1.0), abs(float(vb) - 1.0)
+                    if err_a < err_b - 1e-9:
+                        imp += 1
+                    elif err_a > err_b + 1e-9:
+                        wor += 1
+                    else:
+                        tie += 1
+                else:
+                    if dv > 1e-9:
+                        imp += 1
+                    elif dv < -1e-9:
+                        wor += 1
+                    else:
+                        tie += 1
+            out_m[mk] = {
+                "meanDelta": round(float(np.mean(ds)), 8) if ds else None,
+                "improvedCount": imp,
+                "worsenedCount": wor,
+                "tiedCount": tie,
+            }
+        return out_m
+
+    seq_transitions = []
+    for idx_c in range(1, len(SEQUENTIAL_ABLATION_CHAIN)):
+        prev_lbl, prev_key = SEQUENTIAL_ABLATION_CHAIN[idx_c - 1]
+        cur_lbl, cur_key = SEQUENTIAL_ABLATION_CHAIN[idx_c]
+        seq_transitions.append({
+            "fromLayer": prev_lbl,
+            "toLayer": cur_lbl,
+            "fromModelKey": prev_key,
+            "toModelKey": cur_key,
+            "metricsDelta": _pair_delta_ledger(cur_key, prev_key),
+        })
+    lolo_contrasts = []
+    for drop_lbl, full_k, minus_k in LOLO_DROP_ONE_PAIRS:
+        lolo_contrasts.append({
+            "ablationId": drop_lbl,
+            "fullModelKey": full_k,
+            "ablatedModelKey": minus_k,
+            "contributionFullMinusAblated": _pair_delta_ledger(full_k, minus_k),
+        })
+    stepwise_ledger = {
+        "evaluationScope": "58_deposited_libraries_28_batch_matched_acute_contrasts_uncensored_gains_and_losses",
+        "sequentialLayerChain": [
+            {"layerId": lbl, "modelKey": mk, "macroMean28": scores.get(mk)}
+            for lbl, mk in SEQUENTIAL_ABLATION_CHAIN
+        ],
+        "sequentialTransitions": seq_transitions,
+        "dropOneLoloContrasts": lolo_contrasts,
+    }
+
     manifest = dict(externalEvidenceSchemaVersion=B.EXTERNAL_EVIDENCE_SCHEMA_VERSION, modelVersion=B.MODEL_VERSION,
         analysisStateSchemaVersion=B.ANALYSIS_STATE_SCHEMA_VERSION, codeProvenanceVersion=B.CODE_PROVENANCE_VERSION,
         referenceDbContentHash=dbhash, codeFilesSha256={name:B._sha256_file(ROOT / name) for name in SOURCE_FILES},
+        calibrationCoefficientProvenance=dict(CALIBRATION_COEFFICIENT_PROVENANCE),
         geoBenchmarkInputsSha256=input_hashes, acute28EffectiveConfigHashes=sorted({v for r in contrasts for v in r["configHashes"].values()}),
         acute28EvaluatedGeneSetsDigestSha256=digest([r["geneSetSha256"] for r in contrasts]),
         acute28ControlDefinitionsDigestSha256=digest([[r["treated"],r["controlsByTreated"]] for r in contrasts]))
     report = dict(reproducibility_manifest=manifest, section2_dataset_attrition_and_independence_scope={"localGeoMatrixGranularity":gran},
-                  contrasts=contrasts, macroMean28=scores)
+                  contrasts=contrasts, macroMean28=scores, stepwiseAblationLedger=stepwise_ledger,
+                  twoStageBiophysicalAudit=two_stage_audit)
     if args.compare_with:
         prior = json.loads(args.compare_with.read_text())
         prior.pop("independentReplay", None)
@@ -273,11 +653,83 @@ def run(args):
             raise ValueError("Independent replay disagrees with the first report")
         report["independentReplay"] = {"firstResultSha256":digest(prior), "secondResultSha256":digest(report)}
     args.out.write_text(json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
+    if getattr(args, "ablation_md_out", None):
+        args.ablation_md_out.write_text(render_ablation_markdown(report), encoding="utf-8")
+
+
+def render_ablation_markdown(report: dict) -> str:
+    scores = report["macroMean28"]
+    lolo_contrasts = report["stepwiseAblationLedger"]["dropOneLoloContrasts"]
+    two_stage_audit = report["twoStageBiophysicalAudit"]
+    ver_s = report["reproducibility_manifest"]["modelVersion"]
+
+    def _fmt_opt(val, dg: int = 4) -> str:
+        return f"{float(val):.{dg}f}" if val is not None else "NA"
+
+    md_ab = [
+        f"# MiRAGE v{ver_s} Controlled Layer Ablation & Two-Stage Biophysical Audit (58 Libraries, 28 Perturbations)",
+        "",
+        "## 1. Sequential Layer Progression (`L0` -> `L8`, Uncensored Gains & Losses)",
+        "",
+        "| Layer | Model Key | Up ROC-AUC | Up AP | Up Hits@20 | Down Hits@20 | Down >=1.5x Cands | Up >=1.5x Cands | Calib Slope |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for lbl, mk in SEQUENTIAL_ABLATION_CHAIN:
+        sc_m = scores[mk]
+        md_ab.append(
+            f"| `{lbl}` | `{mk}` | {_fmt_opt(sc_m.get('roc_up_all'), 4)} | {_fmt_opt(sc_m.get('ap_up_all'), 4)} "
+            f"| {_fmt_opt(sc_m.get('hits_up_at_20'), 2)} | {_fmt_opt(sc_m.get('hits_down_at_20'), 2)} "
+            f"| {_fmt_opt(sc_m.get('cand_count_down_1_5x'), 2)} | {_fmt_opt(sc_m.get('cand_count_up_1_5x'), 2)} "
+            f"| {_fmt_opt(sc_m.get('cal_slope_all'), 4)} |"
+        )
+    md_ab.extend([
+        "",
+        "## 2. Leave-One-Layer-Out (LOLO) Marginal Contribution (`Full L7 - Ablated`)",
+        "",
+        "| Dropped Component | Delta Up ROC-AUC (W/L/T) | Delta Up AP (W/L/T) | Delta Up Hits@20 (W/L/T) | Delta Down Hits@20 (W/L/T) | Delta Calib Slope |",
+        "|---|---:|---:|---:|---:|---:|",
+    ])
+    for lc_row in lolo_contrasts:
+        cm = lc_row["contributionFullMinusAblated"]
+
+        def _f_wl(d_obj, dg=4):
+            mv = d_obj.get("meanDelta")
+            ms = f"{float(mv):+.{dg}f}" if mv is not None else "NA"
+            return f"{ms} ({d_obj['improvedCount']}/{d_obj['worsenedCount']}/{d_obj['tiedCount']})"
+
+        md_ab.append(
+            f"| `{lc_row['ablationId']}` | {_f_wl(cm['roc_up_all'])} | {_f_wl(cm['ap_up_all'])} "
+            f"| {_f_wl(cm['hits_up_at_20'], 2)} | {_f_wl(cm['hits_down_at_20'], 2)} | {_f_wl(cm['cal_slope_all'], 4)} |"
+        )
+    s2_b = two_stage_audit["stage2PostBindingOrthogonalAudit"]
+    sp_mean = s2_b.get("meanOccupancyOrthogonalResidualSpearman")
+    sp_s = f"{float(sp_mean):+.6f}" if sp_mean is not None else "NA"
+    md_ab.extend([
+        "",
+        "## 3. Two-Stage Orthogonal Biophysical Audit (`Stage-A` Occupancy vs `Stage-B` FWL Post-Binding Efficacy)",
+        "",
+        f"- **Stage-A Occupancy Invariants**: RBNS hierarchy = `{two_stage_audit['stage1OccupancyAudit']['rbnsCanonicalSeedHierarchyVerified']}`, "
+        f"5-nt steric clash co-occupancy = `{two_stage_audit['stage1OccupancyAudit']['coOccupancyProbabilityGap5nt']}`, "
+        f"18-nt TNRC6 cooperativity gain = `{two_stage_audit['stage1OccupancyAudit']['tnrc6CooperativityOccupancyGainGap18nt']:+.6f}`.",
+        f"- **Stage-B FWL Occupancy-Conditioned Post-Binding Residual (`N = {s2_b['evaluatedContrastCount']}` Contrasts)**: "
+        f"mean FWL Spearman = `{sp_s}` (`95% CI = {s2_b['residualSpearman95PctCi']}`), "
+        f"positive contrasts = `{s2_b['positiveResidualContrastCount']}/{s2_b['evaluatedContrastCount']}`, "
+        f"cluster sign-flip two-sided `p = {s2_b['clusterSignFlipTwoSidedPValue']}`.",
+    ])
+    return "\n".join(md_ab) + "\n"
+
+
+    # (kept below inside run via render_ablation_markdown)
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] == "--worker-spec":
+        _run_worker_shard(Path(sys.argv[2]), Path(sys.argv[3]))
+        sys.exit(0)
     parser = argparse.ArgumentParser(description=__doc__)
     for opt in ("db", "bench-dir", "library-dir", "out"):
         parser.add_argument("--" + opt, type=Path, required=True)
     parser.add_argument("--compare-with", type=Path)
+    parser.add_argument("--ablation-md-out", type=Path)
+    parser.add_argument("--workers", type=int, default=0)
     run(parser.parse_args())

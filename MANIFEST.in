@@ -1,0 +1,12 @@
+include README.md LICENSE CHANGELOG.md CITATION.cff pyproject.toml requirements.txt _mirage_build_backend.py
+include METHOD_DESIGN.md PUBLICATION_GUIDE_JA.md THIRD_PARTY_DATA.md DEPLOYMENT_LEGAL_CHECKLIST.md SERVER_CONFIG.md
+include REVISION_ARCHIVE_v1_16_to_v1_24_0.md RELEASE_NOTES_v1_16_0_to_v1_24_0.md
+graft public
+graft sql
+graft data/sidecars
+include data/tissues.tsv data/demo_mirna_input.csv data/README.md
+prune data/downloads
+prune data/results
+prune data/demo
+exclude data/reference.sqlite*
+prune tests

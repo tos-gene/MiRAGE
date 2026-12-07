@@ -13,7 +13,12 @@ data/demo/
 *.p12
 *.pfx
 
-# Python and test caches
+# Python packaging, virtual environments, and test caches
+build/
+dist/
+*.egg-info/
+.venv/
+venv/
 __pycache__/
 */__pycache__/
 *.py[cod]

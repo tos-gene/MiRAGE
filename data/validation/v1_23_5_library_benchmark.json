@@ -1,0 +1,5217 @@
+{
+  "reproducibility_manifest": {
+    "externalEvidenceSchemaVersion": 3,
+    "modelVersion": "1.23.5",
+    "analysisStateSchemaVersion": 30,
+    "codeProvenanceVersion": "MiRAGE-1.23.5",
+    "referenceDbContentHash": "sha256:39c7fc2661f1d31f9c32994beac611d7644768e95ddfce7849f0845314f76a51",
+    "codeFilesSha256": {
+      "scripts/replay_geo_libraries.py": "36a4d4a8f09c6304578b10a3cf38006690c04587182edc0565170cb4dfe59f20",
+      "scripts/run_benchmark_evaluation.py": "bb673edbbc8dcbb9780ddc8385b81970f3f916d055cfc0ef2adb0da4b88d62ab",
+      "scripts/benchmark_rank_contrast.py": "111829e48b6e2f8077fc05bd36e3b6d547528be31b4c27c849f629c4f47c7ce2",
+      "server/analysis.py": "f8f5b98dc43af3dfd621994cf87c7831cf472ea1186988ffa1b8cbe1db651421",
+      "mirage_core/__init__.py": "a2199fb6f9332f7fc89bbfdd75bd7f2c670efb11b74d55a7b758c226750d943b",
+      "mirage_core/__main__.py": "881e191e24e915edf1d15e2d43db35198914c1f949c903aadbf94bb8f14732bc",
+      "mirage_core/atlas_sidecar.py": "3ff7a25187ef1f1b6168ea3313ee143d48bc0ba988f6e79de9a734213144aa69",
+      "mirage_core/bigwig_pure.py": "53a3a4066e8efda86f58353a97146215c41b4bd696b7d917ef6c60fdc0663f53",
+      "mirage_core/biophysics.py": "55ef708d51ff525b11e0bd312d2afbeeb62f474bf2b81ebdb50341df33070616",
+      "mirage_core/cli.py": "9674b25144b305fc61bb12b3ab6f19f1761128b4c74a101587d966937b137fb6",
+      "mirage_core/coupled_isoform_fast.py": "9b4564a7774e11613acb5f9ba98243377b664083613dc3abe9195152326d7603",
+      "mirage_core/disambiguation.py": "24a7223e026abbbfbe683a188126eea92a3bab19195f8140ee4dca15edb84cce",
+      "mirage_core/dose_nlme.py": "1c560d4fb1552c02dd0ecdf6c5c31849755fada991bdb13adcb8e87fdb77c4fe",
+      "mirage_core/equilibrium.py": "180588c5e61e5fe29673160649dd9eacd347eeb9b17fd06ae1a4147c5783b3e6",
+      "mirage_core/io_sqlite.py": "60be770f6ed115abe0e96f0bc8ce4f843bd27f5fefedb9b9bfbc42a2aef85209",
+      "mirage_core/mediation.py": "b7d2f85f20734cfe7146904a93a84521991934aba5174cdd1cde3da04a89a574",
+      "mirage_core/pipeline.py": "15ec6f64f9211e5670595551467ac29491a7bad57f385388d6f55495011bd7bb",
+      "mirage_core/presets.py": "f19f152f1b04b4245ffbfd33234d32c409b3f88849127c62d8ce29ae1b8dc087",
+      "mirage_core/protocol_card.py": "fd94b8a8f81d2014b7535f25c0aae250baba91d6ae10fc4b8e2b9d68e44f87fe",
+      "mirage_core/reverse_inference.py": "5c5138a088757e3b0d69606f3cdee636ba41da9b5d7e8c184ec9518d72cb3c79",
+      "mirage_core/sdk.py": "9cd4250b590bec9f76acb98ddcc38ebf6ef88d06c1aec2654fa44178af09ccc7",
+      "mirage_core/site_store_csr.py": "bc27c3f44f581812f9050ff6ec1d74cc2dd6397be8adca76ac2a5cdb51f3f98a",
+      "data/sidecars/mirage_biophysical_atlas_v1_23_5.npz": "3f4e4ec64e68bc4fbc23753f8db30844e00661b08fc3d3858c7893b9b198fbca"
+    },
+    "calibrationCoefficientProvenance": {
+      "calibrationVersion": "mirage_amplitude_calibration_v1_23_5",
+      "primaryScoringColumn": "calibrated_log2_fold_change",
+      "uncalibratedColumn": "log2_fold_change",
+      "trainingCohortSeries": [
+        "GSE140217_HeLa_acute16",
+        "GSE140218_HEK293FT_acute12"
+      ],
+      "trainingProtocol": "leave_one_perturbation_out_nested_cv_on_acute_28_contrasts",
+      "fixedParameters": {
+        "freeAgo2ActivityScale": 3.0,
+        "degradationGain": 1.82,
+        "indirectDerepressionGain": 2.1
+      },
+      "strictlyHeldOutExternalStudies": [
+        "GSE52530_HeLa_mock",
+        "GSE197483_HeLa_mock",
+        "GSE196460_HEK293T_ZSWIM8"
+      ],
+      "reuseDisclosureNote": "Global amplitude gains were selected on the GSE140217/GSE140218 acute transfection series via LOO-CV; calibration slopes on GSE140217/GSE140218 reflect within-series LOO fit, whereas GSE52530, GSE197483, and prospective EXT-03 cohorts are strictly out-of-study."
+    },
+    "geoBenchmarkInputsSha256": {
+      "hg19_refFlat.txt.gz": "09ae43f2f5c7aba6133b2bf01716e860ab33183a33598aa95aab7a8db3a30282",
+      "hg38_refFlat.txt.gz": "8d6bb2d024c1c0c466ed5f2cb05eeb1c9d1ccba03d8c525ffac5a0fab790da1e",
+      "GSE140218_gtf.gz": "f5d58153ec5677638b6f0856a9f2a869d331e36490aadacba216a3849ce08ca9",
+      "GSE140217_batchnorm.txt.gz": "327f446efc7d6d38dd56e2418c0aab5cf016f0e06caa9f86dd05c9d91a1e4656",
+      "GSE140218_batchnorm.txt.gz": "733ef74c4d501d30ba7d3ee464cb3a0cacc25867f518d8d33f7ac6b85e2b4e71",
+      "GSE303781_miR_counts.csv.gz": "854d9d0c38992a61874ae4e29dd49b5a3f6b911ce7a4da0d248aecc03bce57e0",
+      "GSE140217_logtpm.tsv.gz": "749625ec31315e45105b4f2207e8f5681af306a0c7c1800628a729be6e40afbe",
+      "GSE140217_family.soft.gz": "58ebe97fbd4df479fafc02850c0ea4e307e2b4bee72661b5aa7e0cd60193d421",
+      "GSE140218_logtpm.tsv.gz": "5faa954e5491d60066e27c303487ded5fc2483f0e6a0b53511c9ddd3b0901b3a",
+      "GSE140218_family.soft.gz": "0147b18abf2fd8e5bcd9ab81dfc3eb5c162ad27db5d308b7759dacb59a426579"
+    },
+    "acute28EffectiveConfigHashes": [
+      "sha256:122444f924ea96898d3e6c270994b351e7fcec15c6f43b7aae9f40fe1c09b71c",
+      "sha256:56d3791b3e40549c3cb2c3848c7a986a36ab30c4a82d0d0ceada74cb3c64706b",
+      "sha256:73bbed51df6e5c741cdc067ed279ca4e2f2eacb8ed80462cae244cd18f581e95",
+      "sha256:7e9026e46151430a88f348e36e78a4a4f730234a67d1b8cc92d38713051e9aa3",
+      "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1",
+      "sha256:b3e3eb9a14d47dc1dae708da3f596cb1feb225408c302e0a36040b65999fdb17",
+      "sha256:c85d021874ba0566c3ff904a28f0a3828c214d4794814ee01ba719b7fa0b90a6",
+      "sha256:cfbff43e424ba589109b771896fc969a572a9c76546329de8b7806b646154c51"
+    ],
+    "acute28EvaluatedGeneSetsDigestSha256": "264dd1cfaf2a8a75394a9d17101710b74e1e9f277ccd6ad7da390da1aee4655d",
+    "acute28ControlDefinitionsDigestSha256": "04fc5bb9dd74b22736bba7ebae4f223736ab89ab801bcd486dc5d4f26ca3838d"
+  },
+  "section2_dataset_attrition_and_independence_scope": {
+    "localGeoMatrixGranularity": {
+      "parsedLibraryColumnCount_HeLa": 34,
+      "libraryDesign_HeLa": [
+        {
+          "column": "mir144_rep1_batch1",
+          "sampleId": "GSM4156783",
+          "condition": "mir144",
+          "biologicalReplicate": "1",
+          "batchId": "1"
+        },
+        {
+          "column": "mir199a_rep1_batch1",
+          "sampleId": "GSM4156784",
+          "condition": "mir199a",
+          "biologicalReplicate": "1",
+          "batchId": "1"
+        },
+        {
+          "column": "mir204_rep1_batch1",
+          "sampleId": "GSM4156785",
+          "condition": "mir204",
+          "biologicalReplicate": "1",
+          "batchId": "1"
+        },
+        {
+          "column": "mir137_rep1_batch2",
+          "sampleId": "GSM4156786",
+          "condition": "mir137",
+          "biologicalReplicate": "1",
+          "batchId": "2"
+        },
+        {
+          "column": "mir143_rep1_batch2",
+          "sampleId": "GSM4156787",
+          "condition": "mir143",
+          "biologicalReplicate": "1",
+          "batchId": "2"
+        },
+        {
+          "column": "mir144_rep2_batch2",
+          "sampleId": "GSM4156788",
+          "condition": "mir144",
+          "biologicalReplicate": "2",
+          "batchId": "2"
+        },
+        {
+          "column": "mir155_rep1_batch2",
+          "sampleId": "GSM4156789",
+          "condition": "mir155",
+          "biologicalReplicate": "1",
+          "batchId": "2"
+        },
+        {
+          "column": "mir199a_rep2_batch2",
+          "sampleId": "GSM4156790",
+          "condition": "mir199a",
+          "biologicalReplicate": "2",
+          "batchId": "2"
+        },
+        {
+          "column": "mir204_rep2_batch2",
+          "sampleId": "GSM4156791",
+          "condition": "mir204",
+          "biologicalReplicate": "2",
+          "batchId": "2"
+        },
+        {
+          "column": "mir205_rep1_batch2",
+          "sampleId": "GSM4156792",
+          "condition": "mir205",
+          "biologicalReplicate": "1",
+          "batchId": "2"
+        },
+        {
+          "column": "mir223_rep1_batch2",
+          "sampleId": "GSM4156793",
+          "condition": "mir223",
+          "biologicalReplicate": "1",
+          "batchId": "2"
+        },
+        {
+          "column": "mir7_rep1_batch3",
+          "sampleId": "GSM4156794",
+          "condition": "mir7",
+          "biologicalReplicate": "1",
+          "batchId": "3"
+        },
+        {
+          "column": "mir137_rep2_batch3",
+          "sampleId": "GSM4156795",
+          "condition": "mir137",
+          "biologicalReplicate": "2",
+          "batchId": "3"
+        },
+        {
+          "column": "mir139_rep1_batch3",
+          "sampleId": "GSM4156796",
+          "condition": "mir139",
+          "biologicalReplicate": "1",
+          "batchId": "3"
+        },
+        {
+          "column": "mir153_rep1_batch3",
+          "sampleId": "GSM4156797",
+          "condition": "mir153",
+          "biologicalReplicate": "1",
+          "batchId": "3"
+        },
+        {
+          "column": "mir182_rep1_batch3",
+          "sampleId": "GSM4156798",
+          "condition": "mir182",
+          "biologicalReplicate": "1",
+          "batchId": "3"
+        },
+        {
+          "column": "mir205_rep2_batch3",
+          "sampleId": "GSM4156799",
+          "condition": "mir205",
+          "biologicalReplicate": "2",
+          "batchId": "3"
+        },
+        {
+          "column": "mir216b_rep1_batch3",
+          "sampleId": "GSM4156800",
+          "condition": "mir216b",
+          "biologicalReplicate": "1",
+          "batchId": "3"
+        },
+        {
+          "column": "let7_rep2_batch5",
+          "sampleId": "GSM4156809",
+          "condition": "let7",
+          "biologicalReplicate": "2",
+          "batchId": "5"
+        },
+        {
+          "column": "lsy6_rep2_batch5",
+          "sampleId": "GSM4156810",
+          "condition": "lsy6",
+          "biologicalReplicate": "2",
+          "batchId": "5"
+        },
+        {
+          "column": "mir1_rep2_batch5",
+          "sampleId": "GSM4156811",
+          "condition": "mir1",
+          "biologicalReplicate": "2",
+          "batchId": "5"
+        },
+        {
+          "column": "mir124_rep2_batch5",
+          "sampleId": "GSM4156812",
+          "condition": "mir124",
+          "biologicalReplicate": "2",
+          "batchId": "5"
+        },
+        {
+          "column": "mir143_rep2_batch5",
+          "sampleId": "GSM4156813",
+          "condition": "mir143",
+          "biologicalReplicate": "2",
+          "batchId": "5"
+        },
+        {
+          "column": "mir153_rep2_batch5",
+          "sampleId": "GSM4156814",
+          "condition": "mir153",
+          "biologicalReplicate": "2",
+          "batchId": "5"
+        },
+        {
+          "column": "mir216b_rep2_batch5",
+          "sampleId": "GSM4156815",
+          "condition": "mir216b",
+          "biologicalReplicate": "2",
+          "batchId": "5"
+        },
+        {
+          "column": "mir223_rep2_batch5",
+          "sampleId": "GSM4156816",
+          "condition": "mir223",
+          "biologicalReplicate": "2",
+          "batchId": "5"
+        },
+        {
+          "column": "let7_rep1_batch4",
+          "sampleId": "GSM4156801",
+          "condition": "let7",
+          "biologicalReplicate": "1",
+          "batchId": "4"
+        },
+        {
+          "column": "lsy6_rep1_batch4",
+          "sampleId": "GSM4156802",
+          "condition": "lsy6",
+          "biologicalReplicate": "1",
+          "batchId": "4"
+        },
+        {
+          "column": "mir1_rep1_batch4",
+          "sampleId": "GSM4156803",
+          "condition": "mir1",
+          "biologicalReplicate": "1",
+          "batchId": "4"
+        },
+        {
+          "column": "mir7_rep2_batch4",
+          "sampleId": "GSM4156804",
+          "condition": "mir7",
+          "biologicalReplicate": "2",
+          "batchId": "4"
+        },
+        {
+          "column": "mir124_rep1_batch4",
+          "sampleId": "GSM4156805",
+          "condition": "mir124",
+          "biologicalReplicate": "1",
+          "batchId": "4"
+        },
+        {
+          "column": "mir139_rep2_batch4",
+          "sampleId": "GSM4156806",
+          "condition": "mir139",
+          "biologicalReplicate": "2",
+          "batchId": "4"
+        },
+        {
+          "column": "mir155_rep2_batch4",
+          "sampleId": "GSM4156807",
+          "condition": "mir155",
+          "biologicalReplicate": "2",
+          "batchId": "4"
+        },
+        {
+          "column": "mir182_rep2_batch4",
+          "sampleId": "GSM4156808",
+          "condition": "mir182",
+          "biologicalReplicate": "2",
+          "batchId": "4"
+        }
+      ],
+      "libraryMatrixSha256_HeLa": "749625ec31315e45105b4f2207e8f5681af306a0c7c1800628a729be6e40afbe",
+      "residualDf_HeLa": 13,
+      "mappedGenes_HeLa": 4266,
+      "lsy6StandaloneNegativeControlContrast_HeLa": {
+        "condition": "lsy6",
+        "treatedSampleIds": [
+          "GSM4156810",
+          "GSM4156802"
+        ],
+        "nEvaluatedGenes": 4266,
+        "observedUp1_5xGeneCount": 55,
+        "observedDown1_5xGeneCount": 134,
+        "medianAbsLog2FC": 0.144728
+      },
+      "pairedModelBatchSensitivity_HeLa": {
+        "method": "joint_Rademacher_batch_residual_perturbation_fixed_ranks",
+        "rankRecomputationStatus": "conditional_on_fixed_ranks_unless_recomputed",
+        "batchCount": 5,
+        "signPatterns": 32,
+        "qualification": "few_batches_descriptive_not_confirmatory",
+        "central95PercentOfPatterns": {
+          "continuous_langmuir/hits_up_at_20": [
+            -0.5625,
+            0.0625
+          ],
+          "continuous_langmuir/hits_down_at_20": [
+            0.125,
+            0.5
+          ],
+          "loading_competition_only/hits_up_at_20": [
+            -0.0625,
+            0.5
+          ],
+          "loading_competition_only/hits_down_at_20": [
+            0.0625,
+            0.4375
+          ],
+          "continuous_langmuir_v1_23/hits_up_at_20": [
+            -0.4375,
+            0.0765625
+          ],
+          "continuous_langmuir_v1_23/hits_down_at_20": [
+            0.3125,
+            0.6875
+          ],
+          "continuous_langmuir_v1_23_4/hits_up_at_20": [
+            -0.4375,
+            0.0
+          ],
+          "continuous_langmuir_v1_23_4/hits_down_at_20": [
+            0.5,
+            0.8125
+          ],
+          "continuous_langmuir_v1_23_5/hits_up_at_20": [
+            -0.4375,
+            0.0
+          ],
+          "continuous_langmuir_v1_23_5/hits_down_at_20": [
+            0.5,
+            0.8125
+          ]
+        }
+      },
+      "parsedLibraryColumnCount_HEK293FT": 24,
+      "libraryDesign_HEK293FT": [
+        {
+          "column": "mir122_rep1_batch1",
+          "sampleId": "GSM4156817",
+          "condition": "mir122",
+          "biologicalReplicate": "1",
+          "batchId": "1"
+        },
+        {
+          "column": "mir133_rep1_batch1",
+          "sampleId": "GSM4156818",
+          "condition": "mir133",
+          "biologicalReplicate": "1",
+          "batchId": "1"
+        },
+        {
+          "column": "mir145_rep1_batch1",
+          "sampleId": "GSM4156819",
+          "condition": "mir145",
+          "biologicalReplicate": "1",
+          "batchId": "1"
+        },
+        {
+          "column": "mir184_rep1_batch1",
+          "sampleId": "GSM4156820",
+          "condition": "mir184",
+          "biologicalReplicate": "1",
+          "batchId": "1"
+        },
+        {
+          "column": "mir216a_rep1_batch1",
+          "sampleId": "GSM4156821",
+          "condition": "mir216a",
+          "biologicalReplicate": "1",
+          "batchId": "1"
+        },
+        {
+          "column": "mir217_rep1_batch1",
+          "sampleId": "GSM4156822",
+          "condition": "mir217",
+          "biologicalReplicate": "1",
+          "batchId": "1"
+        },
+        {
+          "column": "mir219a_rep1_batch1",
+          "sampleId": "GSM4156823",
+          "condition": "mir219a",
+          "biologicalReplicate": "1",
+          "batchId": "1"
+        },
+        {
+          "column": "mir451a_rep1_batch1",
+          "sampleId": "GSM4156824",
+          "condition": "mir451a",
+          "biologicalReplicate": "1",
+          "batchId": "1"
+        },
+        {
+          "column": "mir138_rep1_batch2",
+          "sampleId": "GSM4156825",
+          "condition": "mir138",
+          "biologicalReplicate": "1",
+          "batchId": "2"
+        },
+        {
+          "column": "mir190a_rep1_batch2",
+          "sampleId": "GSM4156826",
+          "condition": "mir190a",
+          "biologicalReplicate": "1",
+          "batchId": "2"
+        },
+        {
+          "column": "mir200b_batch2",
+          "sampleId": "GSM4156827",
+          "condition": "mir200b",
+          "biologicalReplicate": "1",
+          "batchId": "2"
+        },
+        {
+          "column": "mir216a_rep2_batch2",
+          "sampleId": "GSM4156828",
+          "condition": "mir216a",
+          "biologicalReplicate": "2",
+          "batchId": "2"
+        },
+        {
+          "column": "mir217_rep2_batch2",
+          "sampleId": "GSM4156829",
+          "condition": "mir217",
+          "biologicalReplicate": "2",
+          "batchId": "2"
+        },
+        {
+          "column": "mir219a_rep2_batch2",
+          "sampleId": "GSM4156830",
+          "condition": "mir219a",
+          "biologicalReplicate": "2",
+          "batchId": "2"
+        },
+        {
+          "column": "mir375_rep1_batch2",
+          "sampleId": "GSM4156831",
+          "condition": "mir375",
+          "biologicalReplicate": "1",
+          "batchId": "2"
+        },
+        {
+          "column": "mir451a_rep2_batch2",
+          "sampleId": "GSM4156832",
+          "condition": "mir451a",
+          "biologicalReplicate": "2",
+          "batchId": "2"
+        },
+        {
+          "column": "mir122_rep2_batch3",
+          "sampleId": "GSM4156833",
+          "condition": "mir122",
+          "biologicalReplicate": "2",
+          "batchId": "3"
+        },
+        {
+          "column": "mir133_rep2_batch3",
+          "sampleId": "GSM4156834",
+          "condition": "mir133",
+          "biologicalReplicate": "2",
+          "batchId": "3"
+        },
+        {
+          "column": "mir138_rep2_batch3",
+          "sampleId": "GSM4156835",
+          "condition": "mir138",
+          "biologicalReplicate": "2",
+          "batchId": "3"
+        },
+        {
+          "column": "mir145_rep2_batch3",
+          "sampleId": "GSM4156836",
+          "condition": "mir145",
+          "biologicalReplicate": "2",
+          "batchId": "3"
+        },
+        {
+          "column": "mir184_rep2_batch3",
+          "sampleId": "GSM4156837",
+          "condition": "mir184",
+          "biologicalReplicate": "2",
+          "batchId": "3"
+        },
+        {
+          "column": "mir190a_rep2_batch3",
+          "sampleId": "GSM4156838",
+          "condition": "mir190a",
+          "biologicalReplicate": "2",
+          "batchId": "3"
+        },
+        {
+          "column": "mir200b_rep2_batch3",
+          "sampleId": "GSM4156839",
+          "condition": "mir200b",
+          "biologicalReplicate": "2",
+          "batchId": "3"
+        },
+        {
+          "column": "mir375_rep2_batch3",
+          "sampleId": "GSM4156840",
+          "condition": "mir375",
+          "biologicalReplicate": "2",
+          "batchId": "3"
+        }
+      ],
+      "libraryMatrixSha256_HEK293FT": "5faa954e5491d60066e27c303487ded5fc2483f0e6a0b53511c9ddd3b0901b3a",
+      "residualDf_HEK293FT": 10,
+      "mappedGenes_HEK293FT": 3622,
+      "pairedModelBatchSensitivity_HEK293FT": {
+        "method": "joint_Rademacher_batch_residual_perturbation_fixed_ranks",
+        "rankRecomputationStatus": "conditional_on_fixed_ranks_unless_recomputed",
+        "batchCount": 3,
+        "signPatterns": 8,
+        "qualification": "few_batches_descriptive_not_confirmatory",
+        "central95PercentOfPatterns": {
+          "continuous_langmuir/hits_up_at_20": [
+            -0.05416667,
+            0.73541667
+          ],
+          "continuous_langmuir/hits_down_at_20": [
+            -0.56878114,
+            0.08330257
+          ],
+          "loading_competition_only/hits_up_at_20": [
+            0.51458333,
+            1.1375
+          ],
+          "loading_competition_only/hits_down_at_20": [
+            -0.45625,
+            0.06875
+          ],
+          "continuous_langmuir_v1_23/hits_up_at_20": [
+            -0.16666667,
+            0.08333333
+          ],
+          "continuous_langmuir_v1_23/hits_down_at_20": [
+            -0.3875,
+            0.08333333
+          ],
+          "continuous_langmuir_v1_23_4/hits_up_at_20": [
+            -0.08333333,
+            0.23541667
+          ],
+          "continuous_langmuir_v1_23_4/hits_down_at_20": [
+            -0.5,
+            0.05416667
+          ],
+          "continuous_langmuir_v1_23_5/hits_up_at_20": [
+            -0.08333333,
+            0.23541667
+          ],
+          "continuous_langmuir_v1_23_5/hits_down_at_20": [
+            -0.5,
+            0.05416667
+          ]
+        }
+      }
+    }
+  },
+  "contrasts": [
+    {
+      "cohort": "HeLa",
+      "condition": "let7",
+      "guide": "hsa-let-7a-5p",
+      "configHashes": {
+        "continuous_langmuir": "sha256:cfbff43e424ba589109b771896fc969a572a9c76546329de8b7806b646154c51",
+        "loading_competition_only": "sha256:7e9026e46151430a88f348e36e78a4a4f730234a67d1b8cc92d38713051e9aa3",
+        "continuous_langmuir_v1_23": "sha256:b3e3eb9a14d47dc1dae708da3f596cb1feb225408c302e0a36040b65999fdb17",
+        "continuous_langmuir_v1_23_4": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1",
+        "continuous_langmuir_v1_23_5": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1"
+      },
+      "nGenes": 4266,
+      "competitionBackgroundGeneCount": 4266,
+      "geneSetSha256": "f9a67408012fa96fcf5de25fd5fbfa31d430ebdf3173a058e910e74be90dea93",
+      "directTargets": 238,
+      "directMeanLog2FC": -0.378574281,
+      "directMeanCi95": [
+        -0.469117564,
+        -0.288030998
+      ],
+      "residualDf": 13,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156809",
+        "GSM4156801"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156810",
+          "GSM4156811",
+          "GSM4156812",
+          "GSM4156813",
+          "GSM4156814",
+          "GSM4156815",
+          "GSM4156816"
+        ],
+        [
+          "GSM4156802",
+          "GSM4156803",
+          "GSM4156804",
+          "GSM4156805",
+          "GSM4156806",
+          "GSM4156807",
+          "GSM4156808"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 0.56107249,
+          "hits_down_at_20": 13.0,
+          "roc_up_all": 0.51135481,
+          "ap_up_all": 0.02805361,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 13.0,
+          "roc_up_all": 0.65479479,
+          "ap_up_all": 0.05940216,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 3.0,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.64732929,
+          "ap_up_all": 0.05553282,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 2.04946498
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 11.0,
+          "roc_up_all": 0.65244019,
+          "ap_up_all": 0.05932112,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 2.53921711
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.64675558,
+          "ap_up_all": 0.0515937,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.5,
+          "rec_down_1_5x": 0.01185771,
+          "cand_count_down_1_5x": 6.0,
+          "cal_slope_all": 1.23578872
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.64881662,
+          "ap_up_all": 0.05720863,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 1.39757411
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.64881662,
+          "ap_up_all": 0.05720863,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 1.39757411
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 2,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": {
+          "TargetScan": {
+            "hits_up_at_20": 1.1171797418073486,
+            "hits_down_at_20": 11.0
+          },
+          "Endogenous_Calibrated_Linear_TS": {
+            "hits_up_at_20": 3.0,
+            "hits_down_at_20": 11.0
+          },
+          "continuous_langmuir": {
+            "hits_up_at_20": 5.0,
+            "hits_down_at_20": 10.0
+          },
+          "loading_competition_only": {
+            "hits_up_at_20": 4.0,
+            "hits_down_at_20": 9.0
+          },
+          "continuous_langmuir_v1_23": {
+            "hits_up_at_20": 5.0,
+            "hits_down_at_20": 11.0
+          },
+          "continuous_langmuir_v1_23_4": {
+            "hits_up_at_20": 5.0,
+            "hits_down_at_20": 10.0
+          },
+          "continuous_langmuir_v1_23_5": {
+            "hits_up_at_20": 5.0,
+            "hits_down_at_20": 10.0
+          }
+        },
+        "condition": "lsy6",
+        "matchedSamplePairs": [
+          [
+            "GSM4156809",
+            "GSM4156810"
+          ],
+          [
+            "GSM4156801",
+            "GSM4156802"
+          ]
+        ],
+        "sameBatchDirectMeanLog2FC": -0.361284802
+      }
+    },
+    {
+      "cohort": "HeLa",
+      "condition": "mir1",
+      "guide": "hsa-miR-1-3p",
+      "configHashes": {
+        "continuous_langmuir": "sha256:cfbff43e424ba589109b771896fc969a572a9c76546329de8b7806b646154c51",
+        "loading_competition_only": "sha256:7e9026e46151430a88f348e36e78a4a4f730234a67d1b8cc92d38713051e9aa3",
+        "continuous_langmuir_v1_23": "sha256:b3e3eb9a14d47dc1dae708da3f596cb1feb225408c302e0a36040b65999fdb17",
+        "continuous_langmuir_v1_23_4": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1",
+        "continuous_langmuir_v1_23_5": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1"
+      },
+      "nGenes": 4266,
+      "competitionBackgroundGeneCount": 4266,
+      "geneSetSha256": "f9a67408012fa96fcf5de25fd5fbfa31d430ebdf3173a058e910e74be90dea93",
+      "directTargets": 251,
+      "directMeanLog2FC": -0.807552034,
+      "directMeanCi95": [
+        -0.902603131,
+        -0.712500937
+      ],
+      "residualDf": 13,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156811",
+        "GSM4156803"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156809",
+          "GSM4156810",
+          "GSM4156812",
+          "GSM4156813",
+          "GSM4156814",
+          "GSM4156815",
+          "GSM4156816"
+        ],
+        [
+          "GSM4156801",
+          "GSM4156802",
+          "GSM4156804",
+          "GSM4156805",
+          "GSM4156806",
+          "GSM4156807",
+          "GSM4156808"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 0.61270237,
+          "hits_down_at_20": 15.0,
+          "roc_up_all": 0.51822521,
+          "ap_up_all": 0.03062987,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 15.0,
+          "roc_up_all": 0.6291034,
+          "ap_up_all": 0.0521936,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 3.0,
+          "hits_down_at_20": 16.0,
+          "roc_up_all": 0.63436278,
+          "ap_up_all": 0.05024937,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 5.02227059
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 16.0,
+          "roc_up_all": 0.63142972,
+          "ap_up_all": 0.04673945,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.84615385,
+          "rec_down_1_5x": 0.04190476,
+          "cand_count_down_1_5x": 26.0,
+          "cal_slope_all": 1.76418963
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 3.0,
+          "hits_down_at_20": 17.0,
+          "roc_up_all": 0.63444617,
+          "ap_up_all": 0.05079563,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.85,
+          "rec_down_1_5x": 0.03238095,
+          "cand_count_down_1_5x": 20.0,
+          "cal_slope_all": 1.88627648
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 17.0,
+          "roc_up_all": 0.63349341,
+          "ap_up_all": 0.04840639,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.85714286,
+          "rec_down_1_5x": 0.02285714,
+          "cand_count_down_1_5x": 14.0,
+          "cal_slope_all": 2.27333244
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 17.0,
+          "roc_up_all": 0.63349341,
+          "ap_up_all": 0.04840639,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.85714286,
+          "rec_down_1_5x": 0.02285714,
+          "cand_count_down_1_5x": 14.0,
+          "cal_slope_all": 2.27333244
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 2,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": {
+          "TargetScan": {
+            "hits_up_at_20": 0.921544209215442,
+            "hits_down_at_20": 15.0
+          },
+          "Endogenous_Calibrated_Linear_TS": {
+            "hits_up_at_20": 2.0,
+            "hits_down_at_20": 15.0
+          },
+          "continuous_langmuir": {
+            "hits_up_at_20": 2.0,
+            "hits_down_at_20": 16.0
+          },
+          "loading_competition_only": {
+            "hits_up_at_20": 3.0,
+            "hits_down_at_20": 16.0
+          },
+          "continuous_langmuir_v1_23": {
+            "hits_up_at_20": 3.0,
+            "hits_down_at_20": 17.0
+          },
+          "continuous_langmuir_v1_23_4": {
+            "hits_up_at_20": 1.0,
+            "hits_down_at_20": 17.0
+          },
+          "continuous_langmuir_v1_23_5": {
+            "hits_up_at_20": 1.0,
+            "hits_down_at_20": 17.0
+          }
+        },
+        "condition": "lsy6",
+        "matchedSamplePairs": [
+          [
+            "GSM4156811",
+            "GSM4156810"
+          ],
+          [
+            "GSM4156803",
+            "GSM4156802"
+          ]
+        ],
+        "sameBatchDirectMeanLog2FC": -0.776577133
+      }
+    },
+    {
+      "cohort": "HeLa",
+      "condition": "mir124",
+      "guide": "hsa-miR-124-3p.1",
+      "configHashes": {
+        "continuous_langmuir": "sha256:cfbff43e424ba589109b771896fc969a572a9c76546329de8b7806b646154c51",
+        "loading_competition_only": "sha256:7e9026e46151430a88f348e36e78a4a4f730234a67d1b8cc92d38713051e9aa3",
+        "continuous_langmuir_v1_23": "sha256:b3e3eb9a14d47dc1dae708da3f596cb1feb225408c302e0a36040b65999fdb17",
+        "continuous_langmuir_v1_23_4": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1",
+        "continuous_langmuir_v1_23_5": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1"
+      },
+      "nGenes": 4266,
+      "competitionBackgroundGeneCount": 4266,
+      "geneSetSha256": "f9a67408012fa96fcf5de25fd5fbfa31d430ebdf3173a058e910e74be90dea93",
+      "directTargets": 486,
+      "directMeanLog2FC": -0.454407903,
+      "directMeanCi95": [
+        -0.548397134,
+        -0.360418672
+      ],
+      "residualDf": 13,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156812",
+        "GSM4156805"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156809",
+          "GSM4156810",
+          "GSM4156811",
+          "GSM4156813",
+          "GSM4156814",
+          "GSM4156815",
+          "GSM4156816"
+        ],
+        [
+          "GSM4156801",
+          "GSM4156802",
+          "GSM4156803",
+          "GSM4156804",
+          "GSM4156806",
+          "GSM4156807",
+          "GSM4156808"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 1.51851852,
+          "hits_down_at_20": 16.0,
+          "roc_up_all": 0.5347076,
+          "ap_up_all": 0.07593043,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 8.0,
+          "hits_down_at_20": 17.0,
+          "roc_up_all": 0.72151394,
+          "ap_up_all": 0.17699178,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 3.0,
+          "hits_down_at_20": 16.0,
+          "roc_up_all": 0.74220242,
+          "ap_up_all": 0.17679531,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 1.0,
+          "rec_down_1_5x": 0.00291545,
+          "cand_count_down_1_5x": 1.0,
+          "cal_slope_all": 5.7490013
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 9.0,
+          "hits_down_at_20": 15.0,
+          "roc_up_all": 0.72868131,
+          "ap_up_all": 0.20316271,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.84,
+          "rec_down_1_5x": 0.24489796,
+          "cand_count_down_1_5x": 100.0,
+          "cal_slope_all": 1.54214397
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 4.0,
+          "hits_down_at_20": 18.0,
+          "roc_up_all": 0.74189346,
+          "ap_up_all": 0.17732461,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.85714286,
+          "rec_down_1_5x": 0.08746356,
+          "cand_count_down_1_5x": 35.0,
+          "cal_slope_all": 2.308328
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 7.0,
+          "hits_down_at_20": 18.0,
+          "roc_up_all": 0.74023788,
+          "ap_up_all": 0.19110984,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.92307692,
+          "rec_down_1_5x": 0.03498542,
+          "cand_count_down_1_5x": 13.0,
+          "cal_slope_all": 2.84464987
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 7.0,
+          "hits_down_at_20": 18.0,
+          "roc_up_all": 0.74023788,
+          "ap_up_all": 0.19110984,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.92307692,
+          "rec_down_1_5x": 0.03498542,
+          "cand_count_down_1_5x": 13.0,
+          "cal_slope_all": 2.84464987
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 2,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": {
+          "TargetScan": {
+            "hits_up_at_20": 1.8148148148148149,
+            "hits_down_at_20": 16.0
+          },
+          "Endogenous_Calibrated_Linear_TS": {
+            "hits_up_at_20": 8.0,
+            "hits_down_at_20": 16.0
+          },
+          "continuous_langmuir": {
+            "hits_up_at_20": 5.0,
+            "hits_down_at_20": 15.0
+          },
+          "loading_competition_only": {
+            "hits_up_at_20": 11.0,
+            "hits_down_at_20": 16.0
+          },
+          "continuous_langmuir_v1_23": {
+            "hits_up_at_20": 5.0,
+            "hits_down_at_20": 17.0
+          },
+          "continuous_langmuir_v1_23_4": {
+            "hits_up_at_20": 9.0,
+            "hits_down_at_20": 18.0
+          },
+          "continuous_langmuir_v1_23_5": {
+            "hits_up_at_20": 9.0,
+            "hits_down_at_20": 18.0
+          }
+        },
+        "condition": "lsy6",
+        "matchedSamplePairs": [
+          [
+            "GSM4156812",
+            "GSM4156810"
+          ],
+          [
+            "GSM4156805",
+            "GSM4156802"
+          ]
+        ],
+        "sameBatchDirectMeanLog2FC": -0.468425003
+      }
+    },
+    {
+      "cohort": "HeLa",
+      "condition": "mir137",
+      "guide": "hsa-miR-137",
+      "configHashes": {
+        "continuous_langmuir": "sha256:cfbff43e424ba589109b771896fc969a572a9c76546329de8b7806b646154c51",
+        "loading_competition_only": "sha256:7e9026e46151430a88f348e36e78a4a4f730234a67d1b8cc92d38713051e9aa3",
+        "continuous_langmuir_v1_23": "sha256:b3e3eb9a14d47dc1dae708da3f596cb1feb225408c302e0a36040b65999fdb17",
+        "continuous_langmuir_v1_23_4": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1",
+        "continuous_langmuir_v1_23_5": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1"
+      },
+      "nGenes": 4266,
+      "competitionBackgroundGeneCount": 4266,
+      "geneSetSha256": "f9a67408012fa96fcf5de25fd5fbfa31d430ebdf3173a058e910e74be90dea93",
+      "directTargets": 286,
+      "directMeanLog2FC": -0.589376429,
+      "directMeanCi95": [
+        -0.695312041,
+        -0.483440817
+      ],
+      "residualDf": 13,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156786",
+        "GSM4156795"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156787",
+          "GSM4156788",
+          "GSM4156789",
+          "GSM4156790",
+          "GSM4156791",
+          "GSM4156792",
+          "GSM4156793"
+        ],
+        [
+          "GSM4156794",
+          "GSM4156796",
+          "GSM4156797",
+          "GSM4156798",
+          "GSM4156799",
+          "GSM4156800"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 0.69849246,
+          "hits_down_at_20": 19.0,
+          "roc_up_all": 0.52387348,
+          "ap_up_all": 0.03491342,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 3.0,
+          "hits_down_at_20": 18.0,
+          "roc_up_all": 0.65638533,
+          "ap_up_all": 0.05709416,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 3.0,
+          "hits_down_at_20": 18.0,
+          "roc_up_all": 0.65199587,
+          "ap_up_all": 0.06035321,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 1.0,
+          "rec_down_1_5x": 0.0037037,
+          "cand_count_down_1_5x": 1.0,
+          "cal_slope_all": 3.65450898
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 18.0,
+          "roc_up_all": 0.65068783,
+          "ap_up_all": 0.05808704,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.88235294,
+          "rec_down_1_5x": 0.11111111,
+          "cand_count_down_1_5x": 34.0,
+          "cal_slope_all": 1.65675798
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 4.0,
+          "hits_down_at_20": 18.0,
+          "roc_up_all": 0.65270795,
+          "ap_up_all": 0.0607577,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.85106383,
+          "rec_down_1_5x": 0.14814815,
+          "cand_count_down_1_5x": 47.0,
+          "cal_slope_all": 1.43848031
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 19.0,
+          "roc_up_all": 0.65458208,
+          "ap_up_all": 0.06158439,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.86666667,
+          "rec_down_1_5x": 0.0962963,
+          "cand_count_down_1_5x": 30.0,
+          "cal_slope_all": 1.66796237
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 19.0,
+          "roc_up_all": 0.65458208,
+          "ap_up_all": 0.06158439,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.86666667,
+          "rec_down_1_5x": 0.0962963,
+          "cand_count_down_1_5x": 30.0,
+          "cal_slope_all": 1.66796237
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 0,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": null,
+        "condition": "lsy6",
+        "matchedSamplePairs": [],
+        "sameBatchDirectMeanLog2FC": null
+      }
+    },
+    {
+      "cohort": "HeLa",
+      "condition": "mir139",
+      "guide": "hsa-miR-139-5p",
+      "configHashes": {
+        "continuous_langmuir": "sha256:cfbff43e424ba589109b771896fc969a572a9c76546329de8b7806b646154c51",
+        "loading_competition_only": "sha256:7e9026e46151430a88f348e36e78a4a4f730234a67d1b8cc92d38713051e9aa3",
+        "continuous_langmuir_v1_23": "sha256:b3e3eb9a14d47dc1dae708da3f596cb1feb225408c302e0a36040b65999fdb17",
+        "continuous_langmuir_v1_23_4": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1",
+        "continuous_langmuir_v1_23_5": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1"
+      },
+      "nGenes": 4266,
+      "competitionBackgroundGeneCount": 4266,
+      "geneSetSha256": "f9a67408012fa96fcf5de25fd5fbfa31d430ebdf3173a058e910e74be90dea93",
+      "directTargets": 98,
+      "directMeanLog2FC": -0.119177613,
+      "directMeanCi95": [
+        -0.244973274,
+        0.006618048
+      ],
+      "residualDf": 13,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156796",
+        "GSM4156806"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156794",
+          "GSM4156795",
+          "GSM4156797",
+          "GSM4156798",
+          "GSM4156799",
+          "GSM4156800"
+        ],
+        [
+          "GSM4156801",
+          "GSM4156802",
+          "GSM4156803",
+          "GSM4156804",
+          "GSM4156805",
+          "GSM4156807",
+          "GSM4156808"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 0.4318618,
+          "hits_down_at_20": 5.0,
+          "roc_up_all": 0.48516827,
+          "ap_up_all": 0.02162678,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 5.0,
+          "roc_up_all": 0.702636,
+          "ap_up_all": 0.06304575,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 5.0,
+          "roc_up_all": 0.67481482,
+          "ap_up_all": 0.06108533,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 1.69384243
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 5.0,
+          "roc_up_all": 0.70440006,
+          "ap_up_all": 0.06649341,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 1.0,
+          "rec_down_1_5x": 0.01960784,
+          "cand_count_down_1_5x": 1.0,
+          "cal_slope_all": 1.22288061
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 5.0,
+          "roc_up_all": 0.68319474,
+          "ap_up_all": 0.05631196,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.28571429,
+          "rec_down_1_5x": 0.03921569,
+          "cand_count_down_1_5x": 7.0,
+          "cal_slope_all": 0.75015555
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 6.0,
+          "roc_up_all": 0.67830635,
+          "ap_up_all": 0.06403192,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.33333333,
+          "rec_down_1_5x": 0.05882353,
+          "cand_count_down_1_5x": 9.0,
+          "cal_slope_all": 0.69119463
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 6.0,
+          "roc_up_all": 0.67830635,
+          "ap_up_all": 0.06403192,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.33333333,
+          "rec_down_1_5x": 0.05882353,
+          "cand_count_down_1_5x": 9.0,
+          "cal_slope_all": 0.69119463
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 1,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": {
+          "TargetScan": {
+            "hits_up_at_20": 1.0940499040307101,
+            "hits_down_at_20": 6.5
+          },
+          "Endogenous_Calibrated_Linear_TS": {
+            "hits_up_at_20": 2.0,
+            "hits_down_at_20": 6.0
+          },
+          "continuous_langmuir": {
+            "hits_up_at_20": 5.0,
+            "hits_down_at_20": 7.0
+          },
+          "loading_competition_only": {
+            "hits_up_at_20": 5.0,
+            "hits_down_at_20": 7.0
+          },
+          "continuous_langmuir_v1_23": {
+            "hits_up_at_20": 4.0,
+            "hits_down_at_20": 7.0
+          },
+          "continuous_langmuir_v1_23_4": {
+            "hits_up_at_20": 4.0,
+            "hits_down_at_20": 7.0
+          },
+          "continuous_langmuir_v1_23_5": {
+            "hits_up_at_20": 4.0,
+            "hits_down_at_20": 7.0
+          }
+        },
+        "condition": "lsy6",
+        "matchedSamplePairs": [
+          [
+            "GSM4156806",
+            "GSM4156802"
+          ]
+        ],
+        "sameBatchDirectMeanLog2FC": -0.031606769
+      }
+    },
+    {
+      "cohort": "HeLa",
+      "condition": "mir143",
+      "guide": "hsa-miR-143-3p",
+      "configHashes": {
+        "continuous_langmuir": "sha256:cfbff43e424ba589109b771896fc969a572a9c76546329de8b7806b646154c51",
+        "loading_competition_only": "sha256:7e9026e46151430a88f348e36e78a4a4f730234a67d1b8cc92d38713051e9aa3",
+        "continuous_langmuir_v1_23": "sha256:b3e3eb9a14d47dc1dae708da3f596cb1feb225408c302e0a36040b65999fdb17",
+        "continuous_langmuir_v1_23_4": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1",
+        "continuous_langmuir_v1_23_5": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1"
+      },
+      "nGenes": 4266,
+      "competitionBackgroundGeneCount": 4266,
+      "geneSetSha256": "f9a67408012fa96fcf5de25fd5fbfa31d430ebdf3173a058e910e74be90dea93",
+      "directTargets": 122,
+      "directMeanLog2FC": -0.255981557,
+      "directMeanCi95": [
+        -0.363859153,
+        -0.148103962
+      ],
+      "residualDf": 13,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156787",
+        "GSM4156813"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156786",
+          "GSM4156788",
+          "GSM4156789",
+          "GSM4156790",
+          "GSM4156791",
+          "GSM4156792",
+          "GSM4156793"
+        ],
+        [
+          "GSM4156809",
+          "GSM4156810",
+          "GSM4156811",
+          "GSM4156812",
+          "GSM4156814",
+          "GSM4156815",
+          "GSM4156816"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 0.04826255,
+          "hits_down_at_20": 6.0,
+          "roc_up_all": 0.51433271,
+          "ap_up_all": 0.00241313,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 6.0,
+          "roc_up_all": 0.73465695,
+          "ap_up_all": 0.01308726,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 8.0,
+          "roc_up_all": 0.73519737,
+          "ap_up_all": 0.01162744,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 1.62069346
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 8.0,
+          "roc_up_all": 0.73169643,
+          "ap_up_all": 0.00813053,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 1.25872781
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 8.0,
+          "roc_up_all": 0.73033365,
+          "ap_up_all": 0.0123236,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.33333333,
+          "rec_down_1_5x": 0.07692308,
+          "cand_count_down_1_5x": 15.0,
+          "cal_slope_all": 0.84499508
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 8.0,
+          "roc_up_all": 0.73538534,
+          "ap_up_all": 0.01152229,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.33333333,
+          "rec_down_1_5x": 0.04615385,
+          "cand_count_down_1_5x": 9.0,
+          "cal_slope_all": 0.86450308
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 8.0,
+          "roc_up_all": 0.73538534,
+          "ap_up_all": 0.01152229,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.33333333,
+          "rec_down_1_5x": 0.04615385,
+          "cand_count_down_1_5x": 9.0,
+          "cal_slope_all": 0.86450308
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 1,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": {
+          "TargetScan": {
+            "hits_up_at_20": 0.8108108108108109,
+            "hits_down_at_20": 9.0
+          },
+          "Endogenous_Calibrated_Linear_TS": {
+            "hits_up_at_20": 2.0,
+            "hits_down_at_20": 9.0
+          },
+          "continuous_langmuir": {
+            "hits_up_at_20": 3.0,
+            "hits_down_at_20": 10.0
+          },
+          "loading_competition_only": {
+            "hits_up_at_20": 3.0,
+            "hits_down_at_20": 10.0
+          },
+          "continuous_langmuir_v1_23": {
+            "hits_up_at_20": 3.0,
+            "hits_down_at_20": 11.0
+          },
+          "continuous_langmuir_v1_23_4": {
+            "hits_up_at_20": 5.0,
+            "hits_down_at_20": 10.0
+          },
+          "continuous_langmuir_v1_23_5": {
+            "hits_up_at_20": 5.0,
+            "hits_down_at_20": 10.0
+          }
+        },
+        "condition": "lsy6",
+        "matchedSamplePairs": [
+          [
+            "GSM4156813",
+            "GSM4156810"
+          ]
+        ],
+        "sameBatchDirectMeanLog2FC": -0.251053405
+      }
+    },
+    {
+      "cohort": "HeLa",
+      "condition": "mir144",
+      "guide": "hsa-miR-144-3p",
+      "configHashes": {
+        "continuous_langmuir": "sha256:cfbff43e424ba589109b771896fc969a572a9c76546329de8b7806b646154c51",
+        "loading_competition_only": "sha256:7e9026e46151430a88f348e36e78a4a4f730234a67d1b8cc92d38713051e9aa3",
+        "continuous_langmuir_v1_23": "sha256:b3e3eb9a14d47dc1dae708da3f596cb1feb225408c302e0a36040b65999fdb17",
+        "continuous_langmuir_v1_23_4": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1",
+        "continuous_langmuir_v1_23_5": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1"
+      },
+      "nGenes": 4266,
+      "competitionBackgroundGeneCount": 4266,
+      "geneSetSha256": "f9a67408012fa96fcf5de25fd5fbfa31d430ebdf3173a058e910e74be90dea93",
+      "directTargets": 234,
+      "directMeanLog2FC": -0.03452958,
+      "directMeanCi95": [
+        -0.173538858,
+        0.104479699
+      ],
+      "residualDf": 13,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156783",
+        "GSM4156788"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156784",
+          "GSM4156785"
+        ],
+        [
+          "GSM4156786",
+          "GSM4156787",
+          "GSM4156789",
+          "GSM4156790",
+          "GSM4156791",
+          "GSM4156792",
+          "GSM4156793"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 0.20337302,
+          "hits_down_at_20": 3.0,
+          "roc_up_all": 0.46453228,
+          "ap_up_all": 0.01026843,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 3.0,
+          "roc_up_all": 0.65241083,
+          "ap_up_all": 0.02235159,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 5.0,
+          "roc_up_all": 0.63608902,
+          "ap_up_all": 0.02069883,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 1.2177607
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 4.0,
+          "roc_up_all": 0.64934214,
+          "ap_up_all": 0.02686866,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.0,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 2.0,
+          "cal_slope_all": 0.76093342
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 4.0,
+          "roc_up_all": 0.63944264,
+          "ap_up_all": 0.0222338,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.3,
+          "rec_down_1_5x": 0.075,
+          "cand_count_down_1_5x": 10.0,
+          "cal_slope_all": 0.4837412
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 4.0,
+          "roc_up_all": 0.62291155,
+          "ap_up_all": 0.02046058,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.44444444,
+          "rec_down_1_5x": 0.1,
+          "cand_count_down_1_5x": 9.0,
+          "cal_slope_all": 0.44244026
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 4.0,
+          "roc_up_all": 0.62291155,
+          "ap_up_all": 0.02046058,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.44444444,
+          "rec_down_1_5x": 0.1,
+          "cand_count_down_1_5x": 9.0,
+          "cal_slope_all": 0.44244026
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 0,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": null,
+        "condition": "lsy6",
+        "matchedSamplePairs": [],
+        "sameBatchDirectMeanLog2FC": null
+      }
+    },
+    {
+      "cohort": "HeLa",
+      "condition": "mir153",
+      "guide": "hsa-miR-153-3p",
+      "configHashes": {
+        "continuous_langmuir": "sha256:cfbff43e424ba589109b771896fc969a572a9c76546329de8b7806b646154c51",
+        "loading_competition_only": "sha256:7e9026e46151430a88f348e36e78a4a4f730234a67d1b8cc92d38713051e9aa3",
+        "continuous_langmuir_v1_23": "sha256:b3e3eb9a14d47dc1dae708da3f596cb1feb225408c302e0a36040b65999fdb17",
+        "continuous_langmuir_v1_23_4": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1",
+        "continuous_langmuir_v1_23_5": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1"
+      },
+      "nGenes": 4266,
+      "competitionBackgroundGeneCount": 4266,
+      "geneSetSha256": "f9a67408012fa96fcf5de25fd5fbfa31d430ebdf3173a058e910e74be90dea93",
+      "directTargets": 185,
+      "directMeanLog2FC": -0.399645725,
+      "directMeanCi95": [
+        -0.518985535,
+        -0.280305916
+      ],
+      "residualDf": 13,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156797",
+        "GSM4156814"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156794",
+          "GSM4156795",
+          "GSM4156796",
+          "GSM4156798",
+          "GSM4156799",
+          "GSM4156800"
+        ],
+        [
+          "GSM4156809",
+          "GSM4156810",
+          "GSM4156811",
+          "GSM4156812",
+          "GSM4156813",
+          "GSM4156815",
+          "GSM4156816"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 0.48027444,
+          "hits_down_at_20": 14.0,
+          "roc_up_all": 0.51706167,
+          "ap_up_all": 0.02401154,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 13.0,
+          "roc_up_all": 0.65292352,
+          "ap_up_all": 0.04111338,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 13.0,
+          "roc_up_all": 0.65771223,
+          "ap_up_all": 0.04304866,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.75,
+          "rec_down_1_5x": 0.01886792,
+          "cand_count_down_1_5x": 4.0,
+          "cal_slope_all": 1.90573921
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 14.0,
+          "roc_up_all": 0.65600328,
+          "ap_up_all": 0.04294282,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.66666667,
+          "rec_down_1_5x": 0.10062893,
+          "cand_count_down_1_5x": 24.0,
+          "cal_slope_all": 1.15499797
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 13.0,
+          "roc_up_all": 0.65513547,
+          "ap_up_all": 0.0413865,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.61538462,
+          "rec_down_1_5x": 0.1509434,
+          "cand_count_down_1_5x": 39.0,
+          "cal_slope_all": 0.94247972
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 13.0,
+          "roc_up_all": 0.65692926,
+          "ap_up_all": 0.04249255,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.66666667,
+          "rec_down_1_5x": 0.12578616,
+          "cand_count_down_1_5x": 30.0,
+          "cal_slope_all": 1.08598343
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 13.0,
+          "roc_up_all": 0.65692926,
+          "ap_up_all": 0.04249255,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.66666667,
+          "rec_down_1_5x": 0.12578616,
+          "cand_count_down_1_5x": 30.0,
+          "cal_slope_all": 1.08598343
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 1,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": {
+          "TargetScan": {
+            "hits_up_at_20": 1.2643959813771135,
+            "hits_down_at_20": 13.0
+          },
+          "Endogenous_Calibrated_Linear_TS": {
+            "hits_up_at_20": 3.0,
+            "hits_down_at_20": 13.0
+          },
+          "continuous_langmuir": {
+            "hits_up_at_20": 4.0,
+            "hits_down_at_20": 12.0
+          },
+          "loading_competition_only": {
+            "hits_up_at_20": 3.0,
+            "hits_down_at_20": 13.0
+          },
+          "continuous_langmuir_v1_23": {
+            "hits_up_at_20": 4.0,
+            "hits_down_at_20": 13.0
+          },
+          "continuous_langmuir_v1_23_4": {
+            "hits_up_at_20": 4.0,
+            "hits_down_at_20": 13.0
+          },
+          "continuous_langmuir_v1_23_5": {
+            "hits_up_at_20": 4.0,
+            "hits_down_at_20": 13.0
+          }
+        },
+        "condition": "lsy6",
+        "matchedSamplePairs": [
+          [
+            "GSM4156814",
+            "GSM4156810"
+          ]
+        ],
+        "sameBatchDirectMeanLog2FC": -0.347447195
+      }
+    },
+    {
+      "cohort": "HeLa",
+      "condition": "mir155",
+      "guide": "hsa-miR-155-5p",
+      "configHashes": {
+        "continuous_langmuir": "sha256:cfbff43e424ba589109b771896fc969a572a9c76546329de8b7806b646154c51",
+        "loading_competition_only": "sha256:7e9026e46151430a88f348e36e78a4a4f730234a67d1b8cc92d38713051e9aa3",
+        "continuous_langmuir_v1_23": "sha256:b3e3eb9a14d47dc1dae708da3f596cb1feb225408c302e0a36040b65999fdb17",
+        "continuous_langmuir_v1_23_4": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1",
+        "continuous_langmuir_v1_23_5": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1"
+      },
+      "nGenes": 4266,
+      "competitionBackgroundGeneCount": 4266,
+      "geneSetSha256": "f9a67408012fa96fcf5de25fd5fbfa31d430ebdf3173a058e910e74be90dea93",
+      "directTargets": 127,
+      "directMeanLog2FC": -0.378440899,
+      "directMeanCi95": [
+        -0.506642541,
+        -0.250239257
+      ],
+      "residualDf": 13,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156789",
+        "GSM4156807"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156786",
+          "GSM4156787",
+          "GSM4156788",
+          "GSM4156790",
+          "GSM4156791",
+          "GSM4156792",
+          "GSM4156793"
+        ],
+        [
+          "GSM4156801",
+          "GSM4156802",
+          "GSM4156803",
+          "GSM4156804",
+          "GSM4156805",
+          "GSM4156806",
+          "GSM4156808"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 0.20294757,
+          "hits_down_at_20": 10.0,
+          "roc_up_all": 0.51503314,
+          "ap_up_all": 0.01014738,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 11.0,
+          "roc_up_all": 0.73248106,
+          "ap_up_all": 0.02804274,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 10.0,
+          "roc_up_all": 0.73142699,
+          "ap_up_all": 0.03231012,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 1.0,
+          "rec_down_1_5x": 0.00552486,
+          "cand_count_down_1_5x": 1.0,
+          "cal_slope_all": 2.11397143
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 9.0,
+          "roc_up_all": 0.7299389,
+          "ap_up_all": 0.02660412,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.57142857,
+          "rec_down_1_5x": 0.02209945,
+          "cand_count_down_1_5x": 7.0,
+          "cal_slope_all": 1.41006622
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 10.0,
+          "roc_up_all": 0.73001218,
+          "ap_up_all": 0.0305471,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.52941176,
+          "rec_down_1_5x": 0.04972376,
+          "cand_count_down_1_5x": 17.0,
+          "cal_slope_all": 1.00110631
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 11.0,
+          "roc_up_all": 0.73460611,
+          "ap_up_all": 0.03359141,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.61538462,
+          "rec_down_1_5x": 0.0441989,
+          "cand_count_down_1_5x": 13.0,
+          "cal_slope_all": 1.13109544
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 11.0,
+          "roc_up_all": 0.73460611,
+          "ap_up_all": 0.03359141,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.61538462,
+          "rec_down_1_5x": 0.0441989,
+          "cand_count_down_1_5x": 13.0,
+          "cal_slope_all": 1.13109544
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 1,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": {
+          "TargetScan": {
+            "hits_up_at_20": 1.3094950471128293,
+            "hits_down_at_20": 12.0
+          },
+          "Endogenous_Calibrated_Linear_TS": {
+            "hits_up_at_20": 5.0,
+            "hits_down_at_20": 12.0
+          },
+          "continuous_langmuir": {
+            "hits_up_at_20": 6.0,
+            "hits_down_at_20": 13.0
+          },
+          "loading_competition_only": {
+            "hits_up_at_20": 6.0,
+            "hits_down_at_20": 12.0
+          },
+          "continuous_langmuir_v1_23": {
+            "hits_up_at_20": 7.0,
+            "hits_down_at_20": 13.0
+          },
+          "continuous_langmuir_v1_23_4": {
+            "hits_up_at_20": 6.0,
+            "hits_down_at_20": 13.0
+          },
+          "continuous_langmuir_v1_23_5": {
+            "hits_up_at_20": 6.0,
+            "hits_down_at_20": 13.0
+          }
+        },
+        "condition": "lsy6",
+        "matchedSamplePairs": [
+          [
+            "GSM4156807",
+            "GSM4156802"
+          ]
+        ],
+        "sameBatchDirectMeanLog2FC": -0.321760949
+      }
+    },
+    {
+      "cohort": "HeLa",
+      "condition": "mir182",
+      "guide": "hsa-miR-182-5p",
+      "configHashes": {
+        "continuous_langmuir": "sha256:cfbff43e424ba589109b771896fc969a572a9c76546329de8b7806b646154c51",
+        "loading_competition_only": "sha256:7e9026e46151430a88f348e36e78a4a4f730234a67d1b8cc92d38713051e9aa3",
+        "continuous_langmuir_v1_23": "sha256:b3e3eb9a14d47dc1dae708da3f596cb1feb225408c302e0a36040b65999fdb17",
+        "continuous_langmuir_v1_23_4": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1",
+        "continuous_langmuir_v1_23_5": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1"
+      },
+      "nGenes": 4266,
+      "competitionBackgroundGeneCount": 4266,
+      "geneSetSha256": "f9a67408012fa96fcf5de25fd5fbfa31d430ebdf3173a058e910e74be90dea93",
+      "directTargets": 316,
+      "directMeanLog2FC": -0.196139983,
+      "directMeanCi95": [
+        -0.30497787,
+        -0.087302096
+      ],
+      "residualDf": 13,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156798",
+        "GSM4156808"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156794",
+          "GSM4156795",
+          "GSM4156796",
+          "GSM4156797",
+          "GSM4156799",
+          "GSM4156800"
+        ],
+        [
+          "GSM4156801",
+          "GSM4156802",
+          "GSM4156803",
+          "GSM4156804",
+          "GSM4156805",
+          "GSM4156806",
+          "GSM4156807"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 0.65822785,
+          "hits_down_at_20": 10.0,
+          "roc_up_all": 0.51972709,
+          "ap_up_all": 0.03291129,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 10.0,
+          "roc_up_all": 0.68576437,
+          "ap_up_all": 0.07540786,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 9.0,
+          "roc_up_all": 0.68460959,
+          "ap_up_all": 0.07688595,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 3.11093443
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 4.0,
+          "hits_down_at_20": 9.0,
+          "roc_up_all": 0.69162341,
+          "ap_up_all": 0.09287646,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.33333333,
+          "rec_down_1_5x": 0.02325581,
+          "cand_count_down_1_5x": 9.0,
+          "cal_slope_all": 1.45454793
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 11.0,
+          "roc_up_all": 0.68412903,
+          "ap_up_all": 0.07831726,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.5,
+          "rec_down_1_5x": 0.06976744,
+          "cand_count_down_1_5x": 18.0,
+          "cal_slope_all": 1.22488648
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 3.0,
+          "hits_down_at_20": 9.0,
+          "roc_up_all": 0.68636955,
+          "ap_up_all": 0.08529348,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.33333333,
+          "rec_down_1_5x": 0.03100775,
+          "cand_count_down_1_5x": 12.0,
+          "cal_slope_all": 1.31206079
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 3.0,
+          "hits_down_at_20": 9.0,
+          "roc_up_all": 0.68636955,
+          "ap_up_all": 0.08529348,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.33333333,
+          "rec_down_1_5x": 0.03100775,
+          "cand_count_down_1_5x": 12.0,
+          "cal_slope_all": 1.31206079
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 1,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": {
+          "TargetScan": {
+            "hits_up_at_20": 1.3620253164556961,
+            "hits_down_at_20": 11.0
+          },
+          "Endogenous_Calibrated_Linear_TS": {
+            "hits_up_at_20": 1.0,
+            "hits_down_at_20": 11.0
+          },
+          "continuous_langmuir": {
+            "hits_up_at_20": 2.0,
+            "hits_down_at_20": 11.0
+          },
+          "loading_competition_only": {
+            "hits_up_at_20": 3.0,
+            "hits_down_at_20": 10.0
+          },
+          "continuous_langmuir_v1_23": {
+            "hits_up_at_20": 3.0,
+            "hits_down_at_20": 11.0
+          },
+          "continuous_langmuir_v1_23_4": {
+            "hits_up_at_20": 5.0,
+            "hits_down_at_20": 10.0
+          },
+          "continuous_langmuir_v1_23_5": {
+            "hits_up_at_20": 5.0,
+            "hits_down_at_20": 10.0
+          }
+        },
+        "condition": "lsy6",
+        "matchedSamplePairs": [
+          [
+            "GSM4156808",
+            "GSM4156802"
+          ]
+        ],
+        "sameBatchDirectMeanLog2FC": -0.276781931
+      }
+    },
+    {
+      "cohort": "HeLa",
+      "condition": "mir199a",
+      "guide": "hsa-miR-199a-5p",
+      "configHashes": {
+        "continuous_langmuir": "sha256:cfbff43e424ba589109b771896fc969a572a9c76546329de8b7806b646154c51",
+        "loading_competition_only": "sha256:7e9026e46151430a88f348e36e78a4a4f730234a67d1b8cc92d38713051e9aa3",
+        "continuous_langmuir_v1_23": "sha256:b3e3eb9a14d47dc1dae708da3f596cb1feb225408c302e0a36040b65999fdb17",
+        "continuous_langmuir_v1_23_4": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1",
+        "continuous_langmuir_v1_23_5": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1"
+      },
+      "nGenes": 4266,
+      "competitionBackgroundGeneCount": 4266,
+      "geneSetSha256": "f9a67408012fa96fcf5de25fd5fbfa31d430ebdf3173a058e910e74be90dea93",
+      "directTargets": 150,
+      "directMeanLog2FC": -0.422295757,
+      "directMeanCi95": [
+        -0.523207641,
+        -0.321383874
+      ],
+      "residualDf": 13,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156784",
+        "GSM4156790"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156783",
+          "GSM4156785"
+        ],
+        [
+          "GSM4156786",
+          "GSM4156787",
+          "GSM4156788",
+          "GSM4156789",
+          "GSM4156791",
+          "GSM4156792",
+          "GSM4156793"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 0.27696793,
+          "hits_down_at_20": 14.0,
+          "roc_up_all": 0.51781896,
+          "ap_up_all": 0.0138484,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 14.0,
+          "roc_up_all": 0.7101616,
+          "ap_up_all": 0.04541769,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.71109527,
+          "ap_up_all": 0.05214012,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.77777778,
+          "rec_down_1_5x": 0.03301887,
+          "cand_count_down_1_5x": 9.0,
+          "cal_slope_all": 1.47644713
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 3.0,
+          "hits_down_at_20": 14.0,
+          "roc_up_all": 0.71574487,
+          "ap_up_all": 0.04806612,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.63636364,
+          "rec_down_1_5x": 0.06603774,
+          "cand_count_down_1_5x": 22.0,
+          "cal_slope_all": 0.87724566
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 13.0,
+          "roc_up_all": 0.71299179,
+          "ap_up_all": 0.05370881,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.48717949,
+          "rec_down_1_5x": 0.08962264,
+          "cand_count_down_1_5x": 39.0,
+          "cal_slope_all": 0.80841494
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.71488415,
+          "ap_up_all": 0.0582491,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.5,
+          "rec_down_1_5x": 0.0754717,
+          "cand_count_down_1_5x": 32.0,
+          "cal_slope_all": 0.91713615
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.71488415,
+          "ap_up_all": 0.0582491,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.5,
+          "rec_down_1_5x": 0.0754717,
+          "cand_count_down_1_5x": 32.0,
+          "cal_slope_all": 0.91713615
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 0,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": null,
+        "condition": "lsy6",
+        "matchedSamplePairs": [],
+        "sameBatchDirectMeanLog2FC": null
+      }
+    },
+    {
+      "cohort": "HeLa",
+      "condition": "mir204",
+      "guide": "hsa-miR-204-5p",
+      "configHashes": {
+        "continuous_langmuir": "sha256:cfbff43e424ba589109b771896fc969a572a9c76546329de8b7806b646154c51",
+        "loading_competition_only": "sha256:7e9026e46151430a88f348e36e78a4a4f730234a67d1b8cc92d38713051e9aa3",
+        "continuous_langmuir_v1_23": "sha256:b3e3eb9a14d47dc1dae708da3f596cb1feb225408c302e0a36040b65999fdb17",
+        "continuous_langmuir_v1_23_4": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1",
+        "continuous_langmuir_v1_23_5": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1"
+      },
+      "nGenes": 4266,
+      "competitionBackgroundGeneCount": 4266,
+      "geneSetSha256": "f9a67408012fa96fcf5de25fd5fbfa31d430ebdf3173a058e910e74be90dea93",
+      "directTargets": 187,
+      "directMeanLog2FC": -0.357385378,
+      "directMeanCi95": [
+        -0.475347756,
+        -0.239423
+      ],
+      "residualDf": 13,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156785",
+        "GSM4156791"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156783",
+          "GSM4156784"
+        ],
+        [
+          "GSM4156786",
+          "GSM4156787",
+          "GSM4156788",
+          "GSM4156789",
+          "GSM4156790",
+          "GSM4156792",
+          "GSM4156793"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 0.35793087,
+          "hits_down_at_20": 11.0,
+          "roc_up_all": 0.52229907,
+          "ap_up_all": 0.01789654,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 10.0,
+          "roc_up_all": 0.58684566,
+          "ap_up_all": 0.03212856,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 11.0,
+          "roc_up_all": 0.59628082,
+          "ap_up_all": 0.03506269,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 2.14083541
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.5942226,
+          "ap_up_all": 0.03267937,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.69230769,
+          "rec_down_1_5x": 0.07563025,
+          "cand_count_down_1_5x": 13.0,
+          "cal_slope_all": 1.14153045
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 9.0,
+          "roc_up_all": 0.59369987,
+          "ap_up_all": 0.03194853,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.55172414,
+          "rec_down_1_5x": 0.13445378,
+          "cand_count_down_1_5x": 29.0,
+          "cal_slope_all": 0.90905154
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.59523047,
+          "ap_up_all": 0.0357347,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.56521739,
+          "rec_down_1_5x": 0.1092437,
+          "cand_count_down_1_5x": 23.0,
+          "cal_slope_all": 1.04818826
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.59523047,
+          "ap_up_all": 0.0357347,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.56521739,
+          "rec_down_1_5x": 0.1092437,
+          "cand_count_down_1_5x": 23.0,
+          "cal_slope_all": 1.04818826
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 0,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": null,
+        "condition": "lsy6",
+        "matchedSamplePairs": [],
+        "sameBatchDirectMeanLog2FC": null
+      }
+    },
+    {
+      "cohort": "HeLa",
+      "condition": "mir205",
+      "guide": "hsa-miR-205-5p",
+      "configHashes": {
+        "continuous_langmuir": "sha256:cfbff43e424ba589109b771896fc969a572a9c76546329de8b7806b646154c51",
+        "loading_competition_only": "sha256:7e9026e46151430a88f348e36e78a4a4f730234a67d1b8cc92d38713051e9aa3",
+        "continuous_langmuir_v1_23": "sha256:b3e3eb9a14d47dc1dae708da3f596cb1feb225408c302e0a36040b65999fdb17",
+        "continuous_langmuir_v1_23_4": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1",
+        "continuous_langmuir_v1_23_5": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1"
+      },
+      "nGenes": 4266,
+      "competitionBackgroundGeneCount": 4266,
+      "geneSetSha256": "f9a67408012fa96fcf5de25fd5fbfa31d430ebdf3173a058e910e74be90dea93",
+      "directTargets": 126,
+      "directMeanLog2FC": -0.166170806,
+      "directMeanCi95": [
+        -0.277147838,
+        -0.055193774
+      ],
+      "residualDf": 13,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156792",
+        "GSM4156799"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156786",
+          "GSM4156787",
+          "GSM4156788",
+          "GSM4156789",
+          "GSM4156790",
+          "GSM4156791",
+          "GSM4156793"
+        ],
+        [
+          "GSM4156794",
+          "GSM4156795",
+          "GSM4156796",
+          "GSM4156797",
+          "GSM4156798",
+          "GSM4156800"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 0.36231884,
+          "hits_down_at_20": 5.0,
+          "roc_up_all": 0.50828885,
+          "ap_up_all": 0.0181146,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 6.0,
+          "roc_up_all": 0.65542331,
+          "ap_up_all": 0.03766579,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 7.0,
+          "roc_up_all": 0.66535611,
+          "ap_up_all": 0.04709869,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 1.41586763
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 8.0,
+          "roc_up_all": 0.66422874,
+          "ap_up_all": 0.05082917,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.0,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 1.0,
+          "cal_slope_all": 1.06891413
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 8.0,
+          "roc_up_all": 0.6639838,
+          "ap_up_all": 0.04386591,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.5,
+          "rec_down_1_5x": 0.07317073,
+          "cand_count_down_1_5x": 12.0,
+          "cal_slope_all": 0.66684512
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 9.0,
+          "roc_up_all": 0.66739731,
+          "ap_up_all": 0.04654594,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.46153846,
+          "rec_down_1_5x": 0.07317073,
+          "cand_count_down_1_5x": 13.0,
+          "cal_slope_all": 0.66197375
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 9.0,
+          "roc_up_all": 0.66739731,
+          "ap_up_all": 0.04654594,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.46153846,
+          "rec_down_1_5x": 0.07317073,
+          "cand_count_down_1_5x": 13.0,
+          "cal_slope_all": 0.66197375
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 0,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": null,
+        "condition": "lsy6",
+        "matchedSamplePairs": [],
+        "sameBatchDirectMeanLog2FC": null
+      }
+    },
+    {
+      "cohort": "HeLa",
+      "condition": "mir216b",
+      "guide": "hsa-miR-216b-5p",
+      "configHashes": {
+        "continuous_langmuir": "sha256:cfbff43e424ba589109b771896fc969a572a9c76546329de8b7806b646154c51",
+        "loading_competition_only": "sha256:7e9026e46151430a88f348e36e78a4a4f730234a67d1b8cc92d38713051e9aa3",
+        "continuous_langmuir_v1_23": "sha256:b3e3eb9a14d47dc1dae708da3f596cb1feb225408c302e0a36040b65999fdb17",
+        "continuous_langmuir_v1_23_4": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1",
+        "continuous_langmuir_v1_23_5": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1"
+      },
+      "nGenes": 4266,
+      "competitionBackgroundGeneCount": 4266,
+      "geneSetSha256": "f9a67408012fa96fcf5de25fd5fbfa31d430ebdf3173a058e910e74be90dea93",
+      "directTargets": 79,
+      "directMeanLog2FC": -0.239398547,
+      "directMeanCi95": [
+        -0.323384157,
+        -0.155412937
+      ],
+      "residualDf": 13,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156800",
+        "GSM4156815"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156794",
+          "GSM4156795",
+          "GSM4156796",
+          "GSM4156797",
+          "GSM4156798",
+          "GSM4156799"
+        ],
+        [
+          "GSM4156809",
+          "GSM4156810",
+          "GSM4156811",
+          "GSM4156812",
+          "GSM4156813",
+          "GSM4156814",
+          "GSM4156816"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 0.05254359,
+          "hits_down_at_20": 5.0,
+          "roc_up_all": 0.5092832,
+          "ap_up_all": 0.00262718,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 5.0,
+          "roc_up_all": 0.64431151,
+          "ap_up_all": 0.00572485,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 6.0,
+          "roc_up_all": 0.68238436,
+          "ap_up_all": 0.01093355,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 1.43032331
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 6.0,
+          "roc_up_all": 0.65874372,
+          "ap_up_all": 0.00577011,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 0.46023839
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 6.0,
+          "roc_up_all": 0.67573977,
+          "ap_up_all": 0.00794905,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.5,
+          "rec_down_1_5x": 0.00724638,
+          "cand_count_down_1_5x": 2.0,
+          "cal_slope_all": 0.49551572
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 5.0,
+          "roc_up_all": 0.6718513,
+          "ap_up_all": 0.00842953,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.33333333,
+          "rec_down_1_5x": 0.00724638,
+          "cand_count_down_1_5x": 3.0,
+          "cal_slope_all": 0.49800629
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 5.0,
+          "roc_up_all": 0.6718513,
+          "ap_up_all": 0.00842953,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.33333333,
+          "rec_down_1_5x": 0.00724638,
+          "cand_count_down_1_5x": 3.0,
+          "cal_slope_all": 0.49800629
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 1,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": {
+          "TargetScan": {
+            "hits_up_at_20": 0.850250776212085,
+            "hits_down_at_20": 6.0
+          },
+          "Endogenous_Calibrated_Linear_TS": {
+            "hits_up_at_20": 2.0,
+            "hits_down_at_20": 7.0
+          },
+          "continuous_langmuir": {
+            "hits_up_at_20": 2.0,
+            "hits_down_at_20": 7.0
+          },
+          "loading_competition_only": {
+            "hits_up_at_20": 2.0,
+            "hits_down_at_20": 7.0
+          },
+          "continuous_langmuir_v1_23": {
+            "hits_up_at_20": 2.0,
+            "hits_down_at_20": 7.0
+          },
+          "continuous_langmuir_v1_23_4": {
+            "hits_up_at_20": 3.0,
+            "hits_down_at_20": 6.0
+          },
+          "continuous_langmuir_v1_23_5": {
+            "hits_up_at_20": 3.0,
+            "hits_down_at_20": 6.0
+          }
+        },
+        "condition": "lsy6",
+        "matchedSamplePairs": [
+          [
+            "GSM4156815",
+            "GSM4156810"
+          ]
+        ],
+        "sameBatchDirectMeanLog2FC": -0.172974884
+      }
+    },
+    {
+      "cohort": "HeLa",
+      "condition": "mir223",
+      "guide": "hsa-miR-223-3p",
+      "configHashes": {
+        "continuous_langmuir": "sha256:cfbff43e424ba589109b771896fc969a572a9c76546329de8b7806b646154c51",
+        "loading_competition_only": "sha256:7e9026e46151430a88f348e36e78a4a4f730234a67d1b8cc92d38713051e9aa3",
+        "continuous_langmuir_v1_23": "sha256:b3e3eb9a14d47dc1dae708da3f596cb1feb225408c302e0a36040b65999fdb17",
+        "continuous_langmuir_v1_23_4": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1",
+        "continuous_langmuir_v1_23_5": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1"
+      },
+      "nGenes": 4266,
+      "competitionBackgroundGeneCount": 4266,
+      "geneSetSha256": "f9a67408012fa96fcf5de25fd5fbfa31d430ebdf3173a058e910e74be90dea93",
+      "directTargets": 111,
+      "directMeanLog2FC": -0.350877428,
+      "directMeanCi95": [
+        -0.461984642,
+        -0.239770215
+      ],
+      "residualDf": 13,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156793",
+        "GSM4156816"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156786",
+          "GSM4156787",
+          "GSM4156788",
+          "GSM4156789",
+          "GSM4156790",
+          "GSM4156791",
+          "GSM4156792"
+        ],
+        [
+          "GSM4156809",
+          "GSM4156810",
+          "GSM4156811",
+          "GSM4156812",
+          "GSM4156813",
+          "GSM4156814",
+          "GSM4156815"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 0.0866426,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.4866779,
+          "ap_up_all": 0.00434177,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.72970394,
+          "ap_up_all": 0.03313427,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 13.0,
+          "roc_up_all": 0.7166173,
+          "ap_up_all": 0.02361139,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.66666667,
+          "rec_down_1_5x": 0.01242236,
+          "cand_count_down_1_5x": 3.0,
+          "cal_slope_all": 1.73750956
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 13.0,
+          "roc_up_all": 0.73028639,
+          "ap_up_all": 0.0901901,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.75,
+          "rec_down_1_5x": 0.03726708,
+          "cand_count_down_1_5x": 8.0,
+          "cal_slope_all": 1.03815111
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 13.0,
+          "roc_up_all": 0.71980221,
+          "ap_up_all": 0.02357103,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.64705882,
+          "rec_down_1_5x": 0.06832298,
+          "cand_count_down_1_5x": 17.0,
+          "cal_slope_all": 0.81237357
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 13.0,
+          "roc_up_all": 0.72179743,
+          "ap_up_all": 0.04400034,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.6,
+          "rec_down_1_5x": 0.05590062,
+          "cand_count_down_1_5x": 15.0,
+          "cal_slope_all": 0.89139066
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 13.0,
+          "roc_up_all": 0.72179743,
+          "ap_up_all": 0.04400034,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.6,
+          "rec_down_1_5x": 0.05590062,
+          "cand_count_down_1_5x": 15.0,
+          "cal_slope_all": 0.89139066
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 1,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": {
+          "TargetScan": {
+            "hits_up_at_20": 0.7316486161251503,
+            "hits_down_at_20": 13.0
+          },
+          "Endogenous_Calibrated_Linear_TS": {
+            "hits_up_at_20": 1.0,
+            "hits_down_at_20": 15.0
+          },
+          "continuous_langmuir": {
+            "hits_up_at_20": 3.0,
+            "hits_down_at_20": 14.0
+          },
+          "loading_competition_only": {
+            "hits_up_at_20": 3.0,
+            "hits_down_at_20": 15.0
+          },
+          "continuous_langmuir_v1_23": {
+            "hits_up_at_20": 2.0,
+            "hits_down_at_20": 15.0
+          },
+          "continuous_langmuir_v1_23_4": {
+            "hits_up_at_20": 3.0,
+            "hits_down_at_20": 15.0
+          },
+          "continuous_langmuir_v1_23_5": {
+            "hits_up_at_20": 3.0,
+            "hits_down_at_20": 15.0
+          }
+        },
+        "condition": "lsy6",
+        "matchedSamplePairs": [
+          [
+            "GSM4156816",
+            "GSM4156810"
+          ]
+        ],
+        "sameBatchDirectMeanLog2FC": -0.34812589
+      }
+    },
+    {
+      "cohort": "HeLa",
+      "condition": "mir7",
+      "guide": "hsa-miR-7-5p",
+      "configHashes": {
+        "continuous_langmuir": "sha256:cfbff43e424ba589109b771896fc969a572a9c76546329de8b7806b646154c51",
+        "loading_competition_only": "sha256:7e9026e46151430a88f348e36e78a4a4f730234a67d1b8cc92d38713051e9aa3",
+        "continuous_langmuir_v1_23": "sha256:b3e3eb9a14d47dc1dae708da3f596cb1feb225408c302e0a36040b65999fdb17",
+        "continuous_langmuir_v1_23_4": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1",
+        "continuous_langmuir_v1_23_5": "sha256:9b6d222ff757c1e9bd6acfa029c4dcef496dac765fed1d29be60ae257163fdf1"
+      },
+      "nGenes": 4266,
+      "competitionBackgroundGeneCount": 4266,
+      "geneSetSha256": "f9a67408012fa96fcf5de25fd5fbfa31d430ebdf3173a058e910e74be90dea93",
+      "directTargets": 150,
+      "directMeanLog2FC": -0.477767146,
+      "directMeanCi95": [
+        -0.57696345,
+        -0.378570841
+      ],
+      "residualDf": 13,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156794",
+        "GSM4156804"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156795",
+          "GSM4156796",
+          "GSM4156797",
+          "GSM4156798",
+          "GSM4156799",
+          "GSM4156800"
+        ],
+        [
+          "GSM4156801",
+          "GSM4156802",
+          "GSM4156803",
+          "GSM4156805",
+          "GSM4156806",
+          "GSM4156807",
+          "GSM4156808"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 0.41788144,
+          "hits_down_at_20": 11.0,
+          "roc_up_all": 0.51794258,
+          "ap_up_all": 0.02089407,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 5.0,
+          "hits_down_at_20": 11.0,
+          "roc_up_all": 0.58832063,
+          "ap_up_all": 0.05301606,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 3.0,
+          "hits_down_at_20": 13.0,
+          "roc_up_all": 0.59138478,
+          "ap_up_all": 0.04796805,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.66666667,
+          "rec_down_1_5x": 0.00746269,
+          "cand_count_down_1_5x": 3.0,
+          "cal_slope_all": 2.18475905
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 4.0,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.59089796,
+          "ap_up_all": 0.04182852,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.54545455,
+          "rec_down_1_5x": 0.02238806,
+          "cand_count_down_1_5x": 11.0,
+          "cal_slope_all": 1.51651391
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 3.0,
+          "hits_down_at_20": 13.0,
+          "roc_up_all": 0.58908701,
+          "ap_up_all": 0.04389497,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.57575758,
+          "rec_down_1_5x": 0.07089552,
+          "cand_count_down_1_5x": 33.0,
+          "cal_slope_all": 1.19321672
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 3.0,
+          "hits_down_at_20": 13.0,
+          "roc_up_all": 0.59048904,
+          "ap_up_all": 0.04987735,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.66666667,
+          "rec_down_1_5x": 0.05970149,
+          "cand_count_down_1_5x": 24.0,
+          "cal_slope_all": 1.3569236
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 3.0,
+          "hits_down_at_20": 13.0,
+          "roc_up_all": 0.59048904,
+          "ap_up_all": 0.04987735,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.66666667,
+          "rec_down_1_5x": 0.05970149,
+          "cand_count_down_1_5x": 24.0,
+          "cal_slope_all": 1.3569236
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 1,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": {
+          "TargetScan": {
+            "hits_up_at_20": 1.3751214771622935,
+            "hits_down_at_20": 12.0
+          },
+          "Endogenous_Calibrated_Linear_TS": {
+            "hits_up_at_20": 5.0,
+            "hits_down_at_20": 12.0
+          },
+          "continuous_langmuir": {
+            "hits_up_at_20": 3.0,
+            "hits_down_at_20": 14.0
+          },
+          "loading_competition_only": {
+            "hits_up_at_20": 6.0,
+            "hits_down_at_20": 14.0
+          },
+          "continuous_langmuir_v1_23": {
+            "hits_up_at_20": 3.0,
+            "hits_down_at_20": 15.0
+          },
+          "continuous_langmuir_v1_23_4": {
+            "hits_up_at_20": 4.0,
+            "hits_down_at_20": 15.0
+          },
+          "continuous_langmuir_v1_23_5": {
+            "hits_up_at_20": 4.0,
+            "hits_down_at_20": 15.0
+          }
+        },
+        "condition": "lsy6",
+        "matchedSamplePairs": [
+          [
+            "GSM4156804",
+            "GSM4156802"
+          ]
+        ],
+        "sameBatchDirectMeanLog2FC": -0.579976451
+      }
+    },
+    {
+      "cohort": "HEK293FT",
+      "condition": "mir122",
+      "guide": "hsa-miR-122-5p",
+      "configHashes": {
+        "continuous_langmuir": "sha256:c85d021874ba0566c3ff904a28f0a3828c214d4794814ee01ba719b7fa0b90a6",
+        "loading_competition_only": "sha256:73bbed51df6e5c741cdc067ed279ca4e2f2eacb8ed80462cae244cd18f581e95",
+        "continuous_langmuir_v1_23": "sha256:122444f924ea96898d3e6c270994b351e7fcec15c6f43b7aae9f40fe1c09b71c",
+        "continuous_langmuir_v1_23_4": "sha256:56d3791b3e40549c3cb2c3848c7a986a36ab30c4a82d0d0ceada74cb3c64706b",
+        "continuous_langmuir_v1_23_5": "sha256:56d3791b3e40549c3cb2c3848c7a986a36ab30c4a82d0d0ceada74cb3c64706b"
+      },
+      "nGenes": 3621,
+      "competitionBackgroundGeneCount": 3622,
+      "geneSetSha256": "85ea56ffedb5d918b068ea7a3b506988bfb49d1e57b3bb8af3c0aa4331be9e6a",
+      "directTargets": 48,
+      "directMeanLog2FC": -0.506620575,
+      "directMeanCi95": [
+        -0.660824704,
+        -0.352416446
+      ],
+      "residualDf": 10,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156817",
+        "GSM4156833"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156818",
+          "GSM4156819",
+          "GSM4156820",
+          "GSM4156821",
+          "GSM4156822",
+          "GSM4156823",
+          "GSM4156824"
+        ],
+        [
+          "GSM4156834",
+          "GSM4156835",
+          "GSM4156836",
+          "GSM4156837",
+          "GSM4156838",
+          "GSM4156839",
+          "GSM4156840"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 0.28547439,
+          "hits_down_at_20": 10.0,
+          "roc_up_all": 0.50672269,
+          "ap_up_all": 0.01427372,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 9.0,
+          "roc_up_all": 0.58441259,
+          "ap_up_all": 0.0195882,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 9.0,
+          "roc_up_all": 0.59536991,
+          "ap_up_all": 0.02003703,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.6,
+          "rec_down_1_5x": 0.02752294,
+          "cand_count_down_1_5x": 5.0,
+          "cal_slope_all": 1.49382812
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 9.0,
+          "roc_up_all": 0.59056132,
+          "ap_up_all": 0.01957023,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.66666667,
+          "rec_down_1_5x": 0.03669725,
+          "cand_count_down_1_5x": 6.0,
+          "cal_slope_all": 1.05906617
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 9.0,
+          "roc_up_all": 0.59605646,
+          "ap_up_all": 0.01953221,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.41666667,
+          "rec_down_1_5x": 0.04587156,
+          "cand_count_down_1_5x": 12.0,
+          "cal_slope_all": 0.81502591
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 9.0,
+          "roc_up_all": 0.59734992,
+          "ap_up_all": 0.0204,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.41666667,
+          "rec_down_1_5x": 0.04587156,
+          "cand_count_down_1_5x": 12.0,
+          "cal_slope_all": 0.92709099
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 9.0,
+          "roc_up_all": 0.59734992,
+          "ap_up_all": 0.0204,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.41666667,
+          "rec_down_1_5x": 0.04587156,
+          "cand_count_down_1_5x": 12.0,
+          "cal_slope_all": 0.92709099
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 0,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": null,
+        "condition": null,
+        "matchedSamplePairs": [],
+        "sameBatchDirectMeanLog2FC": null
+      }
+    },
+    {
+      "cohort": "HEK293FT",
+      "condition": "mir133",
+      "guide": "hsa-miR-133a-3p.1",
+      "configHashes": {
+        "continuous_langmuir": "sha256:c85d021874ba0566c3ff904a28f0a3828c214d4794814ee01ba719b7fa0b90a6",
+        "loading_competition_only": "sha256:73bbed51df6e5c741cdc067ed279ca4e2f2eacb8ed80462cae244cd18f581e95",
+        "continuous_langmuir_v1_23": "sha256:122444f924ea96898d3e6c270994b351e7fcec15c6f43b7aae9f40fe1c09b71c",
+        "continuous_langmuir_v1_23_4": "sha256:56d3791b3e40549c3cb2c3848c7a986a36ab30c4a82d0d0ceada74cb3c64706b",
+        "continuous_langmuir_v1_23_5": "sha256:56d3791b3e40549c3cb2c3848c7a986a36ab30c4a82d0d0ceada74cb3c64706b"
+      },
+      "nGenes": 3621,
+      "competitionBackgroundGeneCount": 3622,
+      "geneSetSha256": "85ea56ffedb5d918b068ea7a3b506988bfb49d1e57b3bb8af3c0aa4331be9e6a",
+      "directTargets": 112,
+      "directMeanLog2FC": -0.488468315,
+      "directMeanCi95": [
+        -0.605488224,
+        -0.371448405
+      ],
+      "residualDf": 10,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156818",
+        "GSM4156834"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156817",
+          "GSM4156819",
+          "GSM4156820",
+          "GSM4156821",
+          "GSM4156822",
+          "GSM4156823",
+          "GSM4156824"
+        ],
+        [
+          "GSM4156833",
+          "GSM4156835",
+          "GSM4156836",
+          "GSM4156837",
+          "GSM4156838",
+          "GSM4156839",
+          "GSM4156840"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 0.16528926,
+          "hits_down_at_20": 13.0,
+          "roc_up_all": 0.5155902,
+          "ap_up_all": 0.00826446,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.76725098,
+          "ap_up_all": 0.03815223,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 11.0,
+          "roc_up_all": 0.78833231,
+          "ap_up_all": 0.04974884,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 1.0,
+          "rec_down_1_5x": 0.01226994,
+          "cand_count_down_1_5x": 2.0,
+          "cal_slope_all": 2.12450675
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.77619806,
+          "ap_up_all": 0.03908484,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.64285714,
+          "rec_down_1_5x": 0.05521472,
+          "cand_count_down_1_5x": 14.0,
+          "cal_slope_all": 1.19283139
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.78686353,
+          "ap_up_all": 0.04967809,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.59090909,
+          "rec_down_1_5x": 0.0797546,
+          "cand_count_down_1_5x": 22.0,
+          "cal_slope_all": 1.06839434
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.78501075,
+          "ap_up_all": 0.0488794,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.66666667,
+          "rec_down_1_5x": 0.06134969,
+          "cand_count_down_1_5x": 15.0,
+          "cal_slope_all": 1.18978828
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.78501075,
+          "ap_up_all": 0.0488794,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.66666667,
+          "rec_down_1_5x": 0.06134969,
+          "cand_count_down_1_5x": 15.0,
+          "cal_slope_all": 1.18978828
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 0,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": null,
+        "condition": null,
+        "matchedSamplePairs": [],
+        "sameBatchDirectMeanLog2FC": null
+      }
+    },
+    {
+      "cohort": "HEK293FT",
+      "condition": "mir138",
+      "guide": "hsa-miR-138-5p",
+      "configHashes": {
+        "continuous_langmuir": "sha256:c85d021874ba0566c3ff904a28f0a3828c214d4794814ee01ba719b7fa0b90a6",
+        "loading_competition_only": "sha256:73bbed51df6e5c741cdc067ed279ca4e2f2eacb8ed80462cae244cd18f581e95",
+        "continuous_langmuir_v1_23": "sha256:122444f924ea96898d3e6c270994b351e7fcec15c6f43b7aae9f40fe1c09b71c",
+        "continuous_langmuir_v1_23_4": "sha256:56d3791b3e40549c3cb2c3848c7a986a36ab30c4a82d0d0ceada74cb3c64706b",
+        "continuous_langmuir_v1_23_5": "sha256:56d3791b3e40549c3cb2c3848c7a986a36ab30c4a82d0d0ceada74cb3c64706b"
+      },
+      "nGenes": 3621,
+      "competitionBackgroundGeneCount": 3622,
+      "geneSetSha256": "85ea56ffedb5d918b068ea7a3b506988bfb49d1e57b3bb8af3c0aa4331be9e6a",
+      "directTargets": 142,
+      "directMeanLog2FC": -0.421828595,
+      "directMeanCi95": [
+        -0.489917118,
+        -0.353740072
+      ],
+      "residualDf": 10,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156825",
+        "GSM4156835"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156826",
+          "GSM4156827",
+          "GSM4156828",
+          "GSM4156829",
+          "GSM4156830",
+          "GSM4156831",
+          "GSM4156832"
+        ],
+        [
+          "GSM4156833",
+          "GSM4156834",
+          "GSM4156836",
+          "GSM4156837",
+          "GSM4156838",
+          "GSM4156839",
+          "GSM4156840"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 1.1957459,
+          "hits_down_at_20": 10.0,
+          "roc_up_all": 0.5183156,
+          "ap_up_all": 0.05978548,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 3.0,
+          "hits_down_at_20": 10.0,
+          "roc_up_all": 0.56228019,
+          "ap_up_all": 0.0831438,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 11.0,
+          "roc_up_all": 0.56243164,
+          "ap_up_all": 0.0810339,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 2.83978736
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 6.0,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.5620439,
+          "ap_up_all": 0.09617113,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 1.39915288
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 11.0,
+          "roc_up_all": 0.56323306,
+          "ap_up_all": 0.08119611,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.44444444,
+          "rec_down_1_5x": 0.01075269,
+          "cand_count_down_1_5x": 9.0,
+          "cal_slope_all": 1.03913748
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 11.0,
+          "roc_up_all": 0.56394824,
+          "ap_up_all": 0.08328251,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.6,
+          "rec_down_1_5x": 0.00806452,
+          "cand_count_down_1_5x": 5.0,
+          "cal_slope_all": 1.11427383
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 11.0,
+          "roc_up_all": 0.56394824,
+          "ap_up_all": 0.08328251,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.6,
+          "rec_down_1_5x": 0.00806452,
+          "cand_count_down_1_5x": 5.0,
+          "cal_slope_all": 1.11427383
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 0,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": null,
+        "condition": null,
+        "matchedSamplePairs": [],
+        "sameBatchDirectMeanLog2FC": null
+      }
+    },
+    {
+      "cohort": "HEK293FT",
+      "condition": "mir145",
+      "guide": "hsa-miR-145-5p",
+      "configHashes": {
+        "continuous_langmuir": "sha256:c85d021874ba0566c3ff904a28f0a3828c214d4794814ee01ba719b7fa0b90a6",
+        "loading_competition_only": "sha256:73bbed51df6e5c741cdc067ed279ca4e2f2eacb8ed80462cae244cd18f581e95",
+        "continuous_langmuir_v1_23": "sha256:122444f924ea96898d3e6c270994b351e7fcec15c6f43b7aae9f40fe1c09b71c",
+        "continuous_langmuir_v1_23_4": "sha256:56d3791b3e40549c3cb2c3848c7a986a36ab30c4a82d0d0ceada74cb3c64706b",
+        "continuous_langmuir_v1_23_5": "sha256:56d3791b3e40549c3cb2c3848c7a986a36ab30c4a82d0d0ceada74cb3c64706b"
+      },
+      "nGenes": 3621,
+      "competitionBackgroundGeneCount": 3622,
+      "geneSetSha256": "85ea56ffedb5d918b068ea7a3b506988bfb49d1e57b3bb8af3c0aa4331be9e6a",
+      "directTargets": 155,
+      "directMeanLog2FC": -0.336996634,
+      "directMeanCi95": [
+        -0.40770987,
+        -0.266283397
+      ],
+      "residualDf": 10,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156819",
+        "GSM4156836"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156817",
+          "GSM4156818",
+          "GSM4156820",
+          "GSM4156821",
+          "GSM4156822",
+          "GSM4156823",
+          "GSM4156824"
+        ],
+        [
+          "GSM4156833",
+          "GSM4156834",
+          "GSM4156835",
+          "GSM4156837",
+          "GSM4156838",
+          "GSM4156839",
+          "GSM4156840"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 0.34045009,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.51357999,
+          "ap_up_all": 0.01702574,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.52700552,
+          "ap_up_all": 0.01927444,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 9.0,
+          "roc_up_all": 0.51598568,
+          "ap_up_all": 0.02617873,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 2.53648051
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 11.0,
+          "roc_up_all": 0.51714406,
+          "ap_up_all": 0.02270341,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.625,
+          "rec_down_1_5x": 0.03703704,
+          "cand_count_down_1_5x": 8.0,
+          "cal_slope_all": 1.0013854
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 9.0,
+          "roc_up_all": 0.51568848,
+          "ap_up_all": 0.01938046,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.5,
+          "rec_down_1_5x": 0.05185185,
+          "cand_count_down_1_5x": 14.0,
+          "cal_slope_all": 0.97714329
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 10.0,
+          "roc_up_all": 0.51662922,
+          "ap_up_all": 0.02132429,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.57142857,
+          "rec_down_1_5x": 0.02962963,
+          "cand_count_down_1_5x": 7.0,
+          "cal_slope_all": 0.99476076
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 10.0,
+          "roc_up_all": 0.51662922,
+          "ap_up_all": 0.02132429,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.57142857,
+          "rec_down_1_5x": 0.02962963,
+          "cand_count_down_1_5x": 7.0,
+          "cal_slope_all": 0.99476076
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 0,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": null,
+        "condition": null,
+        "matchedSamplePairs": [],
+        "sameBatchDirectMeanLog2FC": null
+      }
+    },
+    {
+      "cohort": "HEK293FT",
+      "condition": "mir184",
+      "guide": "hsa-miR-184",
+      "configHashes": {
+        "continuous_langmuir": "sha256:c85d021874ba0566c3ff904a28f0a3828c214d4794814ee01ba719b7fa0b90a6",
+        "loading_competition_only": "sha256:73bbed51df6e5c741cdc067ed279ca4e2f2eacb8ed80462cae244cd18f581e95",
+        "continuous_langmuir_v1_23": "sha256:122444f924ea96898d3e6c270994b351e7fcec15c6f43b7aae9f40fe1c09b71c",
+        "continuous_langmuir_v1_23_4": "sha256:56d3791b3e40549c3cb2c3848c7a986a36ab30c4a82d0d0ceada74cb3c64706b",
+        "continuous_langmuir_v1_23_5": "sha256:56d3791b3e40549c3cb2c3848c7a986a36ab30c4a82d0d0ceada74cb3c64706b"
+      },
+      "nGenes": 3621,
+      "competitionBackgroundGeneCount": 3622,
+      "geneSetSha256": "85ea56ffedb5d918b068ea7a3b506988bfb49d1e57b3bb8af3c0aa4331be9e6a",
+      "directTargets": 6,
+      "directMeanLog2FC": -0.621818761,
+      "directMeanCi95": [
+        -0.893438678,
+        -0.350198844
+      ],
+      "residualDf": 10,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156820",
+        "GSM4156837"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156817",
+          "GSM4156818",
+          "GSM4156819",
+          "GSM4156821",
+          "GSM4156822",
+          "GSM4156823",
+          "GSM4156824"
+        ],
+        [
+          "GSM4156833",
+          "GSM4156834",
+          "GSM4156835",
+          "GSM4156836",
+          "GSM4156838",
+          "GSM4156839",
+          "GSM4156840"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 0.04979253,
+          "hits_down_at_20": 3.20525588,
+          "roc_up_all": 0.50083056,
+          "ap_up_all": 0.00248963,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 3.16342412,
+          "roc_up_all": 0.59302326,
+          "ap_up_all": 0.00819481,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 3.16329705,
+          "roc_up_all": 0.58567122,
+          "ap_up_all": 0.01081879,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.5,
+          "rec_down_1_5x": 0.03571429,
+          "cand_count_down_1_5x": 4.0,
+          "cal_slope_all": 0.88578506
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 3.16342412,
+          "roc_up_all": 0.58776301,
+          "ap_up_all": 0.012067,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.33333333,
+          "rec_down_1_5x": 0.01785714,
+          "cand_count_down_1_5x": 3.0,
+          "cal_slope_all": 0.80539394
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 3.16342412,
+          "roc_up_all": 0.58817829,
+          "ap_up_all": 0.00826804,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.5,
+          "rec_down_1_5x": 0.03571429,
+          "cand_count_down_1_5x": 4.0,
+          "cal_slope_all": 0.5765077
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 3.16342412,
+          "roc_up_all": 0.58974714,
+          "ap_up_all": 0.00995385,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.5,
+          "rec_down_1_5x": 0.03571429,
+          "cand_count_down_1_5x": 4.0,
+          "cal_slope_all": 0.72384231
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 3.16342412,
+          "roc_up_all": 0.58974714,
+          "ap_up_all": 0.00995385,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.5,
+          "rec_down_1_5x": 0.03571429,
+          "cand_count_down_1_5x": 4.0,
+          "cal_slope_all": 0.72384231
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 0,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": null,
+        "condition": null,
+        "matchedSamplePairs": [],
+        "sameBatchDirectMeanLog2FC": null
+      }
+    },
+    {
+      "cohort": "HEK293FT",
+      "condition": "mir190a",
+      "guide": "hsa-miR-190a-5p",
+      "configHashes": {
+        "continuous_langmuir": "sha256:c85d021874ba0566c3ff904a28f0a3828c214d4794814ee01ba719b7fa0b90a6",
+        "loading_competition_only": "sha256:73bbed51df6e5c741cdc067ed279ca4e2f2eacb8ed80462cae244cd18f581e95",
+        "continuous_langmuir_v1_23": "sha256:122444f924ea96898d3e6c270994b351e7fcec15c6f43b7aae9f40fe1c09b71c",
+        "continuous_langmuir_v1_23_4": "sha256:56d3791b3e40549c3cb2c3848c7a986a36ab30c4a82d0d0ceada74cb3c64706b",
+        "continuous_langmuir_v1_23_5": "sha256:56d3791b3e40549c3cb2c3848c7a986a36ab30c4a82d0d0ceada74cb3c64706b"
+      },
+      "nGenes": 3621,
+      "competitionBackgroundGeneCount": 3622,
+      "geneSetSha256": "85ea56ffedb5d918b068ea7a3b506988bfb49d1e57b3bb8af3c0aa4331be9e6a",
+      "directTargets": 39,
+      "directMeanLog2FC": -0.615404155,
+      "directMeanCi95": [
+        -0.712497817,
+        -0.518310494
+      ],
+      "residualDf": 10,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156826",
+        "GSM4156838"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156825",
+          "GSM4156827",
+          "GSM4156828",
+          "GSM4156829",
+          "GSM4156830",
+          "GSM4156831",
+          "GSM4156832"
+        ],
+        [
+          "GSM4156833",
+          "GSM4156834",
+          "GSM4156835",
+          "GSM4156836",
+          "GSM4156837",
+          "GSM4156839",
+          "GSM4156840"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 0.24008934,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.50544997,
+          "ap_up_all": 0.01200447,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.63068234,
+          "ap_up_all": 0.03627011,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.63421491,
+          "ap_up_all": 0.02812933,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.5,
+          "rec_down_1_5x": 0.00383142,
+          "cand_count_down_1_5x": 2.0,
+          "cal_slope_all": 1.426065
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 11.0,
+          "roc_up_all": 0.62889493,
+          "ap_up_all": 0.02862403,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.5,
+          "rec_down_1_5x": 0.00383142,
+          "cand_count_down_1_5x": 2.0,
+          "cal_slope_all": 1.22668074
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.63898891,
+          "ap_up_all": 0.03008343,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.8,
+          "rec_down_1_5x": 0.03065134,
+          "cand_count_down_1_5x": 10.0,
+          "cal_slope_all": 0.8007439
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.63616156,
+          "ap_up_all": 0.02989758,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.77777778,
+          "rec_down_1_5x": 0.02681992,
+          "cand_count_down_1_5x": 9.0,
+          "cal_slope_all": 1.02667859
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.63616156,
+          "ap_up_all": 0.02989758,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.77777778,
+          "rec_down_1_5x": 0.02681992,
+          "cand_count_down_1_5x": 9.0,
+          "cal_slope_all": 1.02667859
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 0,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": null,
+        "condition": null,
+        "matchedSamplePairs": [],
+        "sameBatchDirectMeanLog2FC": null
+      }
+    },
+    {
+      "cohort": "HEK293FT",
+      "condition": "mir200b",
+      "guide": "hsa-miR-200b-3p",
+      "configHashes": {
+        "continuous_langmuir": "sha256:c85d021874ba0566c3ff904a28f0a3828c214d4794814ee01ba719b7fa0b90a6",
+        "loading_competition_only": "sha256:73bbed51df6e5c741cdc067ed279ca4e2f2eacb8ed80462cae244cd18f581e95",
+        "continuous_langmuir_v1_23": "sha256:122444f924ea96898d3e6c270994b351e7fcec15c6f43b7aae9f40fe1c09b71c",
+        "continuous_langmuir_v1_23_4": "sha256:56d3791b3e40549c3cb2c3848c7a986a36ab30c4a82d0d0ceada74cb3c64706b",
+        "continuous_langmuir_v1_23_5": "sha256:56d3791b3e40549c3cb2c3848c7a986a36ab30c4a82d0d0ceada74cb3c64706b"
+      },
+      "nGenes": 3621,
+      "competitionBackgroundGeneCount": 3622,
+      "geneSetSha256": "85ea56ffedb5d918b068ea7a3b506988bfb49d1e57b3bb8af3c0aa4331be9e6a",
+      "directTargets": 250,
+      "directMeanLog2FC": -0.354131449,
+      "directMeanCi95": [
+        -0.435390846,
+        -0.272872051
+      ],
+      "residualDf": 10,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156827",
+        "GSM4156839"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156825",
+          "GSM4156826",
+          "GSM4156828",
+          "GSM4156829",
+          "GSM4156830",
+          "GSM4156831",
+          "GSM4156832"
+        ],
+        [
+          "GSM4156833",
+          "GSM4156834",
+          "GSM4156835",
+          "GSM4156836",
+          "GSM4156837",
+          "GSM4156838",
+          "GSM4156840"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 0.96113913,
+          "hits_down_at_20": 13.0,
+          "roc_up_all": 0.50655229,
+          "ap_up_all": 0.04808767,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 11.0,
+          "roc_up_all": 0.60615227,
+          "ap_up_all": 0.0742327,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 11.0,
+          "roc_up_all": 0.5966003,
+          "ap_up_all": 0.07289813,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 1.0,
+          "rec_down_1_5x": 0.0075188,
+          "cand_count_down_1_5x": 1.0,
+          "cal_slope_all": 4.84701695
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 3.0,
+          "hits_down_at_20": 13.0,
+          "roc_up_all": 0.60809672,
+          "ap_up_all": 0.07391518,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.75,
+          "rec_down_1_5x": 0.02255639,
+          "cand_count_down_1_5x": 4.0,
+          "cal_slope_all": 1.77534208
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 11.0,
+          "roc_up_all": 0.60016975,
+          "ap_up_all": 0.07118823,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.625,
+          "rec_down_1_5x": 0.03759398,
+          "cand_count_down_1_5x": 8.0,
+          "cal_slope_all": 1.79716191
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 11.0,
+          "roc_up_all": 0.60248083,
+          "ap_up_all": 0.07227906,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.66666667,
+          "rec_down_1_5x": 0.03007519,
+          "cand_count_down_1_5x": 6.0,
+          "cal_slope_all": 1.78582117
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 11.0,
+          "roc_up_all": 0.60248083,
+          "ap_up_all": 0.07227906,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.66666667,
+          "rec_down_1_5x": 0.03007519,
+          "cand_count_down_1_5x": 6.0,
+          "cal_slope_all": 1.78582117
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 0,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": null,
+        "condition": null,
+        "matchedSamplePairs": [],
+        "sameBatchDirectMeanLog2FC": null
+      }
+    },
+    {
+      "cohort": "HEK293FT",
+      "condition": "mir216a",
+      "guide": "hsa-miR-216a-5p",
+      "configHashes": {
+        "continuous_langmuir": "sha256:c85d021874ba0566c3ff904a28f0a3828c214d4794814ee01ba719b7fa0b90a6",
+        "loading_competition_only": "sha256:73bbed51df6e5c741cdc067ed279ca4e2f2eacb8ed80462cae244cd18f581e95",
+        "continuous_langmuir_v1_23": "sha256:122444f924ea96898d3e6c270994b351e7fcec15c6f43b7aae9f40fe1c09b71c",
+        "continuous_langmuir_v1_23_4": "sha256:56d3791b3e40549c3cb2c3848c7a986a36ab30c4a82d0d0ceada74cb3c64706b",
+        "continuous_langmuir_v1_23_5": "sha256:56d3791b3e40549c3cb2c3848c7a986a36ab30c4a82d0d0ceada74cb3c64706b"
+      },
+      "nGenes": 3621,
+      "competitionBackgroundGeneCount": 3622,
+      "geneSetSha256": "85ea56ffedb5d918b068ea7a3b506988bfb49d1e57b3bb8af3c0aa4331be9e6a",
+      "directTargets": 71,
+      "directMeanLog2FC": -0.216466137,
+      "directMeanCi95": [
+        -0.306751771,
+        -0.126180504
+      ],
+      "residualDf": 10,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156821",
+        "GSM4156828"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156817",
+          "GSM4156818",
+          "GSM4156819",
+          "GSM4156820",
+          "GSM4156822",
+          "GSM4156823",
+          "GSM4156824"
+        ],
+        [
+          "GSM4156825",
+          "GSM4156826",
+          "GSM4156827",
+          "GSM4156829",
+          "GSM4156830",
+          "GSM4156831",
+          "GSM4156832"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 0.16901408,
+          "hits_down_at_20": 7.0,
+          "roc_up_all": 0.50988583,
+          "ap_up_all": 0.0084507,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 8.0,
+          "roc_up_all": 0.66207649,
+          "ap_up_all": 0.02220727,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 6.0,
+          "roc_up_all": 0.66661561,
+          "ap_up_all": 0.01947187,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 1.85311376
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 6.0,
+          "roc_up_all": 0.66616541,
+          "ap_up_all": 0.02718668,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 0.98781689
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 7.0,
+          "roc_up_all": 0.66334354,
+          "ap_up_all": 0.01845075,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.83333333,
+          "rec_down_1_5x": 0.0617284,
+          "cand_count_down_1_5x": 6.0,
+          "cal_slope_all": 0.74013346
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 6.0,
+          "roc_up_all": 0.6668059,
+          "ap_up_all": 0.02043751,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.83333333,
+          "rec_down_1_5x": 0.0617284,
+          "cand_count_down_1_5x": 6.0,
+          "cal_slope_all": 0.69069953
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 6.0,
+          "roc_up_all": 0.6668059,
+          "ap_up_all": 0.02043751,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.83333333,
+          "rec_down_1_5x": 0.0617284,
+          "cand_count_down_1_5x": 6.0,
+          "cal_slope_all": 0.69069953
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 0,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": null,
+        "condition": null,
+        "matchedSamplePairs": [],
+        "sameBatchDirectMeanLog2FC": null
+      }
+    },
+    {
+      "cohort": "HEK293FT",
+      "condition": "mir217",
+      "guide": "hsa-miR-217",
+      "configHashes": {
+        "continuous_langmuir": "sha256:c85d021874ba0566c3ff904a28f0a3828c214d4794814ee01ba719b7fa0b90a6",
+        "loading_competition_only": "sha256:73bbed51df6e5c741cdc067ed279ca4e2f2eacb8ed80462cae244cd18f581e95",
+        "continuous_langmuir_v1_23": "sha256:122444f924ea96898d3e6c270994b351e7fcec15c6f43b7aae9f40fe1c09b71c",
+        "continuous_langmuir_v1_23_4": "sha256:56d3791b3e40549c3cb2c3848c7a986a36ab30c4a82d0d0ceada74cb3c64706b",
+        "continuous_langmuir_v1_23_5": "sha256:56d3791b3e40549c3cb2c3848c7a986a36ab30c4a82d0d0ceada74cb3c64706b"
+      },
+      "nGenes": 3621,
+      "competitionBackgroundGeneCount": 3622,
+      "geneSetSha256": "85ea56ffedb5d918b068ea7a3b506988bfb49d1e57b3bb8af3c0aa4331be9e6a",
+      "directTargets": 72,
+      "directMeanLog2FC": -0.311060889,
+      "directMeanCi95": [
+        -0.394326796,
+        -0.227794981
+      ],
+      "residualDf": 10,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156822",
+        "GSM4156829"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156817",
+          "GSM4156818",
+          "GSM4156819",
+          "GSM4156820",
+          "GSM4156821",
+          "GSM4156823",
+          "GSM4156824"
+        ],
+        [
+          "GSM4156825",
+          "GSM4156826",
+          "GSM4156827",
+          "GSM4156828",
+          "GSM4156830",
+          "GSM4156831",
+          "GSM4156832"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 0.20850944,
+          "hits_down_at_20": 11.0,
+          "roc_up_all": 0.49656272,
+          "ap_up_all": 0.01042805,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 10.0,
+          "roc_up_all": 0.51263275,
+          "ap_up_all": 0.01107996,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 9.0,
+          "roc_up_all": 0.5229189,
+          "ap_up_all": 0.01310897,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 1.0,
+          "rec_down_1_5x": 0.02040816,
+          "cand_count_down_1_5x": 2.0,
+          "cal_slope_all": 1.45488425
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 9.0,
+          "roc_up_all": 0.51573219,
+          "ap_up_all": 0.01898474,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 1.0,
+          "rec_down_1_5x": 0.03061224,
+          "cand_count_down_1_5x": 3.0,
+          "cal_slope_all": 0.76562183
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 10.0,
+          "roc_up_all": 0.51429998,
+          "ap_up_all": 0.0113578,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.63636364,
+          "rec_down_1_5x": 0.07142857,
+          "cand_count_down_1_5x": 11.0,
+          "cal_slope_all": 0.64467408
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 9.0,
+          "roc_up_all": 0.51613981,
+          "ap_up_all": 0.01467186,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.63636364,
+          "rec_down_1_5x": 0.07142857,
+          "cand_count_down_1_5x": 11.0,
+          "cal_slope_all": 0.66194251
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 9.0,
+          "roc_up_all": 0.51613981,
+          "ap_up_all": 0.01467186,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.63636364,
+          "rec_down_1_5x": 0.07142857,
+          "cand_count_down_1_5x": 11.0,
+          "cal_slope_all": 0.66194251
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 0,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": null,
+        "condition": null,
+        "matchedSamplePairs": [],
+        "sameBatchDirectMeanLog2FC": null
+      }
+    },
+    {
+      "cohort": "HEK293FT",
+      "condition": "mir219a",
+      "guide": "hsa-miR-219a-5p",
+      "configHashes": {
+        "continuous_langmuir": "sha256:c85d021874ba0566c3ff904a28f0a3828c214d4794814ee01ba719b7fa0b90a6",
+        "loading_competition_only": "sha256:73bbed51df6e5c741cdc067ed279ca4e2f2eacb8ed80462cae244cd18f581e95",
+        "continuous_langmuir_v1_23": "sha256:122444f924ea96898d3e6c270994b351e7fcec15c6f43b7aae9f40fe1c09b71c",
+        "continuous_langmuir_v1_23_4": "sha256:56d3791b3e40549c3cb2c3848c7a986a36ab30c4a82d0d0ceada74cb3c64706b",
+        "continuous_langmuir_v1_23_5": "sha256:56d3791b3e40549c3cb2c3848c7a986a36ab30c4a82d0d0ceada74cb3c64706b"
+      },
+      "nGenes": 3621,
+      "competitionBackgroundGeneCount": 3622,
+      "geneSetSha256": "85ea56ffedb5d918b068ea7a3b506988bfb49d1e57b3bb8af3c0aa4331be9e6a",
+      "directTargets": 93,
+      "directMeanLog2FC": -0.399496894,
+      "directMeanCi95": [
+        -0.446166612,
+        -0.352827176
+      ],
+      "residualDf": 10,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156823",
+        "GSM4156830"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156817",
+          "GSM4156818",
+          "GSM4156819",
+          "GSM4156820",
+          "GSM4156821",
+          "GSM4156822",
+          "GSM4156824"
+        ],
+        [
+          "GSM4156825",
+          "GSM4156826",
+          "GSM4156827",
+          "GSM4156828",
+          "GSM4156829",
+          "GSM4156831",
+          "GSM4156832"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 0.40816327,
+          "hits_down_at_20": 13.0,
+          "roc_up_all": 0.50619295,
+          "ap_up_all": 0.02040989,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.57431932,
+          "ap_up_all": 0.02637367,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 11.0,
+          "roc_up_all": 0.57353168,
+          "ap_up_all": 0.03385543,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.75,
+          "rec_down_1_5x": 0.09090909,
+          "cand_count_down_1_5x": 8.0,
+          "cal_slope_all": 1.57594531
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 13.0,
+          "roc_up_all": 0.57262243,
+          "ap_up_all": 0.02943385,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.77777778,
+          "rec_down_1_5x": 0.10606061,
+          "cand_count_down_1_5x": 9.0,
+          "cal_slope_all": 1.25969364
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 12.0,
+          "roc_up_all": 0.57103944,
+          "ap_up_all": 0.02807245,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.59259259,
+          "rec_down_1_5x": 0.24242424,
+          "cand_count_down_1_5x": 27.0,
+          "cal_slope_all": 0.88607169
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 11.0,
+          "roc_up_all": 0.57463012,
+          "ap_up_all": 0.02940658,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.57692308,
+          "rec_down_1_5x": 0.22727273,
+          "cand_count_down_1_5x": 26.0,
+          "cal_slope_all": 0.98263884
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 11.0,
+          "roc_up_all": 0.57463012,
+          "ap_up_all": 0.02940658,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.57692308,
+          "rec_down_1_5x": 0.22727273,
+          "cand_count_down_1_5x": 26.0,
+          "cal_slope_all": 0.98263884
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 0,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": null,
+        "condition": null,
+        "matchedSamplePairs": [],
+        "sameBatchDirectMeanLog2FC": null
+      }
+    },
+    {
+      "cohort": "HEK293FT",
+      "condition": "mir375",
+      "guide": "hsa-miR-375",
+      "configHashes": {
+        "continuous_langmuir": "sha256:c85d021874ba0566c3ff904a28f0a3828c214d4794814ee01ba719b7fa0b90a6",
+        "loading_competition_only": "sha256:73bbed51df6e5c741cdc067ed279ca4e2f2eacb8ed80462cae244cd18f581e95",
+        "continuous_langmuir_v1_23": "sha256:122444f924ea96898d3e6c270994b351e7fcec15c6f43b7aae9f40fe1c09b71c",
+        "continuous_langmuir_v1_23_4": "sha256:56d3791b3e40549c3cb2c3848c7a986a36ab30c4a82d0d0ceada74cb3c64706b",
+        "continuous_langmuir_v1_23_5": "sha256:56d3791b3e40549c3cb2c3848c7a986a36ab30c4a82d0d0ceada74cb3c64706b"
+      },
+      "nGenes": 3621,
+      "competitionBackgroundGeneCount": 3622,
+      "geneSetSha256": "85ea56ffedb5d918b068ea7a3b506988bfb49d1e57b3bb8af3c0aa4331be9e6a",
+      "directTargets": 48,
+      "directMeanLog2FC": -0.248320336,
+      "directMeanCi95": [
+        -0.321778721,
+        -0.174861951
+      ],
+      "residualDf": 10,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156831",
+        "GSM4156840"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156825",
+          "GSM4156826",
+          "GSM4156827",
+          "GSM4156828",
+          "GSM4156829",
+          "GSM4156830",
+          "GSM4156832"
+        ],
+        [
+          "GSM4156833",
+          "GSM4156834",
+          "GSM4156835",
+          "GSM4156836",
+          "GSM4156837",
+          "GSM4156838",
+          "GSM4156839"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 0.52616849,
+          "hits_down_at_20": 4.0,
+          "roc_up_all": 0.5013643,
+          "ap_up_all": 0.0263085,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 5.0,
+          "roc_up_all": 0.60015524,
+          "ap_up_all": 0.03500664,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 2.0,
+          "hits_down_at_20": 7.0,
+          "roc_up_all": 0.60816342,
+          "ap_up_all": 0.03867945,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 1.9819274
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 5.0,
+          "roc_up_all": 0.60667075,
+          "ap_up_all": 0.03819478,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 0.76916142
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 6.0,
+          "roc_up_all": 0.6020166,
+          "ap_up_all": 0.0370574,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 0.67256631
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 7.0,
+          "roc_up_all": 0.60496462,
+          "ap_up_all": 0.03816745,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.0,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 1.0,
+          "cal_slope_all": 0.69735571
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 1.0,
+          "hits_down_at_20": 7.0,
+          "roc_up_all": 0.60496462,
+          "ap_up_all": 0.03816745,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": 0.0,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 1.0,
+          "cal_slope_all": 0.69735571
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 0,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": null,
+        "condition": null,
+        "matchedSamplePairs": [],
+        "sameBatchDirectMeanLog2FC": null
+      }
+    },
+    {
+      "cohort": "HEK293FT",
+      "condition": "mir451a",
+      "guide": "hsa-miR-451a",
+      "configHashes": {
+        "continuous_langmuir": "sha256:c85d021874ba0566c3ff904a28f0a3828c214d4794814ee01ba719b7fa0b90a6",
+        "loading_competition_only": "sha256:73bbed51df6e5c741cdc067ed279ca4e2f2eacb8ed80462cae244cd18f581e95",
+        "continuous_langmuir_v1_23": "sha256:122444f924ea96898d3e6c270994b351e7fcec15c6f43b7aae9f40fe1c09b71c",
+        "continuous_langmuir_v1_23_4": "sha256:56d3791b3e40549c3cb2c3848c7a986a36ab30c4a82d0d0ceada74cb3c64706b",
+        "continuous_langmuir_v1_23_5": "sha256:56d3791b3e40549c3cb2c3848c7a986a36ab30c4a82d0d0ceada74cb3c64706b"
+      },
+      "nGenes": 3621,
+      "competitionBackgroundGeneCount": 3622,
+      "geneSetSha256": "85ea56ffedb5d918b068ea7a3b506988bfb49d1e57b3bb8af3c0aa4331be9e6a",
+      "directTargets": 2,
+      "directMeanLog2FC": -0.355821688,
+      "directMeanCi95": [
+        -0.577957596,
+        -0.13368578
+      ],
+      "residualDf": 10,
+      "controlType": "within_batch_other_transfections_LOO",
+      "treated": [
+        "GSM4156824",
+        "GSM4156832"
+      ],
+      "controlsByTreated": [
+        [
+          "GSM4156817",
+          "GSM4156818",
+          "GSM4156819",
+          "GSM4156820",
+          "GSM4156821",
+          "GSM4156822",
+          "GSM4156823"
+        ],
+        [
+          "GSM4156825",
+          "GSM4156826",
+          "GSM4156827",
+          "GSM4156828",
+          "GSM4156829",
+          "GSM4156830",
+          "GSM4156831"
+        ]
+      ],
+      "metrics": {
+        "TargetScan": {
+          "hits_up_at_20": 0.06079027,
+          "hits_down_at_20": 0.26360873,
+          "roc_up_all": 0.50027701,
+          "ap_up_all": 0.00303951,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "Endogenous_Calibrated_Linear_TS": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 0.21011673,
+          "roc_up_all": 0.40198942,
+          "ap_up_all": 0.00249903,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": null,
+          "cand_count_up_1_5x": null,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": null,
+          "cand_count_down_1_5x": null,
+          "cal_slope_all": null
+        },
+        "continuous_langmuir": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 0.20995334,
+          "roc_up_all": 0.42263913,
+          "ap_up_all": 0.00260228,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 0.52257207
+        },
+        "loading_competition_only": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 0.21011673,
+          "roc_up_all": 0.41699824,
+          "ap_up_all": 0.00259639,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 0.0266124
+        },
+        "continuous_langmuir_v1_23": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 0.21011673,
+          "roc_up_all": 0.42707127,
+          "ap_up_all": 0.00262915,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 0.07066585
+        },
+        "continuous_langmuir_v1_23_4": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 0.21011673,
+          "roc_up_all": 0.42558549,
+          "ap_up_all": 0.0026225,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 0.11098647
+        },
+        "continuous_langmuir_v1_23_5": {
+          "hits_up_at_20": 0.0,
+          "hits_down_at_20": 0.21011673,
+          "roc_up_all": 0.42558549,
+          "ap_up_all": 0.0026225,
+          "prec_up_1_5x": null,
+          "rec_up_1_5x": 0.0,
+          "cand_count_up_1_5x": 0.0,
+          "prec_down_1_5x": null,
+          "rec_down_1_5x": 0.0,
+          "cand_count_down_1_5x": 0.0,
+          "cal_slope_all": 0.11098647
+        }
+      },
+      "measuredNegativeControl": {
+        "matchedTreatedLibraryCount": 0,
+        "rankSource": "fixed_within_batch_other_transfections_LOO",
+        "metricsOnSameGeneSet": null,
+        "condition": null,
+        "matchedSamplePairs": [],
+        "sameBatchDirectMeanLog2FC": null
+      }
+    }
+  ],
+  "macroMean28": {
+    "TargetScan": {
+      "hits_up_at_20": 0.41359445,
+      "hits_down_at_20": 9.90960231,
+      "roc_up_all": 0.50884468,
+      "ap_up_all": 0.02068558,
+      "prec_up_1_5x": null,
+      "rec_up_1_5x": null,
+      "cand_count_up_1_5x": null,
+      "prec_down_1_5x": null,
+      "rec_down_1_5x": null,
+      "cand_count_down_1_5x": null,
+      "cal_slope_all": null
+    },
+    "Endogenous_Calibrated_Linear_TS": {
+      "hits_up_at_20": 1.46428571,
+      "hits_down_at_20": 9.76334074,
+      "roc_up_all": 0.6342649,
+      "ap_up_all": 0.04185144,
+      "prec_up_1_5x": null,
+      "rec_up_1_5x": null,
+      "cand_count_up_1_5x": null,
+      "prec_down_1_5x": null,
+      "rec_down_1_5x": null,
+      "cand_count_down_1_5x": null,
+      "cal_slope_all": null
+    },
+    "continuous_langmuir": {
+      "hits_up_at_20": 1.42857143,
+      "hits_down_at_20": 9.76333037,
+      "roc_up_all": 0.63683335,
+      "ap_up_all": 0.0429273,
+      "prec_up_1_5x": null,
+      "rec_up_1_5x": 0.0,
+      "cand_count_up_1_5x": 0.0,
+      "prec_down_1_5x": 0.80079365,
+      "rec_down_1_5x": 0.01007466,
+      "cand_count_down_1_5x": 1.64285714,
+      "cal_slope_all": 2.21663722
+    },
+    "loading_competition_only": {
+      "hits_up_at_20": 2.0,
+      "hits_down_at_20": 9.94191217,
+      "roc_up_all": 0.63675923,
+      "ap_up_all": 0.04675436,
+      "prec_up_1_5x": null,
+      "rec_up_1_5x": 0.0,
+      "cand_count_up_1_5x": 0.0,
+      "prec_down_1_5x": 0.62189029,
+      "rec_down_1_5x": 0.03838199,
+      "cand_count_down_1_5x": 10.96428571,
+      "cal_slope_all": 1.18342197
+    },
+    "continuous_langmuir_v1_23": {
+      "hits_up_at_20": 1.32142857,
+      "hits_down_at_20": 10.01334074,
+      "roc_up_all": 0.63643945,
+      "ap_up_all": 0.04155087,
+      "prec_up_1_5x": null,
+      "rec_up_1_5x": 0.0,
+      "cand_count_up_1_5x": 0.0,
+      "prec_down_1_5x": 0.57011848,
+      "rec_down_1_5x": 0.06617526,
+      "cand_count_down_1_5x": 16.75,
+      "cal_slope_all": 0.96749576
+    },
+    "continuous_langmuir_v1_23_4": {
+      "hits_up_at_20": 1.35714286,
+      "hits_down_at_20": 10.08476932,
+      "roc_up_all": 0.63688362,
+      "ap_up_all": 0.04463789,
+      "prec_up_1_5x": null,
+      "rec_up_1_5x": 0.0,
+      "cand_count_up_1_5x": 0.0,
+      "prec_down_1_5x": 0.56715248,
+      "rec_down_1_5x": 0.05495708,
+      "cand_count_down_1_5x": 12.53571429,
+      "cal_slope_all": 1.07108193
+    },
+    "continuous_langmuir_v1_23_5": {
+      "hits_up_at_20": 1.35714286,
+      "hits_down_at_20": 10.08476932,
+      "roc_up_all": 0.63688362,
+      "ap_up_all": 0.04463789,
+      "prec_up_1_5x": null,
+      "rec_up_1_5x": 0.0,
+      "cand_count_up_1_5x": 0.0,
+      "prec_down_1_5x": 0.56715248,
+      "rec_down_1_5x": 0.05495708,
+      "cand_count_down_1_5x": 12.53571429,
+      "cal_slope_all": 1.07108193
+    }
+  },
+  "independentReplay": {
+    "firstResultSha256": "5b5164490244632b3e418a014c2860db314e01dd55ea9d917b56bd92ac9a3c07",
+    "secondResultSha256": "5b5164490244632b3e418a014c2860db314e01dd55ea9d917b56bd92ac9a3c07"
+  }
+}

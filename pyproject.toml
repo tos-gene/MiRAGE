@@ -1,0 +1,49 @@
+[build-system]
+requires = []
+build-backend = "_mirage_build_backend"
+backend-path = ["."]
+
+[project]
+name = "mirage-core"
+version = "1.24.0"
+description = "MiRAGE: Bidirectional Intracellular AGO2 Competition-Field Simulator, Reverse Deconvolution, NLME Dose Calibration & Causal Mediation Engine"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [
+  {name = "Toshifumi Hara"}
+]
+keywords = [
+  "miRNA",
+  "AGO2",
+  "RISC",
+  "competition",
+  "biophysics",
+  "TargetScan",
+  "isomiR",
+  "transcriptomics",
+  "causal-mediation",
+  "dose-response",
+]
+dependencies = [
+  "numpy>=1.24; python_version>='3.10'",
+]
+
+[project.optional-dependencies]
+bio = [
+  "anndata>=0.10",
+  "pandas>=2.0",
+  "scipy>=1.10",
+  "pyBigWig>=0.3.22",
+]
+
+[project.scripts]
+mirage = "mirage_core.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["mirage_core*", "server*", "scripts*"]
+
+[tool.setuptools.package-data]
+"mirage_core" = ["_resources/**/*", "_resources/*/*", "_resources/*"]
+"*" = ["*.sql", "*.json", "*.css", "*.js", "*.html", "*.npz", "*.tsv"]

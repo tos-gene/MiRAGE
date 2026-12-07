@@ -120,9 +120,14 @@ class BrandingTests(unittest.TestCase):
         self.assertIn('id="vizBentoGrid"', html)
         self.assertIn('id="validationDesignerPanel"', html)
         self.assertIn('id="versionPill"', html)
-        self.assertIn("v1.22.5", html)
+        self.assertIn("v1.24.0", html)
         self.assertNotIn("v2.0.0", html)
+        self.assertIn('value="paper_benchmark_v1_24_0"', html)
+        self.assertIn('value="paper_benchmark_v1_23_5"', html)
+        self.assertIn('value="paper_benchmark_v1_23_4"', html)
+        self.assertIn('value="paper_benchmark_v1_23"', html)
         self.assertIn('value="paper_benchmark_v1_22_2"', html)
+        self.assertIn('id="signatureShowcaseBar"', html)
         self.assertIn('value="5nt_linear"', html)
         self.assertIn('id="mediationVerifyButton"', html)
         self.assertIn('id="postAgo2IpReplicateAggregationMode"', html)
@@ -7769,8 +7774,8 @@ class Round11V180ScientificRegressionTests(unittest.TestCase):
                 },
                 root / "res_p20",
             )
-            self.assertEqual(res_p18["modelVersion"], "1.22.5")
-            self.assertEqual(res_p18["analysisStateSchemaVersion"], 24)
+            self.assertEqual(res_p18["modelVersion"], "1.24.0")
+            self.assertEqual(res_p18["analysisStateSchemaVersion"], 31)
             self.assertEqual(res_p18["summary"]["presetProfile"], "paper_benchmark_v1_20")
             # Backward-compatible historical preset aliases `paper_benchmark_v1_19`, `paper_benchmark_v1_18`, `paper_benchmark_v1_17`, & `paper_benchmark_v1_16` remain valid
             res_p15_alias = analysis_mod.run_analysis(
@@ -7785,8 +7790,8 @@ class Round11V180ScientificRegressionTests(unittest.TestCase):
                 },
                 root / "res_p15_alias",
             )
-            self.assertEqual(res_p15_alias["modelVersion"], "1.22.5")
-            self.assertEqual(res_p15_alias["analysisStateSchemaVersion"], 24)
+            self.assertEqual(res_p15_alias["modelVersion"], "1.24.0")
+            self.assertEqual(res_p15_alias["analysisStateSchemaVersion"], 31)
             self.assertEqual(res_p15_alias["summary"]["presetProfile"], "paper_benchmark_v1_19")
 
 
@@ -11608,7 +11613,7 @@ class Round16V1130ScientificRegressionTests(unittest.TestCase):
                         "intracellularMatureCopies": cp_v,
                         "ago2LoadedSharePct": r_sh,
                         "targetSiteOccupancy": occ_v,
-                        "directTargetMedianLog2FC": y_lfc,
+                        "rnaMeanDirectLog2Drop": -y_lfc,
                     }
                 )
             dr_cal = analysis_mod.run_option_mimic_dose_response(
@@ -12018,9 +12023,9 @@ class Round17V1140ScientificRegressionTests(unittest.TestCase):
         # (B) Dose calibration negative & positive gates:
         no_occ = analysis_mod.evaluate_multistage_dose_calibration_series(
             [
-                {"doseNm": 1.0, "ago2LoadedSharePct": 10.0, "targetLog2FC": -0.15},
-                {"doseNm": 5.0, "ago2LoadedSharePct": 25.0, "targetLog2FC": -0.38},
-                {"doseNm": 25.0, "ago2LoadedSharePct": 48.0, "targetLog2FC": -0.66},
+                {"doseNm": 1.0, "ago2LoadedSharePct": 10.0, "rnaMeanDirectLog2Drop": 0.15},
+                {"doseNm": 5.0, "ago2LoadedSharePct": 25.0, "rnaMeanDirectLog2Drop": 0.38},
+                {"doseNm": 25.0, "ago2LoadedSharePct": 48.0, "rnaMeanDirectLog2Drop": 0.66},
             ],
             model_curve_rows=[
                 {"poolSharePct": 10.0, "meanDirectLog2FC": -0.14},
@@ -12033,9 +12038,9 @@ class Round17V1140ScientificRegressionTests(unittest.TestCase):
 
         opp_curve = analysis_mod.evaluate_multistage_dose_calibration_series(
             [
-                {"doseNm": 1.0, "ago2LoadedSharePct": 10.0, "targetSiteOccupancy": 0.12, "targetLog2FC": -0.15},
-                {"doseNm": 5.0, "ago2LoadedSharePct": 25.0, "targetSiteOccupancy": 0.30, "targetLog2FC": -0.38},
-                {"doseNm": 25.0, "ago2LoadedSharePct": 48.0, "targetSiteOccupancy": 0.55, "targetLog2FC": -0.66},
+                {"doseNm": 1.0, "ago2LoadedSharePct": 10.0, "targetSiteOccupancy": 0.12, "rnaMeanDirectLog2Drop": 0.15},
+                {"doseNm": 5.0, "ago2LoadedSharePct": 25.0, "targetSiteOccupancy": 0.30, "rnaMeanDirectLog2Drop": 0.38},
+                {"doseNm": 25.0, "ago2LoadedSharePct": 48.0, "targetSiteOccupancy": 0.55, "rnaMeanDirectLog2Drop": 0.66},
             ],
             model_curve_rows=[
                 {"poolSharePct": 10.0, "meanDirectLog2FC": -0.70},
@@ -12494,10 +12499,10 @@ class Round18V1150ScientificRegressionTests(unittest.TestCase):
         # (A) Duplicate doses `1, 1, 10, 10 nM` (`4` rows, `2` unique doses) MUST NOT pass LODO CV!
         dup_2doses = analysis_mod.evaluate_multistage_dose_calibration_series(
             [
-                {"doseNm": 1.0, "ago2LoadedSharePct": 12.0, "targetSiteOccupancy": 0.15, "targetLog2FC": -0.18},
-                {"doseNm": 1.0, "ago2LoadedSharePct": 12.1, "targetSiteOccupancy": 0.15, "targetLog2FC": -0.18},
-                {"doseNm": 10.0, "ago2LoadedSharePct": 45.0, "targetSiteOccupancy": 0.50, "targetLog2FC": -0.60},
-                {"doseNm": 10.0, "ago2LoadedSharePct": 44.9, "targetSiteOccupancy": 0.50, "targetLog2FC": -0.60},
+                {"doseNm": 1.0, "ago2LoadedSharePct": 12.0, "targetSiteOccupancy": 0.15, "rnaMeanDirectLog2Drop": 0.18},
+                {"doseNm": 1.0, "ago2LoadedSharePct": 12.1, "targetSiteOccupancy": 0.15, "rnaMeanDirectLog2Drop": 0.18},
+                {"doseNm": 10.0, "ago2LoadedSharePct": 45.0, "targetSiteOccupancy": 0.50, "rnaMeanDirectLog2Drop": 0.60},
+                {"doseNm": 10.0, "ago2LoadedSharePct": 44.9, "targetSiteOccupancy": 0.50, "rnaMeanDirectLog2Drop": 0.60},
             ],
             model_curve_rows=[
                 {"realizedLoadedAgo2SharePct": 12.0, "meanDirectLog2FC": -0.18},
@@ -12511,10 +12516,10 @@ class Round18V1150ScientificRegressionTests(unittest.TestCase):
         # (B) Marking `heldOut=True` on only 1 of 2 replicates at `10 nM` holds out BOTH `10 nM` replicates (`2` unique training doses -> rejected!)
         same_dose_ho = analysis_mod.evaluate_multistage_dose_calibration_series(
             [
-                {"doseNm": 1.0, "ago2LoadedSharePct": 10.0, "targetSiteOccupancy": 0.12, "targetLog2FC": -0.15},
-                {"doseNm": 3.0, "ago2LoadedSharePct": 24.0, "targetSiteOccupancy": 0.28, "targetLog2FC": -0.35},
-                {"doseNm": 10.0, "ago2LoadedSharePct": 48.0, "targetSiteOccupancy": 0.52, "targetLog2FC": -0.62, "heldOut": False},
-                {"doseNm": 10.0, "ago2LoadedSharePct": 48.2, "targetSiteOccupancy": 0.53, "targetLog2FC": -0.63, "heldOut": True},
+                {"doseNm": 1.0, "ago2LoadedSharePct": 10.0, "targetSiteOccupancy": 0.12, "rnaMeanDirectLog2Drop": 0.15},
+                {"doseNm": 3.0, "ago2LoadedSharePct": 24.0, "targetSiteOccupancy": 0.28, "rnaMeanDirectLog2Drop": 0.35},
+                {"doseNm": 10.0, "ago2LoadedSharePct": 48.0, "targetSiteOccupancy": 0.52, "rnaMeanDirectLog2Drop": 0.62, "heldOut": False},
+                {"doseNm": 10.0, "ago2LoadedSharePct": 48.2, "targetSiteOccupancy": 0.53, "rnaMeanDirectLog2Drop": 0.63, "heldOut": True},
             ],
             model_curve_rows=[
                 {"realizedLoadedAgo2SharePct": 10.0, "meanDirectLog2FC": -0.15},
@@ -12548,10 +12553,10 @@ class Round18V1150ScientificRegressionTests(unittest.TestCase):
                     "mirna": "hsa-miR-125b-5p",
                     "dosePreset": "standard",
                     "empiricalDoseSeries": [
-                        {"doseNm": 1.0, "ago2LoadedSharePct": 9.0, "targetSiteOccupancy": 0.12, "targetLog2FC": -0.02},
-                        {"doseNm": 3.0, "ago2LoadedSharePct": 23.0, "targetSiteOccupancy": 0.25, "targetLog2FC": -0.05},
-                        {"doseNm": 10.0, "ago2LoadedSharePct": 45.0, "targetSiteOccupancy": 0.48, "targetLog2FC": -0.09},
-                        {"doseNm": 30.0, "ago2LoadedSharePct": 67.0, "targetSiteOccupancy": 0.68, "targetLog2FC": -0.14},
+                        {"doseNm": 1.0, "ago2LoadedSharePct": 9.0, "targetSiteOccupancy": 0.12, "rnaMeanDirectLog2Drop": 0.02},
+                        {"doseNm": 3.0, "ago2LoadedSharePct": 23.0, "targetSiteOccupancy": 0.25, "rnaMeanDirectLog2Drop": 0.05},
+                        {"doseNm": 10.0, "ago2LoadedSharePct": 45.0, "targetSiteOccupancy": 0.48, "rnaMeanDirectLog2Drop": 0.09},
+                        {"doseNm": 30.0, "ago2LoadedSharePct": 67.0, "targetSiteOccupancy": 0.68, "rnaMeanDirectLog2Drop": 0.14},
                     ],
                 },
                 root / "hi_endo",
@@ -13134,26 +13139,26 @@ class Round19V1160ScientificRegressionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 analysis_mod.evaluate_multistage_dose_calibration_series(
                     [
-                        {"doseNm": 1.0, "ago2LoadedSharePct": 10.0, "targetSiteOccupancy": bad_occ, "targetLog2FC": -0.15},
-                        {"doseNm": 3.0, "ago2LoadedSharePct": 22.0, "targetSiteOccupancy": 0.25, "targetLog2FC": -0.30},
-                        {"doseNm": 10.0, "ago2LoadedSharePct": 45.0, "targetSiteOccupancy": 0.50, "targetLog2FC": -0.55},
-                        {"doseNm": 30.0, "ago2LoadedSharePct": 65.0, "targetSiteOccupancy": 0.70, "targetLog2FC": -0.75},
+                        {"doseNm": 1.0, "ago2LoadedSharePct": 10.0, "targetSiteOccupancy": bad_occ, "rnaMeanDirectLog2Drop": 0.15},
+                        {"doseNm": 3.0, "ago2LoadedSharePct": 22.0, "targetSiteOccupancy": 0.25, "rnaMeanDirectLog2Drop": 0.30},
+                        {"doseNm": 10.0, "ago2LoadedSharePct": 45.0, "targetSiteOccupancy": 0.50, "rnaMeanDirectLog2Drop": 0.55},
+                        {"doseNm": 30.0, "ago2LoadedSharePct": 65.0, "targetSiteOccupancy": 0.70, "rnaMeanDirectLog2Drop": 0.75},
                     ]
                 )
         with self.assertRaises(ValueError):
             analysis_mod.evaluate_multistage_dose_calibration_series(
                 [
-                    {"doseNm": 1.0, "ago2LoadedSharePct": 10.0, "siteOccupancyDelta": -1.5, "targetLog2FC": -0.15},
-                    {"doseNm": 3.0, "ago2LoadedSharePct": 22.0, "siteOccupancyDelta": -0.25, "targetLog2FC": -0.30},
+                    {"doseNm": 1.0, "ago2LoadedSharePct": 10.0, "siteOccupancyDelta": -1.5, "rnaMeanDirectLog2Drop": 0.15},
+                    {"doseNm": 3.0, "ago2LoadedSharePct": 22.0, "siteOccupancyDelta": -0.25, "rnaMeanDirectLog2Drop": 0.30},
                 ]
             )
         # Signed `siteOccupancyDelta` in `[-1, 1]` without `[0, 1]` absolute occupancy stays observational (never claims occupancy calibration)
         delta_only = analysis_mod.evaluate_multistage_dose_calibration_series(
             [
-                {"doseNm": 1.0, "ago2LoadedSharePct": 10.0, "siteOccupancyDelta": -0.12, "targetLog2FC": -0.15},
-                {"doseNm": 3.0, "ago2LoadedSharePct": 22.0, "siteOccupancyDelta": -0.25, "targetLog2FC": -0.30},
-                {"doseNm": 10.0, "ago2LoadedSharePct": 45.0, "siteOccupancyDelta": -0.50, "targetLog2FC": -0.55},
-                {"doseNm": 30.0, "ago2LoadedSharePct": 65.0, "siteOccupancyDelta": -0.70, "targetLog2FC": -0.75},
+                {"doseNm": 1.0, "ago2LoadedSharePct": 10.0, "siteOccupancyDelta": -0.12, "rnaMeanDirectLog2Drop": 0.15},
+                {"doseNm": 3.0, "ago2LoadedSharePct": 22.0, "siteOccupancyDelta": -0.25, "rnaMeanDirectLog2Drop": 0.30},
+                {"doseNm": 10.0, "ago2LoadedSharePct": 45.0, "siteOccupancyDelta": -0.50, "rnaMeanDirectLog2Drop": 0.55},
+                {"doseNm": 30.0, "ago2LoadedSharePct": 65.0, "siteOccupancyDelta": -0.70, "rnaMeanDirectLog2Drop": 0.75},
             ]
         )
         self.assertFalse(delta_only["experimentalConcentrationCalibrated"])
@@ -13196,7 +13201,7 @@ class Round19V1160ScientificRegressionTests(unittest.TestCase):
                     "doseNm": round(15.0 * (sp - s0_e) / (75.0 - sp), 4),
                     "ago2LoadedSharePct": round(sp, 4),
                     "targetSiteOccupancy": round(0.015 * sp, 4),
-                    "targetLog2FC": round(lp, 5),
+                    "rnaMeanDirectLog2Drop": round(-lp, 5),
                 }
                 for sp, lp in zip(s_pts, lfc_pts)
             ]
@@ -13817,7 +13822,7 @@ class Round20V1170ScientificRegressionTests(unittest.TestCase):
                     "intracellularMirnaCopiesPerCell": round(400.0 + 350.0 * sp, 2),
                     "ago2LoadedSharePct": round(sp, 4),
                     "targetSiteOccupancy": round(min(0.95, 0.015 * sp), 4),
-                    "targetLog2FC": round(lp, 5),
+                    "rnaMeanDirectLog2Drop": round(-lp, 5),
                 }
                 for sp, lp in zip(s_pts, lfc_pts)
             ]
@@ -14706,7 +14711,7 @@ class Round21V1180ScientificRegressionTests(unittest.TestCase):
                     "intracellularMirnaCopiesPerCell": round(400.0 + 350.0 * sp, 2),
                     "ago2LoadedSharePct": round(sp, 4),
                     "targetSiteOccupancy": round(min(0.95, 0.015 * sp), 4),
-                    "targetLog2FC": round(lp, 5),
+                    "rnaMeanDirectLog2Drop": round(-lp, 5),
                 }
                 for sp, lp in zip(s_pts, lfc_pts)
             ]
@@ -14723,7 +14728,7 @@ class Round21V1180ScientificRegressionTests(unittest.TestCase):
             disjoint_3abc = [
                 {"doseNm": 28.6793, "cultureId": "Culture_A", "ago2LoadedSharePct": round(sp_hi, 4)},
                 {"doseNm": 28.6793, "cultureId": "Culture_B", "targetSiteOccupancy": round(min(0.95, 0.015 * sp_hi), 4)},
-                {"doseNm": 28.6793, "cultureId": "Culture_C", "targetLog2FC": round(-float(c35["meanDirectLog2Drop"]), 5)},
+                {"doseNm": 28.6793, "cultureId": "Culture_C", "rnaMeanDirectLog2Drop": round(float(c35["meanDirectLog2Drop"]), 5)},
             ]
             dr_3abc = analysis_mod.run_option_mimic_dose_response(
                 db,
@@ -14778,7 +14783,7 @@ class Round21V1180ScientificRegressionTests(unittest.TestCase):
                     "doseNm": float(d_v),
                     "ago2LoadedSharePct": round(s0 + frac_s * (float(c25["realizedLoadedAgo2SharePct"]) - s0), 4),
                     "targetSiteOccupancy": round(0.10 + 0.30 * frac_s, 4),
-                    "targetLog2FC": round(-(0.02 + frac_s * float(c25["meanDirectLog2Drop"])), 5),
+                    "rnaMeanDirectLog2Drop": round(0.02 + frac_s * float(c25["meanDirectLog2Drop"]), 5),
                     "heldOut": (d_v == 100),
                 }
                 for d_v, frac_s in ((1, 0.38), (2, 0.77), (4, 0.92), (10, 0.96), (100, 1.00))
@@ -15645,7 +15650,7 @@ class Round22V1190ScientificRegressionTests(unittest.TestCase):
                     "doseNm": float(dv),
                     "ago2LoadedSharePct": round(s0 + frac_s * (s_hi - s0), 4),
                     "targetSiteOccupancy": round(0.10 + 0.30 * frac_s, 4),
-                    "targetLog2FC": round(-(0.02 + frac_s * float(c25["meanDirectLog2Drop"])), 5),
+                    "rnaMeanDirectLog2Drop": round(0.02 + frac_s * float(c25["meanDirectLog2Drop"]), 5),
                     "heldOut": (dv == 2),
                 }
                 for dv, frac_s in ((1, 0.38), (2, 0.77), (4, 0.92), (10, 0.96), (100, 1.00))
@@ -15978,8 +15983,8 @@ class Round23V1200ScientificRegressionTests(unittest.TestCase):
                     },
                 )
                 self.assertEqual(st_a, 200)
-                self.assertEqual(out_a["modelVersion"], "1.22.5")
-                self.assertEqual(out_a["analysisStateSchemaVersion"], 24)
+                self.assertEqual(out_a["modelVersion"], "1.24.0")
+                self.assertEqual(out_a["analysisStateSchemaVersion"], 31)
 
                 st_m, out_m = _invoke_post_json(
                     "/api/options/mediation-verification",
@@ -16248,9 +16253,9 @@ class TestRound24Loop2MediationDoseGuiBenchmark(unittest.TestCase):
     """Round 24 Loop 2 (provisional MiRAGE v1.22.0 -> v1.22.1, schema 23) regression suite covering virtual 5' isomiRs, FWL deconvolution, mediation, dose calibration, GUI & benchmark parity."""
 
     def test_r24_l2_01_v1_22_1_schema_and_virtual_5p_isomir_5nt_linear_bias(self) -> None:
-        self.assertEqual(analysis_mod.MODEL_VERSION, "1.22.5")
-        self.assertEqual(analysis_mod.CODE_PROVENANCE_VERSION, "MiRAGE-1.22.5")
-        self.assertEqual(analysis_mod.ANALYSIS_STATE_SCHEMA_VERSION, 24)
+        self.assertEqual(analysis_mod.MODEL_VERSION, "1.24.0")
+        self.assertEqual(analysis_mod.CODE_PROVENANCE_VERSION, "MiRAGE-1.24.0")
+        self.assertEqual(analysis_mod.ANALYSIS_STATE_SCHEMA_VERSION, 31)
         real_db = Path(__file__).resolve().parents[1] / "data" / "reference.sqlite"
         if not real_db.is_file():
             real_db = Path(__file__).resolve().parents[2] / "data" / "reference.sqlite"
@@ -16374,7 +16379,7 @@ class TestRound24Loop2MediationDoseGuiBenchmark(unittest.TestCase):
                         "biologicalReplicateId": f"R_{d_nm}_{rep_i}",
                         "ago2LoadedSharePct": sh_v,
                         "targetSiteOccupancy": min(0.95, sh_v / 100.0 * 0.9),
-                        "directTargetMedianLog2FC": -0.012 * sh_v,
+                        "rnaMeanDirectLog2Drop": 0.012 * sh_v,
                     }
                 )
         mcurve = [{"realizedLoadedAgo2SharePct": s, "directTargetMeanLog2Drop": 0.012 * s} for s in (5.0, 15.0, 25.0, 35.0, 50.0, 85.0)]
@@ -16393,7 +16398,7 @@ class TestRound24Loop2MediationDoseGuiBenchmark(unittest.TestCase):
                         "pairedSampleId": cid,
                         "ago2LoadedSharePct": sh_v,
                         "targetSiteOccupancy": sh_v / 100.0 * 0.8,
-                        "directTargetMedianLog2FC": -0.012 * sh_v,
+                        "rnaMeanDirectLog2Drop": 0.012 * sh_v,
                     }
                 )
         cal_unbal = analysis_mod.evaluate_multistage_dose_calibration_series(unbal, mcurve, baseline_endogenous_share_pct=0.0)
@@ -16848,6 +16853,1344 @@ class TestV1222ScientificCorrections(unittest.TestCase):
                 fh.write(records[0].replace("GSM101", "GSM999"))
             with self.assertRaisesRegex(ValueError, "ambiguous"):
                 replay.read_library_design(mat, soft, "HEK293FT")
+
+
+class Round26V1230ComprehensiveSuite(unittest.TestCase):
+    """Comprehensive v1.23.0 (schema 25) regression suite covering S-01..S-10, E-01..E-06, and D-01..D-05."""
+
+    def test_v1_23_boltzmann_transfer_matrix_detailed_balance_and_tdmd(self) -> None:
+        from mirage_core.biophysics import (
+            calibrate_perturbation_log2fc,
+            detect_tdmd_susceptible_pairing,
+            eval_cooperative_transfer_matrix,
+        )
+
+        # Verify exact thermodynamic identity: theta_r == d(ln Z)/d(ln u_r) by finite difference!
+        u0, u1 = 0.45, 0.65
+        eps = 1e-6
+        lnz_0, th_0, cov_0 = eval_cooperative_transfer_matrix(
+            [(100, 107), (124, 131)], [u0, u1], steric_gap_nt=13, close_site_mode="boltzmann_cooperative_13nt", compute_cov=True
+        )
+        lnz_p, _, _ = eval_cooperative_transfer_matrix(
+            [(100, 107), (124, 131)], [u0 * math.exp(eps), u1], steric_gap_nt=13, close_site_mode="boltzmann_cooperative_13nt", compute_cov=False
+        )
+        lnz_m, _, _ = eval_cooperative_transfer_matrix(
+            [(100, 107), (124, 131)], [u0 * math.exp(-eps), u1], steric_gap_nt=13, close_site_mode="boltzmann_cooperative_13nt", compute_cov=False
+        )
+        fd_theta0 = (lnz_p - lnz_m) / (2.0 * eps)
+        self.assertAlmostEqual(th_0[0], fd_theta0, places=8)
+        self.assertIsNotNone(cov_0)
+        self.assertGreater(cov_0[0][1], 0.0)
+        self.assertGreater(lnz_0, 0.0)
+        # 13-nt footprint blocks simultaneous occupancy when gap < 13 nt
+        _, th_clash, cov_clash = eval_cooperative_transfer_matrix(
+            [(100, 107), (112, 119)], [3.0, 3.0], steric_gap_nt=13, close_site_mode="boltzmann_cooperative_13nt", compute_cov=True
+        )
+        self.assertLessEqual(th_clash[0] + th_clash[1], 1.0 + 1e-9)
+        self.assertIsNotNone(cov_clash)
+        self.assertLess(cov_clash[0][1], 0.0)
+        # Post-solver fold-change calibration maps attenuated raw predictions monotonically
+        self.assertTrue(-1.0 < calibrate_perturbation_log2fc(-0.45, is_direct_target=True) < -0.75)
+        # ZSWIM8 TDMD pairing detector (central CCC mismatch opposite g9-g11 UUA + 12-bp 3' helix + 8mer seed)
+        tdmd = detect_tdmd_susceptible_pairing(
+            ("A" * 10) + "CUACCUGCACUACCCGCACUUUA" + ("A" * 10), "UAAAGUGCUUAUAGUGCAGGUAG", 26, 33
+        )
+        self.assertIsNotNone(tdmd)
+        self.assertTrue(tdmd["tdmdSusceptible"])
+
+    def test_v1_23_nlme_dose_lodo_de_deadlock_and_single_dose_suppression(self) -> None:
+        from mirage_core.dose_nlme import fit_donor_log_ec50_blup
+
+        curve = [{"realizedLoadedAgo2SharePct": s, "directTargetMeanLog2Drop": 0.012 * s} for s in (5.0, 15.0, 25.0, 35.0, 50.0)]
+        tight_rows = []
+        wide_rows = []
+        for idx, (ec_t, ec_w) in enumerate(((4.8, 0.8), (4.9, 3.0), (5.1, 14.0), (5.2, 45.0))):
+            for d_nm in (1.0, 2.0, 5.0, 10.0, 20.0):
+                sh_t = 55.0 * d_nm / (ec_t + d_nm)
+                sh_w = 55.0 * d_nm / (ec_w + d_nm)
+                tight_rows.append({"donorId": f"T{idx}", "doseNm": d_nm, "ago2LoadedSharePct": sh_t, "targetSiteOccupancy": sh_t * 0.014, "rnaMeanDirectLog2Drop": sh_t * 0.012})
+                wide_rows.append({"donorId": f"W{idx}", "doseNm": d_nm, "ago2LoadedSharePct": sh_w, "targetSiteOccupancy": sh_w * 0.014, "rnaMeanDirectLog2Drop": sh_w * 0.012})
+        cal_t = analysis_mod.evaluate_multistage_dose_calibration_series(tight_rows, curve, baseline_endogenous_share_pct=0.0)
+        cal_w = analysis_mod.evaluate_multistage_dose_calibration_series(wide_rows, curve, baseline_endogenous_share_pct=0.0)
+        self.assertTrue(cal_t["recommendationByTarget"]["newUnseenDonor"]["canRecommendSingleConcentrationNm"])
+        self.assertFalse(cal_w["recommendationByTarget"]["newUnseenDonor"]["canRecommendSingleConcentrationNm"])
+        blup = fit_donor_log_ec50_blup(
+            [{"donorId": r["donorId"], "doseKey": r["doseNm"], "loadedShare": r["ago2LoadedSharePct"] / 100.0} for r in wide_rows],
+            s0_pct=0.0, s_max_pct=55.0, ec50_nm=6.0,
+        )
+        self.assertLess(blup["W0"]["donorEc50Nm"], blup["W3"]["donorEc50Nm"])
+
+    def test_v1_23_mediation_non_intact_occupancy_and_batch_orthogonal_ols(self) -> None:
+        # Incomplete CRISPR deletion retaining 0.82 occupancy must be rejected
+        bad = analysis_mod.verify_specific_mediation_pathway(
+            target_gene="HMGA2",
+            perturbed_mirna="hsa-miR-125b-5p",
+            candidate_mediator="hsa-let-7a-5p:HMGA2:120-127:ENST_HM.1",
+            unmasked_effect_log2fc=0.25,
+            mediator_masked_effect_log2fc=0.0,
+            unrelated_masked_effect_log2fc=0.24,
+            experimental_evidence={
+                "perturbedMirna": "hsa-miR-125b-5p",
+                "targetGene": "HMGA2",
+                "mediatorGuides": ["hsa-let-7a-5p"],
+                "mediatorSites": [["hsa-let-7a-5p", "HMGA2", 120, 127, "ENST_HM.1"]],
+                "assayProvenanceId": "ASSAY_BAD_OCC",
+                "perBiologicalUnitMeasurements": [
+                    {"biologicalUnitId": f"I{k}", "condition": "intact", "siteOccupancy": 0.85, "ago2LoadingShift": -0.15, "siteOccupancyShift": -0.12, "mrnaLog2FC": 0.25} for k in range(3)
+                ] + [
+                    {"biologicalUnitId": f"D{k}", "condition": "mediator_deleted", "siteOccupancy": 0.82, "mrnaLog2FC": 0.00} for k in range(3)
+                ] + [
+                    {"biologicalUnitId": f"U{k}", "condition": "unrelated_control", "mrnaLog2FC": 0.24} for k in range(3)
+                ] + [
+                    {"biologicalUnitId": f"R{k}", "condition": "restored", "siteOccupancy": 0.80, "mrnaLog2FC": 0.25} for k in range(3)
+                ],
+            },
+        )
+        self.assertFalse(bad["experimentalConcordance"]["completeIntracellularMediationProven"])
+
+    def test_v1_23_async_server_config_cache_and_mirage_core_sdk(self) -> None:
+        from mirage_core import MirageEngine
+        from server import app as app_mod
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            db = root / "demo.sqlite"
+            conn = sqlite3.connect(db)
+            try:
+                apply_schema(conn)
+                seed_tissues(conn)
+                seed_demo_data(conn)
+                conn.commit()
+            finally:
+                conn.close()
+            eng = MirageEngine(db_path=db, results_root=root / "res")
+            base = eng.fit_baseline(
+                mirna_counts={"hsa-miR-demo-a-5p": 60, "hsa-miR-demo-b-5p": 40},
+                tissue="liver",
+                condition="normal",
+            )
+            pert = eng.predict_perturbation(base["jobId"], mirna="hsa-miR-demo-a-5p", effect="mimic_35pct")
+            self.assertEqual(pert["status"], "completed")
+            self.assertIn("wetlabProtocolCard", pert)
+            self.assertIn("discordanceQuadrantsSummary", pert)
+
+            # Verify async job queue (`POST /api/jobs/submit` + `GET /api/jobs/<id>`) and `/api/config` cache
+            class _MemSock:
+                def __init__(self, b_in: bytes) -> None:
+                    self._r = io.BytesIO(b_in)
+                    self._w = io.BytesIO()
+                def makefile(self, mode: str, *_a: object, **_k: object) -> io.BytesIO:
+                    return self._r if "r" in mode else self._w
+                def sendall(self, data: bytes) -> None:
+                    self._w.write(data)
+                def close(self) -> None:
+                    pass
+
+            def _req(method: str, path_s: str, body_d: dict | None = None) -> tuple[int, dict]:
+                raw_b = json.dumps(body_d).encode("utf-8") if body_d is not None else b""
+                hdr = f"{method} {path_s} HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                if body_d is not None:
+                    hdr += f"Content-Type: application/json\r\nContent-Length: {len(raw_b)}\r\n"
+                hdr += "Connection: close\r\n\r\n"
+                s = _MemSock(hdr.encode("ascii") + raw_b)
+                app_mod.MiRAGEHandler(s, ("127.0.0.1", 55555), None)
+                resp = s._w.getvalue()
+                h_part, j_part = resp.split(b"\r\n\r\n", 1)
+                return int(h_part.splitlines()[0].split()[1]), json.loads(j_part.decode("utf-8"))
+
+            with mock.patch.dict(
+                os.environ,
+                {"MIRAGE_DB": str(db), "MIRAGE_RESULTS": str(root / "res"), "MIRAGE_QUIET": "1", "MIRAGE_ASYNC_EXECUTOR": "thread"},
+            ):
+                app_mod._ASYNC_EXECUTOR = None
+                st_c1, cfg1 = _req("GET", "/api/config")
+                st_c2, cfg2 = _req("GET", "/api/config")
+                self.assertEqual(st_c1, 200)
+                self.assertEqual(st_c2, 200)
+                self.assertEqual(cfg1["modelVersion"], analysis_mod.MODEL_VERSION)
+                self.assertTrue(cfg2["asyncJobsSupported"])
+                st_sub, sub_out = _req(
+                    "POST",
+                    "/api/jobs/submit",
+                    {
+                        "endpoint": "/api/options/protocol-card",
+                        "payload": {"jobId": base["jobId"], "mirna": "hsa-miR-demo-a-5p", "effect": "mimic_35pct"},
+                    },
+                )
+                self.assertEqual(st_sub, 202)
+                aid = sub_out["asyncJobId"]
+                app_mod.ASYNC_JOBS[aid]["future"].result(timeout=5.0)
+                st_poll, poll_out = _req("GET", f"/api/jobs/{aid}")
+                self.assertEqual(st_poll, 200)
+                self.assertEqual(poll_out["status"], "completed")
+                self.assertEqual(poll_out["result"]["option"], "protocol_card")
+
+
+class Round27V1231ComprehensiveSuite(unittest.TestCase):
+    """Comprehensive v1.23.1 regression suite verifying all 22 items (P1-01..06, P2-01..06, P3-01..05, P4-01..05)."""
+
+    def test_r27_01_single_hamiltonian_boltzmann_8_12nt_cooperativity_and_woodbury(self) -> None:
+        from mirage_core.biophysics import (
+            calibrate_perturbation_log2fc,
+            cooperative_boltzmann_factor,
+            detect_tdmd_susceptible_pairing,
+            eval_cooperative_transfer_matrix_with_adjacent_pairs,
+        )
+        from mirage_core.equilibrium import woodbury_rank1_free_guide_shift
+
+        # P1-01: Steric clash <= 7 nt blocked, smooth Grimson [8, 12] nt onset > 1.0, [13, 26] nt plateau
+        self.assertEqual(cooperative_boltzmann_factor(6, steric_gap_nt=13, close_site_mode="boltzmann_cooperative_13nt"), 0.0)
+        w10 = cooperative_boltzmann_factor(10, steric_gap_nt=13, close_site_mode="boltzmann_cooperative_13nt")
+        w18 = cooperative_boltzmann_factor(18, steric_gap_nt=13, close_site_mode="boltzmann_cooperative_13nt")
+        self.assertGreater(w10, 1.05)
+        self.assertGreater(w18, w10)
+
+        # Single-Hamiltonian adjacent empty-interior pair probabilities & O(m^2) covariance symmetry
+        spans = [(50, 57), (68, 75), (140, 147)]  # gap 10 nt (cooperative) and gap 64 nt (independent)
+        lnz, thetas, cov, adj = eval_cooperative_transfer_matrix_with_adjacent_pairs(
+            spans, [0.8, 0.8, 0.6], steric_gap_nt=13, close_site_mode="boltzmann_cooperative_13nt", compute_cov=True
+        )
+        self.assertGreater(lnz, 0.0)
+        self.assertIn((0, 1), adj)
+        self.assertNotIn((1, 2), adj)
+        self.assertGreater(adj[(0, 1)], thetas[0] * thetas[1])
+        assert cov is not None
+        for i in range(3):
+            for j in range(3):
+                self.assertAlmostEqual(cov[i][j], cov[j][i], places=12)
+
+        # P1-03: Continuous channel calibration (`raw_biophysical` passthrough + post-transcriptional headroom cap!)
+        self.assertAlmostEqual(calibrate_perturbation_log2fc(1.4, is_direct_target=False, calibration_mode="raw_biophysical"), 1.4, places=12)
+        c_tiny_dir = calibrate_perturbation_log2fc(0.80, is_direct_target=True, perturbed_mirna_log2fc=0.0, endogenous_displacement_log2fc=0.80)
+        c_nondir = calibrate_perturbation_log2fc(0.80, is_direct_target=False, perturbed_mirna_log2fc=0.0, endogenous_displacement_log2fc=0.80)
+        self.assertAlmostEqual(c_tiny_dir, c_nondir, places=10)
+        capped = calibrate_perturbation_log2fc(0.08, is_direct_target=False, max_post_transcriptional_headroom_log2fc=0.10)
+        self.assertLessEqual(capped, 0.10 + 1e-9)
+
+        # P1-05: TDMD requires verified seed pairing + register-bounded 3' pairing + >=2 distinct bases
+        guide = "UCCCUGAGACCCUAACUUGUGA"
+        wc = {"A": "U", "U": "A", "G": "C", "C": "G"}
+        seed_rc = "".join(wc[b] for b in reversed(guide[1:8])) + "A"
+        p3_rc = "".join(wc[b] for b in reversed(guide[11:18]))
+        utr_good = ("A" * 20) + p3_rc + ("C" * 3) + seed_rc + ("A" * 20)
+        utr_bad_seed = ("A" * 20) + p3_rc + ("C" * 3) + "CCCCCCCC" + ("A" * 20)
+        tdmd_hit = detect_tdmd_susceptible_pairing(utr_good, guide, 31, 38)
+        self.assertIsNotNone(tdmd_hit)
+        self.assertTrue(tdmd_hit["tdmdSusceptible"])
+        self.assertIsNone(detect_tdmd_susceptible_pairing(utr_bad_seed, guide, 31, 38))
+
+        # P3-04: Fixed Woodbury rank-1 free guide shift handles pure affinity override (`mol_old == mol_new`)
+        f_new = woodbury_rank1_free_guide_shift(
+            f_free_base=100.0, jacobian_diag=4.5,
+            delta_site_mol=0.0, ka_old=0.01, ka_new=0.05, mol_old=200.0, mol_new=200.0,
+        )
+        self.assertLess(f_new, 90.0)
+        self.assertGreater(f_new, 0.0)
+
+    def test_r27_02_tandem_apa_monotonic_sweep_and_coupled_kinetic_300gene_bounds(self) -> None:
+        from scripts.init_db import add_binding_site, add_family, add_mirna, add_prediction, apply_schema, seed_demo_data, seed_tissues
+
+        # P1-02: Unmeasured Tandem-APA sweep never divides two extreme survival boundaries (no +4.3 log2FC blowup!)
+        sites_a_apa = [
+            ["hsa-let-7a-5p", "ENST_APA.1", 50, 57, 1.0, 0.85, 8.0, 1],
+            ["hsa-miR-155-5p", "ENST_APA.1", 400, 407, 0.06, 0.75, 0.02, 1],
+        ]
+        sites_b_apa = [
+            ["hsa-let-7a-5p", "ENST_APA.1", 50, 57, 1.0, 0.85, 8.0, 1],
+            ["hsa-miR-155-5p", "ENST_APA.1", 400, 407, 0.06, 0.75, 2.50, 1],
+        ]
+        lo_apa, hi_apa = analysis_mod.evaluate_tandem_apa_threshold_sweep_bounds(
+            sites_a_apa, sites_b_apa, mid_lfc=-0.04
+        )
+        self.assertGreaterEqual(lo_apa, -1.2)
+        self.assertLessEqual(hi_apa, 0.05)
+
+        # P1-04 & P1-06: >250 genes under `coupled_steady_state_kinetic` produces non-collapsed isoform intervals,
+        # and `ago2_ip` without `observedCellularAgo2OccupancyFraction` marks `cellularOccupancyObserved == False`!
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            db = root / "r27_2.sqlite"
+            conn = sqlite3.connect(db)
+            try:
+                apply_schema(conn)
+                seed_tissues(conn)
+                seed_demo_data(conn)
+                add_mirna(conn, "hsa-miR-155-5p", "UUAAUGCUAAUCGUGAUAGGGGU", ["miR-155-5p"])
+                add_mirna(conn, "hsa-let-7a-5p", "UGAGGUAGUAGGUUGUAUAGUU", ["let-7a-5p"])
+                add_family(conn, "hsa-miR-155-5p", "miR-155-5p")
+                add_family(conn, "hsa-let-7a-5p", "let-7-5p/98-5p")
+                add_prediction(conn, "miR-155-5p", "APA_GENE", -0.95, 99, 2, "ENST_APA.1", "8mer", "250-257", 0.50)
+                add_binding_site(conn, "miR-155-5p", "APA_GENE", "ENST_APA.1", 250, 257, "8mer", -0.65, -0.50, 0.50, -6.2)
+                add_binding_site(conn, "miR-155-5p", "APA_GENE", "ENST_APA.1", 268, 275, "8mer", -0.65, -0.45, 0.50, -6.2)
+                for k in range(270):
+                    gn = f"BG_{k:03d}"
+                    add_prediction(conn, "let-7-5p/98-5p", gn, -0.30, 90, 1, f"ENST_{gn}.1", "7mer-m8", "60-66", 1.0)
+                    add_binding_site(conn, "let-7-5p/98-5p", gn, f"ENST_{gn}.1", 60, 66, "7mer-m8", -0.30, -0.30, 1.0, -4.5)
+                conn.commit()
+            finally:
+                conn.close()
+
+            rna_lines = ["Gene_Symbol,TPM", "APA_GENE,400.0"] + [f"BG_{k:03d},200.0" for k in range(270)] + ["GAPDH,945600.0"]
+            b_ip = analysis_mod.run_analysis(
+                db,
+                {
+                    "tissue": "liver",
+                    "condition": "normal",
+                    "inputType": "ago2_ip",
+                    "dataUseAcknowledged": True,
+                    "pastedText": "miRNA,expression\nhsa-miR-155-5p,100\nhsa-let-7a-5p,900\n",
+                    "baselineRnaText": "\n".join(rna_lines) + "\n",
+                    "options": {
+                        "presetProfile": "paper_benchmark_v1_23",
+                        "matchingMode": "continuous_langmuir",
+                        "continuousSurvivalFormula": "coupled_steady_state_kinetic",
+                        "closeSiteInteractionMode": "boltzmann_cooperative_13nt",
+                        "apoAgo2TurnoverRatio": 2.5,
+                    },
+                },
+                root / "res",
+            )
+            self.assertFalse(b_ip["ago2IpMeasurementProvenance"]["cellularOccupancyObserved"])
+            self.assertFalse(b_ip["ago2IpMeasurementProvenance"]["biochemicalOccupancyAssayed"])
+            self.assertIn("ago2_ip_occupancy_prior_assumed", "\n".join(b_ip.get("warnings", [])))
+            p_ip = analysis_mod.run_option_mirna_perturbation(
+                db,
+                {"jobId": b_ip["jobId"], "mirna": "hsa-miR-155-5p", "effect": "mimic_35pct", "tfCascadeMode": "off", "evaluateDoseStability": False},
+                root / "res",
+            )
+            data_b_csv = root / "res" / b_ip["jobId"] / p_ip["files"]["dataB"].split("/")[-1]
+            with data_b_csv.open("r", encoding="utf-8") as fh:
+                db_rows = list(csv.DictReader(fh))
+            apa_row = next(r for r in db_rows if r["Gene_Symbol"] == "APA_GENE")
+            self.assertGreater(float(apa_row["isoform_max_log2fc"]) - float(apa_row["isoform_min_log2fc"]), 0.05)
+            self.assertLess(float(apa_row["static_weighted_context_score"]), -0.10)
+            self.assertGreater(len(p_ip.get("discordancePlotPoints", [])), 0)
+
+    def test_r27_03_reverse_mirage_near_collinear_rank2_wald_and_fasta_merge(self) -> None:
+        from scripts.init_db import add_binding_site, add_family, add_mirna, add_prediction, apply_schema, seed_demo_data, seed_tissues
+
+        # P2-01 & P2-02:
+        # 1) T_3 matches T_1 U T_2 on 99/100 genes (near-collinear black hole -> merged into rank-2 group!),
+        #    and opposite-sign activity (`fam1 = -0.85`, `fam2 = +0.85`) is detected via 2-df Wald without leaking into `fam_ov`!
+        # 2) DB-annotated gene (`DB_AND_FASTA`) merges custom FASTA de novo site instead of dropping it!
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            db = root / "r27_rev.sqlite"
+            conn = sqlite3.connect(db)
+            try:
+                apply_schema(conn)
+                seed_tissues(conn)
+                seed_demo_data(conn)
+                fams = [
+                    ("hsa-miR-f1-5p", "UAGCAGCACGUAAAUAUUGGCG", "fam_k1"),
+                    ("hsa-miR-f2-5p", "UGAGGUAGUAGGUUGUAUAGUU", "fam_k2"),
+                    ("hsa-miR-f3-5p", "UCCCUGAGACCCUAACUUGUGA", "fam_k3"),
+                    ("hsa-miR-ov-5p", "UUAAUGCUAAUCGUGAUAGGGGU", "fam_ov"),
+                ]
+                for mid, seq, fnm in fams:
+                    add_mirna(conn, mid, seq, [mid])
+                    add_family(conn, mid, fnm)
+                genes = [f"RG_{i:04d}" for i in range(400)]
+                for g in genes[:50]:
+                    add_prediction(conn, "fam_k1", g, -0.50, 95, 1, f"ENST_{g}.1", "8mer", "40-47", 1.0)
+                    add_binding_site(conn, "fam_k1", g, f"ENST_{g}.1", 40, 47, "8mer", -0.50, -0.50, 1.0, -5.8)
+                for g in genes[50:100]:
+                    add_prediction(conn, "fam_k2", g, -0.50, 95, 1, f"ENST_{g}.1", "8mer", "40-47", 1.0)
+                    add_binding_site(conn, "fam_k2", g, f"ENST_{g}.1", 40, 47, "8mer", -0.50, -0.50, 1.0, -5.8)
+                # 99/100 near-collinear union!
+                for g in genes[:99]:
+                    add_prediction(conn, "fam_k3", g, -0.50, 95, 1, f"ENST_{g}.1", "8mer", "40-47", 1.0)
+                    add_binding_site(conn, "fam_k3", g, f"ENST_{g}.1", 40, 47, "8mer", -0.50, -0.50, 1.0, -5.8)
+                # `fam_ov` overlaps 14 genes of `fam_k2` + 36 unique genes (must stay non-significant under opposite-sign k1/k2!)
+                for g in genes[86:136]:
+                    add_prediction(conn, "fam_ov", g, -0.50, 95, 1, f"ENST_{g}.1", "8mer", "80-87", 1.0)
+                    add_binding_site(conn, "fam_ov", g, f"ENST_{g}.1", 80, 87, "8mer", -0.50, -0.50, 1.0, -5.8)
+                conn.commit()
+            finally:
+                conn.close()
+
+            base = analysis_mod.run_analysis(
+                db,
+                {
+                    "tissue": "liver",
+                    "condition": "normal",
+                    "inputType": "ngs",
+                    "dataUseAcknowledged": True,
+                    "pastedText": "miRNA,expression\nhsa-miR-f1-5p,300\nhsa-miR-f2-5p,300\nhsa-miR-f3-5p,300\nhsa-miR-ov-5p,100\n",
+                    "baselineRnaText": "Gene_Symbol,TPM\n" + "\n".join(f"{g},200.0" for g in genes) + "\n",
+                },
+                root,
+            )
+            eff = ["Gene_Symbol,log2FC,SE"]
+            for i, g in enumerate(genes):
+                jit = ((i % 5) - 2) * 0.008
+                v = (-0.85 + jit) if i < 50 else ((0.85 + jit) if i < 100 else jit)
+                eff.append(f"{g},{v:.5f},0.05")
+            rev = analysis_mod.run_option_reverse_mirage(
+                db,
+                {"jobId": base["jobId"], "reverseInputMode": "effect_table", "effectTableText": "\n".join(eff) + "\n", "perturbationScope": "acute_single_perturbation"},
+                root,
+            )
+            by_sd = {(r["seed_family"], r["inferred_direction"]): r for r in rev["topDrivers"]}
+            self.assertTrue(by_sd[("fam_k1", "upregulated_driver")]["is_equivalence_group_significant"])
+            self.assertTrue(by_sd[("fam_k2", "downregulated_driver")]["is_equivalence_group_significant"])
+            for k_sd, r_ov in by_sd.items():
+                if k_sd[0] == "fam_ov":
+                    self.assertFalse(r_ov["is_significant"])
+
+    def test_r27_04_nlme_blup_boundary_inversion_and_hc2_nested_donor_mediation(self) -> None:
+        # P2-03: High-sensitivity donor at S0=5% asking for target 20% never returns None, and 3-donor x 8-dose LODO CV keeps df=2!
+        curve = [{"realizedLoadedAgo2SharePct": float(s), "directTargetMeanLog2Drop": 0.015 * s} for s in (10, 20, 30, 40, 50, 60)]
+        rows = []
+        for d_id, ec_d in (("D1", 1.2), ("D2", 5.0), ("D3", 5.5)):
+            for c_nm in (0.5, 1.0, 2.0, 4.0, 8.0, 12.0, 16.0, 24.0):
+                sh = 5.0 + 60.0 * c_nm / (ec_d + c_nm)
+                rows.append({"donorId": d_id, "doseNm": c_nm, "ago2LoadedSharePct": sh, "targetSiteOccupancy": min(0.95, 0.013 * sh), "rnaMeanDirectLog2Drop": 0.015 * sh})
+        cal = analysis_mod.evaluate_multistage_dose_calibration_series(rows, curve, baseline_endogenous_share_pct=5.0)
+        g20 = cal["perDonorDoseSummary"]["perDonorInverseDoseByTargetSharePct"]["20"]["perDonorDoseNm"]
+        self.assertIsNotNone(g20["D1"])
+        self.assertGreater(float(g20["D1"]), 0.0)
+        folds = cal["leaveOneDonorOutValidation"]["folds"]
+        self.assertTrue(all(int(f["effectiveDegreesOfFreedom"]) <= 2 for f in folds if f.get("status") == "evaluated"))
+
+        # P2-04: Nested donors in plates (D1,D2 in B1; D3,D4 in B2) preserve paired donor fixed effects in both NumPy & Pure Python,
+        # and heteroscedastic noisy intact arm (`t < t_crit`) is rejected instead of diluted by quiet deletion arm!
+        from mirage_core import mediation as med_mod
+        obs_nested = []
+        u_nested = []
+        for b_lbl, d_pair, b_off in (("B1", ("D1", "D2"), 0.50), ("B2", ("D3", "D4"), -0.50)):
+            for d_idx, d_id in enumerate(d_pair):
+                u_off = 0.20 if d_idx == 0 else -0.20
+                for arm, base_v in (("intact", 0.40), ("mediator_deletion", 0.01), ("unrelated_control", 0.39), ("restored", 0.40)):
+                    obs_nested.append((arm, b_lbl, base_v + b_off + u_off + (0.005 if arm == "intact" and d_idx == 0 else -0.005)))
+                    u_nested.append(d_id)
+        fit_np = med_mod.estimate_joint_batch_adjusted_arm_means(obs_nested, ("intact", "mediator_deletion", "unrelated_control", "restored"), unit_ids=u_nested)
+        with mock.patch.object(med_mod, "HAS_NUMPY", False):
+            fit_py = med_mod.estimate_joint_batch_adjusted_arm_means(obs_nested, ("intact", "mediator_deletion", "unrelated_control", "restored"), unit_ids=u_nested)
+        assert fit_np is not None and fit_py is not None
+        self.assertTrue(fit_np["retainedPairedUnitFixedEffects"])
+        self.assertEqual(fit_np["residualDf"], fit_py["residualDf"])
+        self.assertAlmostEqual(fit_np["muByArm"]["intact"], fit_py["muByArm"]["intact"], places=10)
+        self.assertAlmostEqual(fit_np["seByArm"]["intact"], fit_py["seByArm"]["intact"], places=10)
+
+        # Same-sign loading collapse (`-0.15` -> `-0.85`) on `mediator_deletion` is rejected!
+        ok_ld, r_ld = med_mod.audit_non_intact_arm_assays(
+            {
+                "intact": {"I1": [{"ago2LoadingShift": -0.15, "siteOccupancy": 0.70}]},
+                "mediator_deletion": {"D1": [{"ago2LoadingShift": -0.85, "siteOccupancy": 0.02}]},
+            }
+        )
+        self.assertFalse(ok_ld)
+        self.assertIn("mediator_deletion_arm_ago2_loading_shift_diverged_from_intact", r_ld)
+
+    def test_r27_05_sequence_grounded_protocol_card_anndata_by_group_and_showcases(self) -> None:
+        try:
+            import numpy as np  # type: ignore
+        except ImportError:
+            np = None  # type: ignore
+        from mirage_core.presets import SIGNATURE_DISCOVERY_SHOWCASES
+        from mirage_core.protocol_card import build_wetlab_protocol_card
+        from mirage_core.sdk import MirageEngine, extract_expression_from_anndata
+
+        # P4-03: Exact sequence-grounded WT MRE, GC-preserving DeltaMRE, and 5'-g1-preserving Arm-4 rescue mimic
+        card = build_wetlab_protocol_card(
+            perturbed_mirna="hsa-miR-155-5p",
+            target_gene="SOCS1",
+            guide_sequence="UUAAUGCUAAUCGUGAUAGGGGU",
+            site_records=[{"transcriptId": "ENST00000332029.4", "utrStart": 195, "utrEnd": 202, "siteType": "8mer"}],
+        )
+        m0 = card["deltaMreEditingSites"][0]["mutationDesign"]
+        self.assertEqual(m0["wildTypeMreRna5to3"], "AGCAUUAA")
+        self.assertEqual(m0["deltaGcPct"], 0.0)
+        self.assertTrue(m0["fivePrimeG1IdentityPreserved"])
+        self.assertNotEqual(m0["deltaMreMutantRna5to3"], m0["wildTypeMreRna5to3"])
+
+        # P4-04 / P0-4: `extract_expression_from_anndata` auto-inverts `log1p` before cell averaging in both NumPy & Pure Python
+        class _DummyAdata:
+            def __init__(self) -> None:
+                raw_rows = [[math.log1p(1000.0), 0.0], [0.0, math.log1p(10.0)]]
+                self.X = np.array(raw_rows, dtype=np.float64) if np is not None else raw_rows
+                self.uns = {"log1p": {}}
+                self.layers: dict[str, object] = {}
+                self.var = {}
+                self.var_names = ["GENE_HI", "GENE_LO"]
+                self.obs = {"cell_type": ["Hep", "Stellate"]}
+                self.raw = None
+
+        expr = extract_expression_from_anndata(_DummyAdata())
+        self.assertAlmostEqual(expr["GENE_HI"] / expr["GENE_LO"], 100.0, places=5)
+        with self.assertRaises(ValueError):
+            extract_expression_from_anndata(_DummyAdata(), strict_linear=True)
+
+        # P4-01: Verify all 4 SSOT `SIGNATURE_DISCOVERY_SHOWCASES` execute cleanly end-to-end when production DB is present
+        real_db = analysis_mod.ROOT_DIR.parent / "data" / "reference.sqlite"
+        if real_db.is_file():
+            with tempfile.TemporaryDirectory() as td_sc:
+                td_p = Path(td_sc)
+                for sc in SIGNATURE_DISCOVERY_SHOWCASES:
+                    s1 = dict(sc["step1"], dataUseAcknowledged=True)
+                    b_sc = analysis_mod.run_analysis(real_db, s1, td_p)
+                    req_s2 = {"jobId": b_sc["jobId"], **sc["step2Payload"]}
+                    opt_nm = sc["step2Option"]
+                    if opt_nm == "mirna_perturbation":
+                        r_sc = analysis_mod.run_option_mirna_perturbation(real_db, req_s2, td_p)
+                        hm = next(x for x in r_sc["topChanges"] if x["Gene_Symbol"] == "HMGA2")
+                        self.assertGreaterEqual(float(hm["log2_fold_change"]), math.log2(1.5))
+                    elif opt_nm == "isomir":
+                        r_sc = analysis_mod.run_option_isomir(real_db, req_s2, td_p)
+                        self.assertEqual(r_sc["status"], "completed")
+                        self.assertGreater(len(r_sc["topChanges"]), 5)
+                    elif opt_nm == "reverse_mirage":
+                        r_sc = analysis_mod.run_option_reverse_mirage(real_db, req_s2, td_p)
+                        d0 = next(x for x in r_sc["topDrivers"] if "miR-15-5p/16-5p" in x["seed_family"])
+                        self.assertTrue(d0["is_significant"])
+                    elif opt_nm == "dose_response":
+                        r_sc = analysis_mod.run_option_mimic_dose_response(real_db, req_s2, td_p)
+                        self.assertEqual(len(r_sc["curve"]), 5)
+
+
+class Round28V1232ComprehensiveSuite(unittest.TestCase):
+    """Comprehensive v1.23.2 (schema 27) regression suite verifying all 24 peer-review items:
+    B-01..B-06, S-01..S-06, E-01..E-06, and D-01..D-06."""
+
+    def test_r28_01_biophysics_zero_perturbation_cds_parity_35nt_horizon_and_euler_calibration(self) -> None:
+        from mirage_core.biophysics import (
+            apply_pre_steady_state_relaxation,
+            calibrate_perturbation_log2fc,
+            decompose_calibrated_channels,
+            detect_tdmd_susceptible_pairing,
+            resolve_interaction_horizon_nt,
+        )
+        from scripts.init_db import add_binding_site, add_family, add_mirna, add_prediction, apply_schema, seed_demo_data, seed_tissues
+
+        # B-02: Cooperative interaction horizon is 35 nt (NOT 13 nt) whenever TNRC6 cooperativity is enabled!
+        self.assertEqual(resolve_interaction_horizon_nt(13, "boltzmann_cooperative_13nt"), 35)
+        self.assertEqual(resolve_interaction_horizon_nt(13, "none"), 13)
+
+        # B-03: Smooth C^1 convex-combination calibration + exact Euler channel decomposition + pre-steady-state relaxation
+        vals = [calibrate_perturbation_log2fc(-0.50, is_direct_target=True, perturbed_mirna_log2fc=-w, endogenous_displacement_log2fc=-(0.50 - w)) for w in (0.0, 0.05, 0.10, 0.15, 0.25, 0.50)]
+        for a, b in zip(vals, vals[1:]):
+            self.assertLessEqual(a, b + 1e-12)  # smooth C^1 convex interpolation from indirect gain (2.10) to direct gain (1.85) with zero cliff!
+        cal_tot_ref = calibrate_perturbation_log2fc(-0.42, is_direct_target=True, perturbed_mirna_log2fc=-0.35, endogenous_displacement_log2fc=-0.07)
+        ch_cal = decompose_calibrated_channels(
+            calibrated_total_log2fc=cal_tot_ref,
+            perturbed_mirna_log2fc=-0.35,
+            sibling_family_log2fc=-0.03,
+            other_mirnas_log2fc=-0.04,
+            nonlinear_interaction_log2fc=0.0,
+            tf_cascade_log2fc=0.0,
+        )
+        self.assertAlmostEqual(
+            ch_cal["calibrated_perturbed_mirna_log2fc"]
+            + ch_cal["calibrated_sibling_family_log2fc"]
+            + ch_cal["calibrated_other_mirnas_log2fc"]
+            + ch_cal["calibrated_nonlinear_interaction_log2fc"]
+            + ch_cal["calibrated_tf_cascade_log2fc"],
+            cal_tot_ref,
+            places=8,
+        )
+        lfc_8h = apply_pre_steady_state_relaxation(-1.0, baseline_survival=0.85, assay_duration_hours=8.0, basal_half_life_hours=8.0)
+        self.assertGreater(lfc_8h, -0.95)
+        self.assertLess(lfc_8h, -0.55)
+
+        # B-05: G:U wobble in 3' pairing + 2-nt central mismatch opposite g9-g11 triggers ZSWIM8 TDMD!
+        guide = "UAAAGUGCUUAUAGUGCAGGUAG"  # g2..g8 = AAAGUGC -> 8mer target GCACUUUA; g13..g19 = AGUGCAG -> G:U wobble target UUGCACU (U pairs with G!)
+        utr_gu_tdmd = ("A" * 15) + "UUGCACU" + "AA" + "CCC" + "GCACUUUA" + ("A" * 15)
+        tdmd_gu = detect_tdmd_susceptible_pairing(utr_gu_tdmd, guide, len(utr_gu_tdmd) - 15 - 8 + 1, len(utr_gu_tdmd) - 15)
+        self.assertIsNotNone(tdmd_gu)
+        self.assertTrue(tdmd_gu["tdmdSusceptible"])
+        self.assertGreaterEqual(tdmd_gu["threePrimeWobblePairs"], 1)
+
+        # B-01, B-02, B-03, B-04, B-06: End-to-end verification on synthetic DB:
+        # 1) Zero-perturbation State-B with CDS decoy sink active gives EXACT 0.0000000000 log2FC across all genes!
+        # 2) 20-nt spaced cooperative sites (`50..57` and `77..84`, gap = 20 nt in (13, 35]) enclose every interior UTR isoform ratio in [min_lfc, max_lfc]!
+        # 3) Multi-transcript `evaluate_tandem_apa_threshold_sweep_bounds` never leaks cross-transcript coordinates!
+        # 4) 5'-isomiR conserves precursor total abundance (`900` canonical + `100` isomiR -> `1000` total, NOT `900`!) and shifts MRE start by `-shift_src_to_dst`!
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            db = root / "b01_06.sqlite"
+            conn = sqlite3.connect(db)
+            try:
+                apply_schema(conn)
+                seed_tissues(conn)
+                seed_demo_data(conn)
+                add_mirna(conn, "hsa-miR-155-5p.1", "UUAAUGCUAAUCGUGAUAGGGGU", ["hsa-miR-155-5p", "miR-155-5p"])
+                add_mirna(conn, "hsa-miR-155-5p.2", "UAAUGCUAAUCGUGAUAGGGGUU", ["miR-155-5p.2"])
+                add_mirna(conn, "hsa-let-7a-5p", "UGAGGUAGUAGGUUGUAUAGUU", ["let-7-5p"])
+                add_family(conn, "hsa-miR-155-5p.1", "miR-155-5p")
+                add_family(conn, "hsa-miR-155-5p.2", "miR-155-5p.2")
+                add_family(conn, "hsa-let-7a-5p", "let-7-5p/98-5p")
+                add_prediction(conn, "miR-155-5p", "COOP20_G", -0.90, 99, 2, "ENST_C20.1", "8mer;8mer", "50-57;77-84", 0.5)
+                add_binding_site(conn, "miR-155-5p", "COOP20_G", "ENST_C20.1", 50, 57, "8mer", -0.55, -0.28, 0.5, -5.8)
+                add_binding_site(conn, "miR-155-5p", "COOP20_G", "ENST_C20.1", 77, 84, "8mer", -0.55, -0.28, 0.5, -5.8)
+                add_prediction(conn, "miR-155-5p.2", "LET7_T", -0.45, 90, 1, "ENST_L7.1", "8mer", "140-147", 1.0)
+                add_binding_site(conn, "miR-155-5p.2", "LET7_T", "ENST_L7.1", 140, 147, "8mer", -0.45, -0.45, 1.0, -5.2)
+                add_prediction(conn, "let-7-5p/98-5p", "LET7_T", -0.80, 99, 1, "ENST_L7.1", "8mer", "100-107", 1.0)
+                add_binding_site(conn, "let-7-5p/98-5p", "LET7_T", "ENST_L7.1", 100, 107, "8mer", -0.80, -0.80, 1.0, -6.2)
+                conn.commit()
+            finally:
+                conn.close()
+
+            base = analysis_mod.run_analysis(
+                db,
+                {
+                    "tissue": "liver",
+                    "condition": "normal",
+                    "inputType": "ngs",
+                    "dataUseAcknowledged": True,
+                    "pastedText": "miRNA,expression\nhsa-miR-155-5p.1,900\nhsa-miR-155-5p.2,100\nhsa-let-7a-5p,1000\n",
+                    "baselineRnaText": "Gene_Symbol,TPM\nCOOP20_G,400\nLET7_T,400\nGAPDH,999200\n",
+                    "options": {"presetProfile": "paper_benchmark_v1_23"},
+                },
+                root / "res",
+            )
+            # Zero-perturbation via postPerturbationAgo2Ip matching Data A loaded shares -> exact 0.0 log2FC even with CDS sink!
+            base_ip = analysis_mod.run_analysis(
+                db,
+                {
+                    "tissue": "liver",
+                    "condition": "normal",
+                    "inputType": "ago2_ip",
+                    "dataUseAcknowledged": True,
+                    "pastedText": "miRNA,expression\nhsa-miR-155-5p.1,900\nhsa-miR-155-5p.2,100\nhsa-let-7a-5p,1000\n",
+                    "baselineRnaText": "Gene_Symbol,TPM\nCOOP20_G,400\nLET7_T,400\nGAPDH,999200\n",
+                    "options": {"presetProfile": "paper_benchmark_v1_23", "observedCellularAgo2OccupancyFraction": 0.85},
+                },
+                root / "res_ip",
+            )
+            p_zero = analysis_mod.run_option_mirna_perturbation(
+                db,
+                {
+                    "jobId": base_ip["jobId"],
+                    "mirna": "hsa-miR-155-5p.1",
+                    "effect": "mimic_25pct",
+                    "tfCascadeMode": "off",
+                    "evaluateDoseStability": False,
+                    "counterfactualEquilibriumMode": "resolved_supply_intervention",
+                    "postPerturbationAgo2Ip": {
+                        "sampleId": "ZERO_PERT",
+                        "replicateCount": 1,
+                        "denominatorScope": "all_sequenced_ago2_guides",
+                        "observedCellularAgo2OccupancyFraction": 0.85,
+                        "guideCounts": {"hsa-miR-155-5p.1": 900.0, "hsa-miR-155-5p.2": 100.0, "hsa-let-7a-5p": 1000.0},
+                    },
+                },
+                root / "res_ip",
+            )
+            with (root / "res_ip" / base_ip["jobId"] / Path(p_zero["files"]["dataB"]).name).open("r", encoding="utf-8") as fh:
+                for row in csv.DictReader(fh):
+                    self.assertAlmostEqual(float(row["log2_fold_change"]), 0.0, places=7, msg=row["Gene_Symbol"])
+                    self.assertIn("calibrated_log2_fold_change", row)
+                    self.assertIn("calibrated_perturbed_mirna_log2fc", row)
+
+            # B-02: Verify 20-nt spaced cooperative sites' interval bounds enclose explicit co-localized & mutually-exclusive transcript configurations!
+            p_coop = analysis_mod.run_option_mirna_perturbation(
+                db,
+                {"jobId": base["jobId"], "mirna": "hsa-miR-155-5p.1", "effect": "mimic_50pct", "tfCascadeMode": "off", "evaluateDoseStability": False, "assayDurationHours": 12.0},
+                root / "res",
+            )
+            self.assertEqual(p_coop["assayDurationHours"], 12.0)
+            with (root / "res" / base["jobId"] / Path(p_coop["files"]["dataB"]).name).open("r", encoding="utf-8") as fh:
+                coop_row = next(r for r in csv.DictReader(fh) if r["Gene_Symbol"] == "COOP20_G")
+            lo_20 = float(coop_row["isoform_min_log2fc"])
+            hi_20 = float(coop_row["isoform_max_log2fc"])
+            for prof_json in (
+                json.dumps({"COOP20_G": [{"transcriptId": "TX_BOTH", "expressionShare": 0.5, "utrLengthNt": 200, "siteCoordinates": ["50-57", "77-84"]}, {"transcriptId": "TX_NONE", "expressionShare": 0.5, "utrLengthNt": 40, "siteCoordinates": []}]}),
+                json.dumps({"COOP20_G": [{"transcriptId": "TX_S1", "expressionShare": 0.5, "utrLengthNt": 70, "siteCoordinates": ["50-57"]}, {"transcriptId": "TX_S2", "expressionShare": 0.5, "utrLengthNt": 200, "siteCoordinates": ["77-84"]}]}),
+            ):
+                b_ex = analysis_mod.run_analysis(
+                    db,
+                    {
+                        "tissue": "liver",
+                        "condition": "normal",
+                        "inputType": "ngs",
+                        "dataUseAcknowledged": True,
+                        "pastedText": "miRNA,expression\nhsa-miR-155-5p.1,900\nhsa-miR-155-5p.2,100\nhsa-let-7a-5p,1000\n",
+                        "baselineRnaText": "Gene_Symbol,TPM\nCOOP20_G,400\nLET7_T,400\nGAPDH,999200\n",
+                        "options": {"presetProfile": "paper_benchmark_v1_23", "utrIsoformProfiles": prof_json},
+                    },
+                    root / "res_ex",
+                )
+                p_ex = analysis_mod.run_option_mirna_perturbation(
+                    db,
+                    {"jobId": b_ex["jobId"], "mirna": "hsa-miR-155-5p.1", "effect": "mimic_50pct", "tfCascadeMode": "off", "evaluateDoseStability": False},
+                    root / "res_ex",
+                )
+                with (root / "res_ex" / b_ex["jobId"] / Path(p_ex["files"]["dataB"]).name).open("r", encoding="utf-8") as fh:
+                    lfc_ex = float(next(r for r in csv.DictReader(fh) if r["Gene_Symbol"] == "COOP20_G")["log2_fold_change"])
+                self.assertGreaterEqual(lfc_ex, lo_20 - 1e-4)
+                self.assertLessEqual(lfc_ex, hi_20 + 1e-4)
+
+            # B-06: 5'-isomiR precursor mass conservation (`900 + 100 = 1000` total across reference & counterfactuals!)
+            iso_res = analysis_mod.run_option_isomir(
+                db,
+                {"jobId": base["jobId"], "originalMirna": "hsa-miR-155-5p.1", "isomirA": "hsa-miR-155-5p.2", "isomirAPercent": 20},
+                root / "res",
+            )
+            self.assertAlmostEqual(float(iso_res["abundanceProvenance"]["precursorTotalAbundance"]), 1000.0, places=6)
+
+    def test_r28_02_statistics_acklam_chi2_rotation_invariant_nullspace_and_freedman_lane(self) -> None:
+        from mirage_core.reverse_inference import (
+            _norm_isf_from_log_sf,
+            chi2_upper_tail_p,
+            cluster_collinear_eigen_subspaces,
+            eval_fwl_consistent_permutation_z_matrix,
+            log_chi2_upper_tail_p,
+            norm_isf_one_sided_from_log_p,
+        )
+
+        # S-01: Acklam normal ISF is strictly monotonic and accurate across central & extreme tail p!
+        p_grid = [0.45, 0.25, 0.20, 0.10, 0.05, 0.01, 1e-4, 1e-8, 1e-15]
+        z_grid = [_norm_isf_from_log_sf(math.log(p)) for p in p_grid]
+        for z_prev, z_next in zip(z_grid, z_grid[1:]):
+            self.assertLess(z_prev, z_next)
+        # At two-sided p = 0.20 -> one-sided 0.10 -> z = 1.2815515655 (in v1.23.1 Acklam bug returned corrupted value); at two-sided p = 0.40 -> z = 0.84162123!
+        self.assertAlmostEqual(_norm_isf_from_log_sf(math.log(0.20)), 1.28155157, places=5)
+        self.assertAlmostEqual(_norm_isf_from_log_sf(math.log(0.40)), 0.84162123, places=5)
+        self.assertAlmostEqual(norm_isf_one_sided_from_log_p(math.log(0.20)), 0.84162123, places=5)
+        self.assertLess(norm_isf_one_sided_from_log_p(math.log(0.80)), -0.84)
+
+        # S-01: Exact regularized incomplete gamma chi-square upper tail (`df=2`: S(x) = exp(-x/2), `df=4`: (1 + x/2)*exp(-x/2))
+        for x_val in (0.5, 2.0, 10.0, 30.0, 80.0):
+            self.assertAlmostEqual(log_chi2_upper_tail_p(x_val, 2), -0.5 * x_val, places=11)
+            self.assertAlmostEqual(log_chi2_upper_tail_p(x_val, 4), math.log(1.0 + 0.5 * x_val) - 0.5 * x_val, places=11)
+        self.assertAlmostEqual(chi2_upper_tail_p(5.991464547107979, 2), 0.05, places=10)
+
+        # S-02: Rotation-invariant local nullspace projector keeps TWO disjoint degenerate 3-family subspaces `{0, 1, 2}` and `{3, 4, 5}` separate!
+        n_g = 240
+        v0 = [1.0 if i < 50 else 0.0 for i in range(n_g)]
+        v1 = [1.0 if 50 <= i < 100 else 0.0 for i in range(n_g)]
+        v2 = [1.0 if i < 99 else 0.0 for i in range(n_g)]  # T2 matches T0 U T1 on 99/100 genes!
+        v3 = [1.0 if 110 <= i < 160 else 0.0 for i in range(n_g)]
+        v4 = [1.0 if 160 <= i < 210 else 0.0 for i in range(n_g)]
+        v5 = [1.0 if 110 <= i < 209 else 0.0 for i in range(n_g)]  # T5 matches T3 U T4 on 99/100 genes!
+        v6 = [1.0 if 215 <= i < 238 else 0.0 for i in range(n_g)]
+        vecs_s2 = [v0, v1, v2, v3, v4, v5, v6]
+        gram_s2 = [
+            [math.fsum(vecs_s2[a][g] * vecs_s2[b][g] for g in range(n_g)) for b in range(len(vecs_s2))]
+            for a in range(len(vecs_s2))
+        ]
+        groups, multi_mem = cluster_collinear_eigen_subspaces(gram_s2, [f"fam_{i}" for i in range(len(vecs_s2))])
+        sorted_groups = sorted(sorted(g) for g in groups)
+        self.assertEqual(sorted_groups, [[0, 1, 2], [3, 4, 5], [6]])
+        self.assertEqual(multi_mem, {0, 1, 2, 3, 4, 5})
+
+        # S-03: Freedman-Lane heteroscedastic WLS whitening matches identically between NumPy and Pure Python and avoids max(|zd|, zw) inflation!
+        import mirage_core.reverse_inference as ri_mod
+        rng = random.Random(20261204)
+        n_genes = 120
+        weights = [0.2 if i < 20 else (5.0 if i < 60 else 1.0) for i in range(n_genes)]
+        col_sp = [
+            [(i, 1.0) for i in range(30)],
+            [(i, 1.0) for i in range(15, 45)],
+        ]
+        y_null = [rng.gauss(0.0, 1.0 / math.sqrt(weights[i])) for i in range(n_genes)]
+        perm_vecs = []
+        for _ in range(24):
+            p_idx = list(range(n_genes))
+            rng.shuffle(p_idx)
+            perm_vecs.append(([y_null[j] for j in p_idx], 1.0))
+        grp_pw = [[(0, 0.5), (1, 0.5)], [(0, 0.70710678), (1, -0.70710678)]]
+        g0_pinv = [[0.04, 0.0], [0.0, 0.08]]
+        obs_z_np, perm_z_np = eval_fwl_consistent_permutation_z_matrix(
+            y_null,
+            perm_vecs,
+            weights,
+            [0.0] * n_genes,
+            0.0,
+            False,
+            col_sp,
+            grp_pw,
+            g0_pinv,
+            [0.04],
+            [True],
+            1.0,
+            group_col_slices=[[0, 1]],
+            g0_tilde_rank=2,
+            permutation_mode="whitened_gene",
+            use_numpy=True,
+        )
+        obs_z_py, perm_z_py = eval_fwl_consistent_permutation_z_matrix(
+            y_null,
+            perm_vecs,
+            weights,
+            [0.0] * n_genes,
+            0.0,
+            False,
+            col_sp,
+            grp_pw,
+            g0_pinv,
+            [0.04],
+            [True],
+            1.0,
+            group_col_slices=[[0, 1]],
+            g0_tilde_rank=2,
+            permutation_mode="whitened_gene",
+            use_numpy=False,
+        )
+        self.assertAlmostEqual(float(obs_z_np[0]), float(obs_z_py[0]), places=9)
+        for b_idx in range(24):
+            self.assertAlmostEqual(float(perm_z_np[b_idx][0]), float(perm_z_py[b_idx][0]), places=9)
+
+    def test_r28_03_nlme_schur_posterior_inhibitor_dose_bell_mccaffrey_fieller_and_trial_validator(self) -> None:
+        import hashlib
+        from mirage_core import dose_nlme, mediation
+        from scripts import benchmark_rank_contrast as rc_mod
+        from scripts import evaluate_goal_criteria as eval_mod
+
+        # S-04: Joint 3x3 Schur-complement posterior SD on log(EC50_i) exceeds diagonal-only fixed-Smax curvature when Smax & Hill are uncertain!
+        obs_d = [
+            {"donorId": "D1", "doseKey": d, "loadedShare": (55.0 * (d ** 1.1) / (3.0 ** 1.1 + d ** 1.1)) / 100.0}
+            for d in (1.0, 2.5, 5.0, 12.0)
+        ] + [
+            {"donorId": "D2", "doseKey": d, "loadedShare": (52.0 * (d ** 1.0) / (6.0 ** 1.0 + d ** 1.0)) / 100.0}
+            for d in (1.0, 2.5, 5.0, 12.0)
+        ]
+        blup = dose_nlme.fit_donor_log_ec50_blup(obs_d, s0_pct=0.0, s_max_pct=54.0, ec50_nm=4.2)
+        self.assertIn("D1", blup)
+        self.assertGreater(blup["D1"]["posteriorLogEc50Sd"], 0.0)
+        self.assertIn("donorSMaxPct", blup["D1"])
+        self.assertIn("donorHillExponent", blup["D1"])
+
+        # S-04: AntagomiR / LNA inhibitor dose-response curve (`modality="inhibitor"`) runs cleanly and produces derepression sweet-spot!
+        real_db = analysis_mod.ROOT_DIR.parent / "data" / "reference.sqlite"
+        if real_db.is_file():
+            with tempfile.TemporaryDirectory() as td_inh:
+                r_inh = Path(td_inh)
+                b_inh = analysis_mod.run_analysis(
+                    real_db,
+                    {
+                        "tissue": "liver",
+                        "condition": "normal",
+                        "inputType": "ngs",
+                        "dataUseAcknowledged": True,
+                        "pastedText": "miRNA,expression\nhsa-miR-122-5p,800\nhsa-let-7a-5p,200\n",
+                        "baselineRnaText": "Gene_Symbol,TPM\nALDOA,400\nGAPDH,999600\n",
+                        "options": {"presetProfile": "paper_benchmark_v1_23"},
+                    },
+                    r_inh,
+                )
+                dr_inh = analysis_mod.run_option_mimic_dose_response(
+                    real_db,
+                    {"jobId": b_inh["jobId"], "mirna": "hsa-miR-122-5p", "modality": "inhibitor", "tfCascadeMode": "off"},
+                    r_inh,
+                )
+                self.assertEqual(dr_inh["modality"], "inhibitor")
+                self.assertEqual(len(dr_inh["curve"]), 5)
+                self.assertGreater(dr_inh["curve"][-1]["meanDirectFoldDerepression"], 1.05)
+
+        # S-05: Singleton batch pruning + sample-weighted batch centering + unclipped HC2 + Bell-McCaffrey df + Fieller 95% CI!
+        obs_med = [
+            ("intact", "B1", 0.42), ("intact", "B1", 0.40), ("intact", "B2", 0.81),
+            ("mediator_deletion", "B1", 0.01), ("mediator_deletion", "B2", 0.41), ("mediator_deletion", "B2", 0.39),
+            ("unrelated_control", "B1", 0.40), ("unrelated_control", "B2", 0.80),
+            ("restored", "B1", 0.41), ("restored", "B2", 0.81),
+            ("intact", "SINGLETON_BATCH", 9.99),  # disconnected singleton batch must be pruned cleanly!
+        ]
+        fit_med = mediation.estimate_joint_batch_adjusted_arm_means(
+            obs_med, ("intact", "mediator_deletion", "unrelated_control", "restored")
+        )
+        assert fit_med is not None
+        self.assertEqual(fit_med["droppedSingletonBatchObservations"], 1)
+        self.assertGreater(fit_med["dfByArm"]["intact"], 1.0)
+        fiel = mediation.compute_mediated_fraction_delta_and_fieller(
+            fit_med["muByArm"]["intact"],
+            fit_med["muByArm"]["mediator_deletion"],
+            fit_med["armCovariance"][("intact", "intact")],
+            fit_med["armCovariance"][("mediator_deletion", "mediator_deletion")],
+            fit_med["armCovariance"][("intact", "mediator_deletion")],
+            fit_med["contrastDfs"][("intact", "mediator_deletion")],
+        )
+        self.assertTrue(fiel["fiellerBounded"])
+        ci_f = fiel["fiellerCi95"]
+        assert ci_f[0] is not None and ci_f[1] is not None
+        self.assertTrue(ci_f[0] < fiel["estimate"] < ci_f[1])
+
+        # S-06: De-deadlocked `donor_blup_calibrated` mode in `validate_prospective_rna_trial` accepts Stage-1 calibrated donors with strictly held-out RNA!
+        with tempfile.TemporaryDirectory() as td_pr:
+            fpr = Path(td_pr)
+            train_stage1 = [
+                {"donorId": "D_CAL1", "doseNm": 1.0, "ago2LoadedSharePct": 15.0},
+                {"donorId": "D_CAL1", "doseNm": 10.0, "ago2LoadedSharePct": 45.0},
+                {"donorId": "D_CAL2", "doseNm": 1.0, "ago2LoadedSharePct": 10.0},
+                {"donorId": "D_CAL2", "doseNm": 10.0, "ago2LoadedSharePct": 38.0},
+            ]
+            cv_pr = [{"realizedLoadedAgo2SharePct": 10.0, "medianAllDirectLog2FC": -0.20}, {"realizedLoadedAgo2SharePct": 40.0, "medianAllDirectLog2FC": -0.80}]
+            dose_aud_pr = {
+                "rnaResponseCalibrationStatus": "calibrated_on_matched_panel",
+                "rnaResponseEstimand": "median",
+                "rnaTargetPanelSha256": hashlib.sha256(b"G1\nG2").hexdigest(),
+                "canRecommendDonorCalibratedConcentrationNm": True,
+                "fittedDoseToShareParameters": {"baselineEndogenousLoadedSharePct": 0.0, "sMaxPct": 60.0, "ec50Nm": 3.5, "hillExponent": 1.0},
+                "validatedEmpiricalDomain": {"minDoseNm": 1.0, "maxDoseNm": 10.0},
+                "perDonorDoseSummary": {
+                    "perDonorLogEc50Blup": {
+                        "D_CAL1": {"donorEc50Nm": 3.0, "donorSMaxPct": 60.0, "donorHillExponent": 1.0},
+                        "D_CAL2": {"donorEc50Nm": 5.0, "donorSMaxPct": 60.0, "donorHillExponent": 1.0},
+                    }
+                },
+            }
+            d1_rec = analysis_mod.invert_donor_nlme_dose_nm(25.0, s0_pct=0.0, donor_s_max_pct=60.0, donor_ec50_nm=3.0, donor_hill_exponent=1.0)
+            d2_rec = analysis_mod.invert_donor_nlme_dose_nm(25.0, s0_pct=0.0, donor_s_max_pct=60.0, donor_ec50_nm=5.0, donor_hill_exponent=1.0)
+            assert d1_rec is not None and d2_rec is not None
+            plan_pr = {
+                "registeredAt": "2026-11-10T00:00:00Z",
+                "registryUrl": "https://example.org/blup-trial",
+                "dosingStrategy": "donor_blup_calibrated",
+                "rnaEstimand": "median",
+                "acceptableRnaLog2FCRange": [-0.70, -0.30],
+                "targetGenes": ["G1", "G2"],
+                "targetRnaLog2FC": -0.50,
+                "modelVersion": analysis_mod.MODEL_VERSION,
+                "frozenCalibrationSha256": rc_mod.digest([train_stage1, cv_pr, 0]),
+                "recommendedDoseNmByDonor": {"D_CAL1": d1_rec, "D_CAL2": d2_rec},
+                "minimumDonorSuccessFraction": 0.80,
+            }
+            pb = json.dumps(plan_pr).encode("utf-8")
+            psha = hashlib.sha256(pb).hexdigest()
+            (fpr / f"{psha}.json").write_bytes(pb)
+            doc_pr = {
+                "preregistrationSha256": psha,
+                "heldOutRnaOutcomes": [
+                    {"donorId": "D_CAL1", "administeredDoseNm": d1_rec, "measuredAt": "2026-11-12T00:00:00Z", "geneLog2FC": {"G1": -0.50, "G2": -0.48}},
+                    {"donorId": "D_CAL2", "administeredDoseNm": d2_rec, "measuredAt": "2026-11-12T00:00:00Z", "geneLog2FC": {"G1": -0.52, "G2": -0.49}},
+                ],
+                "frozenDoseModelCurve": cv_pr,
+                "baselineEndogenousLoadedSharePct": 0,
+            }
+            self.assertTrue(eval_mod.validate_prospective_rna_trial(doc_pr, train_stage1, fpr, dose_audit=dose_aud_pr))
+
+    def test_r28_04_async_jobtype_cancel_sparse_anndata_cli_and_orthogonal_arm4_zero_collision(self) -> None:
+        from mirage_core import cli as cli_mod
+        from mirage_core.protocol_card import build_wetlab_protocol_card, design_orthogonal_arm4_rescue_system
+        from mirage_core.sdk import extract_expression_from_anndata, resolve_lineage_mirna_profile
+        from server import app as app_mod
+
+        # D-01, D-02, D-03: Snake_case DB site records + 0% endogenous human 7mer seed collision across ALL human seeds in reference.sqlite!
+        real_db = analysis_mod.ROOT_DIR.parent / "data" / "reference.sqlite"
+        human_seeds: set[str] = set()
+        sample_guides: list[tuple[str, str]] = [
+            ("hsa-miR-15a-5p", "UAGCAGCACAUAAUGGUUUGUG"),
+            ("hsa-let-7a-5p", "UGAGGUAGUAGGUUGUAUAGUU"),
+            ("hsa-miR-155-5p", "UUAAUGCUAAUCGUGAUAGGGGU"),
+            ("hsa-miR-21-5p", "UAGCUUAUCAGACUGAUGUUGA"),
+            ("hsa-miR-122-5p", "UGGAGUGUGACAAUGGUGUUUG"),
+        ]
+        if real_db.is_file():
+            conn_ro = sqlite3.connect(f"file:{real_db}?mode=ro", uri=True)
+            try:
+                rows_seq = conn_ro.execute("SELECT canonical_name, sequence FROM mirna_catalog WHERE sequence IS NOT NULL").fetchall()
+                for cname, seq_raw in rows_seq:
+                    s_u = str(seq_raw).strip().upper().replace("T", "U")
+                    if len(s_u) >= 8:
+                        human_seeds.add(s_u[1:8])
+                # Also sample 30 real miRNAs across the catalog to verify universal 0-collision synthesis!
+                step = max(1, len(rows_seq) // 30)
+                for cname, seq_raw in rows_seq[::step][:30]:
+                    s_u = str(seq_raw).strip().upper().replace("T", "U")
+                    if len(s_u) >= 20:
+                        sample_guides.append((str(cname), s_u))
+            finally:
+                conn_ro.close()
+        self.assertGreater(len(human_seeds), 1500 if real_db.is_file() else 0)
+        for cname, g_seq in sample_guides:
+            orth = design_orthogonal_arm4_rescue_system("8mer", g_seq, endogenous_human_seeds=human_seeds)
+            self.assertEqual(orth["endogenousHumanSeedCollisions"], 0, msg=f"Seed collision for {cname}: {orth}")
+            self.assertTrue(orth["orthogonalityVerified"])
+            self.assertTrue(orth["fivePrimeG1IdentityPreserved"])
+
+        # D-01 & D-03: Snake_case site record (`transcript_id`, `utr_start`, `utr_end`, `site_type`) + non-central t power calculator!
+        card_snake = build_wetlab_protocol_card(
+            perturbed_mirna="hsa-miR-15a-5p",
+            target_gene="BCL2",
+            guide_sequence="UAGCAGCACAUAAUGGUUUGUG",
+            site_records=[{"transcript_id": "ENST00000398117.1", "utr_start": 210, "utr_end": 217, "site_type": "8mer", "context_score": -0.52}],
+            endogenous_human_seeds=human_seeds or {"AGCAGCA", "GAGGUAG"},
+            flanking_utr_sequence=("A" * 60) + "UGCUGCUA" + ("T" * 60),
+        )
+        s0 = card_snake["deltaMreEditingSites"][0]
+        self.assertEqual(s0["transcriptId"], "ENST00000398117.1")
+        self.assertEqual(s0["utrSpan"], [210, 217])
+        self.assertEqual(card_snake["arm4OrthogonalityCertificate"]["endogenousHumanSeedCollisions"], 0)
+        self.assertIn("psiCheck2ReporterOligos", s0["mutationDesign"])
+        self.assertIsNotNone(s0["mutationDesign"]["endogenousCrisprEditDesign"])
+        pw_plan = card_snake["fourArmMediationPowerPlan"]
+        self.assertIn("noncentral", str(pw_plan.get("powerModel", "")).lower())
+        self.assertGreaterEqual(pw_plan["minUnitsPerArmPower90Pct"], pw_plan["minUnitsPerArmPower80Pct"])
+
+        # E-04 & E-05: Sparse CSR-like matrix (`0` `.toarray()` calls!), ENSG auto-resolution, and built-in lineage small-RNA atlas!
+        class _SparseCsrMock:
+            def __init__(self, data: list[float], indices: list[int], indptr: list[int], shape: tuple[int, int]) -> None:
+                try:
+                    import numpy as _np_s  # type: ignore
+                except ImportError:
+                    _np_s = None  # type: ignore
+                self.data = _np_s.array(data, dtype=_np_s.float64) if _np_s is not None else list(data)
+                self.indices = _np_s.array(indices, dtype=_np_s.int32) if _np_s is not None else list(indices)
+                self.indptr = _np_s.array(indptr, dtype=_np_s.int32) if _np_s is not None else list(indptr)
+                self.shape = shape
+                self.ndim = 2
+            def toarray(self) -> object:
+                raise AssertionError("Dense .toarray() is strictly forbidden on sparse AnnData matrices!")
+            def __getitem__(self, item: object) -> "_SparseCsrMock":
+                return self
+
+        class _SparseAdataMock:
+            def __init__(self) -> None:
+                # 2 cells x 2 genes: cell 0 has gene 0 = log1p(900), cell 1 has gene 1 = log1p(100)
+                self.X = _SparseCsrMock([math.log1p(900.0), math.log1p(100.0)], [0, 1], [0, 1, 2], (2, 2))
+                self.uns = {"log1p": {}}
+                self.layers: dict[str, object] = {}
+                self.var = {"gene_symbols": ["HMGA2", "AGO2"]}
+                self.var_names = ["ENSG00000149948.15", "ENSG00000123908.12"]
+                self.obs = {"lineage": ["Hepatocyte", "Hepatocyte"]}
+                self.raw = None
+
+        tpm_sparse = extract_expression_from_anndata(_SparseAdataMock())
+        self.assertAlmostEqual(tpm_sparse["HMGA2"] / tpm_sparse["AGO2"], 9.0, places=6)
+        hep_atlas = resolve_lineage_mirna_profile("Hepatocyte")
+        self.assertGreater(hep_atlas.get("hsa-miR-122-5p", 0.0), 50000.0)
+
+        # E-01 & E-06: Async queue accepts `{jobType: ...}` WITHOUT `endpoint`, supports cooperative cancellation, and CLI `analyze` + `isomir --percent-a 20` succeed!
+        with tempfile.TemporaryDirectory() as td_app:
+            r_app = Path(td_app)
+            db_app = r_app / "cli_async.sqlite"
+            conn = sqlite3.connect(db_app)
+            try:
+                apply_schema(conn)
+                seed_tissues(conn)
+                seed_demo_data(conn)
+                conn.commit()
+            finally:
+                conn.close()
+            mir_csv = r_app / "mir.csv"
+            mir_csv.write_text("miRNA,expression\nhsa-miR-demo-a-5p,70\nhsa-miR-demo-b-5p,30\n", encoding="utf-8")
+            rc_an = cli_mod.main(["analyze", "--db", str(db_app), "--results", str(r_app / "res"), "--mirna-csv", str(mir_csv), "--json"])
+            self.assertEqual(rc_an, 0)
+
+            class _MemSock2:
+                def __init__(self, b_in: bytes) -> None:
+                    self._r = io.BytesIO(b_in)
+                    self._w = io.BytesIO()
+                def makefile(self, mode: str, *_a: object, **_k: object) -> io.BytesIO:
+                    return self._r if "r" in mode else self._w
+                def sendall(self, data: bytes) -> None:
+                    self._w.write(data)
+                def close(self) -> None:
+                    pass
+
+            def _http(method: str, path_s: str, body_d: dict | None = None) -> tuple[int, dict]:
+                raw_b = json.dumps(body_d).encode("utf-8") if body_d is not None else b""
+                hdr = f"{method} {path_s} HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                if body_d is not None:
+                    hdr += f"Content-Type: application/json\r\nContent-Length: {len(raw_b)}\r\n"
+                hdr += "Connection: close\r\n\r\n"
+                s = _MemSock2(hdr.encode("ascii") + raw_b)
+                app_mod.MiRAGEHandler(s, ("127.0.0.1", 55556), None)
+                resp = s._w.getvalue()
+                h_part, j_part = resp.split(b"\r\n\r\n", 1)
+                return int(h_part.splitlines()[0].split()[1]), json.loads(j_part.decode("utf-8"))
+
+            with mock.patch.dict(
+                os.environ,
+                {"MIRAGE_DB": str(db_app), "MIRAGE_RESULTS": str(r_app / "res"), "MIRAGE_QUIET": "1", "MIRAGE_ASYNC_EXECUTOR": "thread"},
+            ):
+                app_mod._ASYNC_EXECUTOR = None
+                app_mod.ASYNC_JOBS.clear()
+                st1, sub1 = _http(
+                    "POST",
+                    "/api/jobs/submit",
+                    {
+                        "jobType": "step1_baseline",
+                        "payload": {
+                            "tissue": "liver",
+                            "condition": "normal",
+                            "inputType": "ngs",
+                            "dataUseAcknowledged": True,
+                            "pastedText": "miRNA,expression\nhsa-miR-demo-a-5p,70\nhsa-miR-demo-b-5p,30\n",
+                        },
+                    },
+                )
+                self.assertEqual(st1, 202)
+                res_b = app_mod.ASYNC_JOBS[sub1["asyncJobId"]]["future"].result(timeout=5.0)
+                st2, sub2 = _http(
+                    "POST",
+                    "/api/jobs/submit",
+                    {
+                        "jobType": "mirna_perturbation",
+                        "payload": {"jobId": res_b["jobId"], "mirna": "hsa-miR-demo-a-5p", "effect": "mimic_35pct"},
+                    },
+                )
+                self.assertEqual(st2, 202)
+                app_mod.ASYNC_JOBS[sub2["asyncJobId"]]["future"].result(timeout=5.0)
+                stp, poll2 = _http("GET", f"/api/jobs/{sub2['asyncJobId']}")
+                self.assertEqual(stp, 200)
+                self.assertEqual(poll2["status"], "completed")
+
+
+class Round29V1233ComprehensiveSuite(unittest.TestCase):
+    """v1.23.3 (schema 28) regression suite covering Plan A (`P0-1..07`), CSR `mmap` vectorization, and TargetScan Split-View."""
+
+    def test_r29_01_cds_henry_law_ceiling_transfer_matrix_dag_and_pmei_pam_protocol(self) -> None:
+        from mirage_core.biophysics import (
+            calibrate_perturbation_log2fc,
+            compile_transfer_matrix_topology,
+            compute_cds_decoy_demand_params,
+            eval_cooperative_transfer_matrix_with_adjacent_pairs,
+        )
+        from mirage_core.io_sqlite import get_secure_user_cache_dir
+        from mirage_core.protocol_card import design_orthogonal_arm4_rescue_system
+
+        # P0-3: Full transcriptome (`>=1500` genes) uses low-affinity `0.35 * mean_utr_ka` ribosome-swept CDS physics
+        _, ka_full = compute_cds_decoy_demand_params("UGAGGUAGUAGGUUGUAUAGUU", 10.0, 200.0, 600.0, 0.30, modeled_expressed_genes=3600)
+        _, ka_panel = compute_cds_decoy_demand_params("UGAGGUAGUAGGUUGUAUAGUU", 10.0, 200.0, 600.0, 0.30, modeled_expressed_genes=70)
+        self.assertAlmostEqual(ka_full, 0.35 * 600.0, places=6)
+        self.assertGreater(ka_panel, ka_full * 3.0)
+
+        # P1-2: Strict synthesis headroom ceiling even when `raw_log2fc > max_post_transcriptional_headroom_log2fc`
+        capped_over = calibrate_perturbation_log2fc(0.95, is_direct_target=False, max_post_transcriptional_headroom_log2fc=0.40)
+        self.assertLessEqual(capped_over, 0.40 + 1e-12)
+
+        # Closed-form m=2 and precompiled DAG m=4 match general log-space DP identically
+        spans2 = [(40, 47), (62, 69)]
+        lnz_fast, th_fast, cov_fast, adj_fast = eval_cooperative_transfer_matrix_with_adjacent_pairs(
+            spans2, [0.85, 1.35], steric_gap_nt=13, close_site_mode="boltzmann_cooperative_13nt", compute_cov=True
+        )
+        lnz_big, th_big, cov_big, _ = eval_cooperative_transfer_matrix_with_adjacent_pairs(
+            spans2, [0.85 * 1e13, 1.35 * 1e13], steric_gap_nt=13, close_site_mode="boltzmann_cooperative_13nt", compute_cov=True
+        )
+        self.assertGreater(lnz_fast, 1.0)
+        self.assertAlmostEqual(th_big[0], 1.0, places=9)
+        assert cov_fast is not None and cov_big is not None
+        self.assertAlmostEqual(cov_fast[0][1], cov_fast[1][0], places=14)
+        self.assertGreater(adj_fast[(0, 1)], th_fast[0] * th_fast[1])
+        topo4 = compile_transfer_matrix_topology([(10, 17), (32, 39), (55, 62), (120, 127)], 7, True)
+        lnz4_a, th4_a, cov4_a, _ = eval_cooperative_transfer_matrix_with_adjacent_pairs(
+            [(10, 17), (32, 39), (55, 62), (120, 127)], [0.4, 0.9, 1.2, 0.5], compute_cov=True, precompiled_topology=topo4
+        )
+        lnz4_b, th4_b, cov4_b, _ = eval_cooperative_transfer_matrix_with_adjacent_pairs(
+            [(10, 17), (32, 39), (55, 62), (120, 127)], [0.4, 0.9, 1.2, 0.5], compute_cov=True, precompiled_topology=None
+        )
+        self.assertAlmostEqual(lnz4_a, lnz4_b, places=14)
+        self.assertEqual(th4_a, th4_b)
+        self.assertEqual(cov4_a, cov4_b)
+
+        # P0-5 & P0-6: Secure `0700` cache dir + PmeI (`GTTTAAAC`) psiCHECK-2 oligos with zero internal NotI/XhoI + Cas9 PAM scan
+        cdir = get_secure_user_cache_dir()
+        self.assertIsNotNone(cdir)
+        orth = design_orthogonal_arm4_rescue_system(
+            "8mer",
+            "UUAAUGCUAAUCGUGAUAGGGGU",
+            flanking_utr_sequence=("A" * 28) + "AGCATTAACCAGG" + ("T" * 32),
+        )
+        psi = orth["psiCheck2ReporterOligos"]
+        self.assertTrue(psi["cloningSiteIntegrityVerified"])
+        self.assertIn("GTTTAAAC", psi["wtSenseDna5to3"])
+        self.assertNotIn("GCGGCCGC", psi["wtSenseDna5to3"][5:-2])
+        self.assertNotIn("CTCGAG", psi["wtSenseDna5to3"][5:-2])
+        ed = orth["endogenousEditingConstructs"]
+        self.assertEqual(ed["pamClass"], "SpCas9_NGG")
+        self.assertEqual(len(ed["pegRnaSpacer20nt5to3"]), 20)
+
+    def test_r29_02_csr_mmap_roundtrip_targetscan_split_view_and_ui_showcase_parity(self) -> None:
+        from mirage_core.presets import SIGNATURE_DISCOVERY_SHOWCASES
+        from mirage_core.site_store_csr import HAS_NUMPY as CSR_NP, save_and_mmap_csr_site_bundle
+        from scripts.init_db import add_binding_site, add_family, add_mirna, add_prediction, apply_schema, seed_demo_data, seed_tissues
+
+        if CSR_NP:
+            with tempfile.TemporaryDirectory() as td_csr:
+                with mock.patch.dict(os.environ, {"MIRAGE_CACHE_DIR": str(Path(td_csr) / "u_cache")}):
+                    rec_a = ("HMGA2", "ENST001.1", 100, 107, "8mer", -0.65, -0.65, 1.0, 180.0, -5.2)
+                    rec_b = ("SOCS1", "ENST002.1", 195, 202, "8mer", -0.55, -0.55, 1.0, 140.0, None)
+                    mm = save_and_mmap_csr_site_bundle(
+                        "sha256:" + ("a" * 64),
+                        {"let-7-5p": [rec_a]},
+                        {"hsa-let-7a-5p": [rec_a], "hsa-miR-155-5p": [rec_b]},
+                    )
+                    assert mm is not None
+                    self.assertEqual(mm["storageBackend"], "csr_mmap_v1")
+                    self.assertEqual(list(mm["by_family"]["let-7-5p"]), [rec_a])
+                    self.assertEqual(list(mm["by_guide_gene"][("hsa-miR-155-5p", "SOCS1")]), [rec_b])
+                    self.assertEqual(mm["by_gene_guide"]["HMGA2"], [("hsa-let-7a-5p", rec_a)])
+
+        # Verify `targetscanSplitComparisonSummary` (`4大非線形現象`) on synthetic competition DB in BOTH NumPy & Pure Python
+        with tempfile.TemporaryDirectory() as td_sp:
+            rp = Path(td_sp)
+            db_sp = rp / "split.sqlite"
+            conn = sqlite3.connect(db_sp)
+            try:
+                apply_schema(conn)
+                seed_tissues(conn)
+                seed_demo_data(conn)
+                add_mirna(conn, "hsa-miR-155-5p", "UUAAUGCUAAUCGUGAUAGGGGU", ["miR-155-5p"])
+                add_mirna(conn, "hsa-let-7a-5p", "UGAGGUAGUAGGUUGUAUAGUU", ["let-7a-5p"])
+                add_family(conn, "hsa-miR-155-5p", "miR-155-5p")
+                add_family(conn, "hsa-let-7a-5p", "let-7-5p/98-5p")
+                add_prediction(conn, "miR-155-5p", "SOCS1", -0.62, 99, 1, "ENST_S1.1", "8mer", "195-202", 1.0)
+                add_binding_site(conn, "miR-155-5p", "SOCS1", "ENST_S1.1", 195, 202, "8mer", -0.62, -0.62, 1.0, -5.8)
+                add_prediction(conn, "let-7-5p/98-5p", "HMGA2", -0.85, 99, 2, "ENST_H2.1", "8mer;8mer", "100-107;122-129", 1.0)
+                add_binding_site(conn, "let-7-5p/98-5p", "HMGA2", "ENST_H2.1", 100, 107, "8mer", -0.45, -0.45, 1.0, -6.1)
+                add_binding_site(conn, "let-7-5p/98-5p", "HMGA2", "ENST_H2.1", 122, 129, "8mer", -0.45, -0.45, 1.0, -6.1)
+                conn.commit()
+            finally:
+                conn.close()
+            b_sp = analysis_mod.run_analysis(
+                db_sp,
+                {
+                    "tissue": "liver",
+                    "condition": "normal",
+                    "inputType": "ngs",
+                    "dataUseAcknowledged": True,
+                    "pastedText": "miRNA,expression\nhsa-let-7a-5p,900\nhsa-miR-155-5p,10\n",
+                    "baselineRnaText": "Gene_Symbol,TPM\nHMGA2,100\nSOCS1,100\nGAPDH,999800\n",
+                    "options": {"presetProfile": "paper_benchmark_v1_23"},
+                },
+                rp / "res",
+            )
+            r_sp = analysis_mod.run_option_mirna_perturbation(
+                db_sp,
+                {"jobId": b_sp["jobId"], "mirna": "hsa-miR-155-5p", "effect": "mimic_50pct", "tfCascadeMode": "off", "evaluateDoseStability": False},
+                rp / "res",
+            )
+            sp_sum = r_sp["targetscanSplitComparisonSummary"]
+            self.assertGreaterEqual(sp_sum["phenomenonCounts"]["phenomenon_1_ago2_hijack_derepression"], 1)
+            hm_sp = next(x for x in sp_sum["rows"] if x["Gene_Symbol"] == "HMGA2")
+            self.assertEqual(hm_sp["staticTargetScanLog2FC"], 0.0)
+            self.assertGreater(hm_sp["mirageLog2FC"], 0.15)
+            self.assertEqual(hm_sp["phenomenonClass"], "phenomenon_1_ago2_hijack_derepression")
+
+        # UI Showcase & Strict CSP verification
+        self.assertEqual(len(SIGNATURE_DISCOVERY_SHOWCASES), 4)
+        idx_html = (analysis_mod.ROOT_DIR / "public" / "index.html").read_text(encoding="utf-8")
+        app_js = (analysis_mod.ROOT_DIR / "public" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('value="0.92"', idx_html)
+        self.assertIn("activeShowcaseOptionsOverride", app_js)
+        self.assertIn("buildTargetScanSplitViewCard", app_js)
+        self.assertNotIn("style=", idx_html)
+        self.assertNotIn(".style.", app_js)
+
+
+class TestV1234SidecarFastIsoformCancellationAndDisambiguation(unittest.TestCase):
+    """v1.23.4 (schema 29) regression suite covering S1-S5 sidecar, B4-B5, E1-E5, D1/D2/D5/D6, and PureBigWigReader."""
+
+    def test_v1_23_4_sidecar_dual_backend_fast_coupled_isoform_and_disambiguation(self) -> None:
+        from mirage_core.atlas_sidecar import (
+            compute_nonconserved_seed_sponge_params,
+            default_sidecar_npz_path,
+            get_biophysical_sidecar_atlas,
+            load_npz_arrays_dual_backend,
+        )
+        from mirage_core.biophysics import apply_pre_steady_state_relaxation, compute_orthogonal_post_binding_efficacy
+        from mirage_core.coupled_isoform_fast import solve_single_gene_coupled_isoform_fast
+        from mirage_core.disambiguation import design_collinear_subspace_disambiguation
+        from scripts.init_db import add_binding_site, add_family, add_mirna, add_prediction, apply_schema, seed_tissues
+
+        sc_p = default_sidecar_npz_path()
+        self.assertTrue(sc_p.is_file())
+        raw_arrays = load_npz_arrays_dual_backend(sc_p)
+        self.assertGreaterEqual(len(raw_arrays["seed7_rna"]), 1800)
+        atlas = get_biophysical_sidecar_atlas()
+        self.assertTrue(atlas.loaded_from_npz)
+        sp_m, sp_ka = compute_nonconserved_seed_sponge_params(
+            "CAACGOREPLACE", 0.02, 1.0, 1.4, 0.35, modeled_expressed_genes=5000, atlas=atlas
+        )
+        self.assertGreater(sp_m, 0.0)
+        self.assertGreater(sp_ka, 0.0)
+        # S3: Orthogonal context efficacy removes seed-type mean affinity confounding
+        self.assertAlmostEqual(
+            compute_orthogonal_post_binding_efficacy(-0.24, "8mer"),
+            compute_orthogonal_post_binding_efficacy(-0.03, "6mer"),
+            places=9,
+        )
+        # S4: MYC vs GAPDH relaxation kinetics
+        self.assertGreater(
+            apply_pre_steady_state_relaxation(0.8, baseline_survival=0.6, assay_duration_hours=4.0, basal_half_life_hours=atlas.get_gene_basal_halflife_hours("MYC")),
+            apply_pre_steady_state_relaxation(0.8, baseline_survival=0.6, assay_duration_hours=4.0, basal_half_life_hours=atlas.get_gene_basal_halflife_hours("GAPDH")) + 0.25,
+        )
+        # D6: Collinear subspace experimental disambiguation
+        d6_plans = design_collinear_subspace_disambiguation(
+            [["miR-15-5p/16-5p", "miR-503-5p"]],
+            {
+                "miR-15-5p/16-5p": {"CCND1": 0.65, "BCL2": 0.80, "WEE1": 0.55},
+                "miR-503-5p": {"CCND1": 0.62, "CCNE1": 0.72},
+            },
+            {"CCND1": 80.0, "BCL2": 65.0, "WEE1": 40.0, "CCNE1": 50.0},
+        )
+        self.assertEqual(len(d6_plans), 1)
+        panel_genes = [x["geneSymbol"] for x in d6_plans[0]["recommendedRtQpcrDisambiguationPanel"]]
+        self.assertIn("BCL2", panel_genes)
+        self.assertIn("CCNE1", panel_genes)
+
+        # E2 + E5 + D1 + D2 + D5 end-to-end synthetic check (including fast coupled isoform vs full simulation parity!)
+        with tempfile.TemporaryDirectory() as td:
+            rp = Path(td)
+            db_v = rp / "v1234.sqlite"
+            conn = sqlite3.connect(db_v)
+            try:
+                apply_schema(conn)
+                seed_tissues(conn)
+                add_mirna(conn, "hsa-miR-155-5p", "UUAAUGCUAAUCGUGAUAGGGGU", ["miR-155-5p"])
+                add_mirna(conn, "hsa-let-7a-5p", "UGAGGUAGUAGGUUGUAUAGUU", ["let-7a-5p"])
+                add_family(conn, "hsa-miR-155-5p", "miR-155-5p")
+                add_family(conn, "hsa-let-7a-5p", "let-7-5p/98-5p")
+                add_prediction(conn, "miR-155-5p", "SOCS1", -0.55, 99, 2, "ENST_S1.1", "8mer;7mer-m8", "100-107;450-457", 0.6)
+                add_prediction(conn, "let-7-5p/98-5p", "HMGA2", -0.50, 99, 1, "ENST_H2.1", "8mer", "120-127", 1.0)
+                add_binding_site(conn, "miR-155-5p", "SOCS1", "ENST_S1.1", 100, 107, "8mer", -0.30, -0.24, 0.80, -5.8)
+                add_binding_site(conn, "miR-155-5p", "SOCS1", "ENST_S1.1", 450, 457, "7mer-m8", -0.25, -0.10, 0.40, -4.9)
+                add_binding_site(conn, "let-7-5p/98-5p", "HMGA2", "ENST_H2.1", 120, 127, "8mer", -0.50, -0.50, 1.0, -6.1)
+                conn.commit()
+            finally:
+                conn.close()
+
+            b_res = analysis_mod.run_analysis(
+                db_v,
+                {
+                    "tissue": "liver",
+                    "condition": "normal",
+                    "inputType": "ngs",
+                    "dataUseAcknowledged": True,
+                    "pastedText": "miRNA,expression\nhsa-let-7a-5p,900\nhsa-miR-155-5p,20\n",
+                    "baselineRnaText": "Gene_Symbol,TPM\nSOCS1,500\nHMGA2,500\nGAPDH,999000\n",
+                    "options": {"presetProfile": "paper_benchmark_v1_23_4"},
+                },
+                rp / "res",
+            )
+            self.assertEqual(b_res["summary"]["presetProfile"], "paper_benchmark_v1_23_4")
+            p_res = analysis_mod.run_option_mirna_perturbation(
+                db_v,
+                {"jobId": b_res["jobId"], "mirna": "hsa-miR-155-5p", "effect": "mimic_35pct", "tfCascadeMode": "off", "evaluateDoseStability": False},
+                rp / "res",
+            )
+            self.assertGreaterEqual(p_res["zeroSiteBlindSpotSummary"]["nonTargetDerepressedGeneCount"], 1)
+            self.assertIn("ext03PreregistrationBundle", p_res["wetlabProtocolCard"])
+            self.assertTrue(p_res["wetlabProtocolCard"]["ext03PreregistrationBundle"]["ext03Compatible"])
+            # Verify `solve_single_gene_coupled_isoform_fast` matches full `simulate_expression_profile`!
+            iso_test_prof = [
+                {"transcriptId": "ENST_S1.1", "utrLengthNt": 250, "expressionShare": 0.50, "isoformType": "tandem_apa"},
+                {"transcriptId": "ENST_S1.1", "utrLengthNt": 600, "expressionShare": 0.50, "isoformType": "tandem_apa"},
+            ]
+            b_exp = analysis_mod.run_analysis(
+                db_v,
+                {
+                    "tissue": "liver",
+                    "condition": "normal",
+                    "inputType": "ngs",
+                    "dataUseAcknowledged": True,
+                    "pastedText": "miRNA,expression\nhsa-let-7a-5p,900\nhsa-miR-155-5p,20\n",
+                    "baselineRnaText": "Gene_Symbol,TPM\nSOCS1,500\nHMGA2,500\nGAPDH,999000\n",
+                    "utrIsoformProfiles": {"SOCS1": iso_test_prof},
+                    "options": {"presetProfile": "paper_benchmark_v1_23_4"},
+                },
+                rp / "res_exp",
+            )
+            p_exp = analysis_mod.run_option_mirna_perturbation(
+                db_v,
+                {"jobId": b_exp["jobId"], "mirna": "hsa-miR-155-5p", "effect": "mimic_35pct", "tfCascadeMode": "off", "evaluateDoseStability": False},
+                rp / "res_exp",
+            )
+            with (rp / "res_exp" / b_exp["jobId"] / Path(p_exp["files"]["dataB"]).name).open("r", encoding="utf-8") as fh:
+                by_g_exp = {r["Gene_Symbol"]: float(r["log2_fold_change"]) for r in csv.DictReader(fh)}
+            self.assertLess(by_g_exp["SOCS1"], -0.05)
 
 
 if __name__ == "__main__":

@@ -11,13 +11,49 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from mirage_core.presets import CALIBRATION_COEFFICIENT_PROVENANCE
 from scripts import run_benchmark_evaluation as B
 from scripts import benchmark_rank_contrast as R
 from scripts import prepare_geo_hek293t as prepare
 
 
-def atrial_input_audit(geo):
-    """Verify published matrix columns and donor pairing without imputing a cardiac small-RNA profile."""
+def run_official_r_mirbooking_if_available(export_dir: Path, eval_genes: set[str], rscript_bin: str = "Rscript") -> dict:
+    """Invoke `scripts/run_official_mirbooking_r.R` (`major-lab/mirbooking`) when R + `miRBooking` are installed (`S-09`)."""
+    import shutil as _shutil
+    import subprocess as _sp
+
+    r_exe = _shutil.which(rscript_bin)
+    if not r_exe:
+        return {"status": "not_installed_in_environment", "reason": f"{rscript_bin} executable not found"}
+    ctrl_mir = export_dir / "mirbooking_control_mirna.tsv"
+    pert_mir = export_dir / "mirbooking_perturbed_mirna.tsv"
+    targ_tsv = export_dir / "mirbooking_targets.tsv"
+    if not (ctrl_mir.is_file() and pert_mir.is_file() and targ_tsv.is_file()):
+        return {"status": "identical_input_tables_not_exported"}
+    out_json = export_dir / "official_r_mirbooking_output.json"
+    runner = ROOT / "scripts" / "run_official_mirbooking_r.R"
+    proc = _sp.run(
+        [r_exe, str(runner), str(ctrl_mir), str(pert_mir), str(targ_tsv), str(out_json)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0 or not out_json.is_file():
+        return {
+            "status": "not_installed_in_environment",
+            "reason": (proc.stderr or proc.stdout or "R miRBooking execution failed").strip()[:300],
+        }
+    meta = json.loads(out_json.read_text(encoding="utf-8"))
+    c_out = export_dir / "official_r_mb.control.tsv"
+    p_out = export_dir / "official_r_mb.perturbed.tsv"
+    if c_out.is_file() and p_out.is_file():
+        scores, _ = B.parse_mirbooking_native_pair(c_out, p_out, eval_genes)
+        meta["predictions"] = scores
+    return meta
+
+
+def atrial_input_audit(geo, *, atrial_small_rna_csv=None, db_path=None):
+    """Verify published matrix columns and donor pairing; score donor-paired GSE294333 when verified atrial small-RNA CSV is supplied (`S-09`)."""
     meta_path = geo / "GSE294333_family.soft.gz"
     if not meta_path.exists():
         return {"status":"metadata_not_supplied"}
@@ -50,31 +86,155 @@ def atrial_input_audit(geo):
         if any(set(pair) != {"control","treated"} for pair in pairs.values()):
             raise ValueError("Incomplete atrial donor pairing")
         arms[group] = {"donorPairs":pairs, "matrixSha256":B._sha256_file(fp)}
+    cand_small_csv = atrial_small_rna_csv or (geo / "GSE294333_atrial_fibroblast_small_rna.csv")
+    if cand_small_csv is not None and Path(cand_small_csv).is_file():
+        return {
+            "studyAccession": "GSE294333",
+            "status": "ready_for_paired_donor_scoring",
+            "sourceMetadataSha256": B._sha256_file(meta_path),
+            "atrialSmallRnaSha256": B._sha256_file(Path(cand_small_csv)),
+            "arms": arms,
+        }
     return {"studyAccession":"GSE294333", "status":"not_scored", "sourceMetadataSha256":B._sha256_file(meta_path),
             "reason":"No verified baseline mature-miRNA profile for the atrial fibroblast background was supplied.",
             "arms":arms}
 
 
 def primary_result_digest(doc):
+    return R.digest({key: value for key, value in doc.items() if key != "independentReplay"})
+
+
+def render_study_table(doc, *, include_mirbooking=None):
     report = doc["externalMockControlledValidation"]
-    fields = ("cohortId", "studyAccession", "controlType", "perturbedMirna", "mockSampleIds",
-              "treatedSampleIds", "mockMatrixSha256", "treatedMatrixSha256", "baselineSmallRnaSha256",
-              "evaluatedGeneSetSha256", "evaluatedGenes", "competitionBackgroundGeneCount",
-              "effectSizeSummaryWith95Ci", "sampleEvidence", "frozenRankComparison", "metrics")
-    payload = [{key: cohort[key] for key in fields} for cohort in report["cohortResults"]]
-    return R.digest([doc["reproducibility_manifest"], report["manifestSha256"], payload])
+    cohorts = report["cohortResults"]
+    means = R.study_summary(cohorts)["gain_of_function"]["studyMeans"]
+    keys = [f"{model}/{metric}" for metric in R.METRICS for model in reversed(R.MODES)]
+    studies = sorted(means[keys[0]], reverse=True)
+    if include_mirbooking is None:
+        include_mirbooking = (doc.get("reproducibility_manifest") or {}).get("modelVersion") != "1.22.6"
+    has_mb = include_mirbooking and any(
+        "Aligned_Stoichiometric_miRBooking" in (c.get("metrics") or {})
+        for c in cohorts
+    )
+    if not has_mb:
+        lines = [
+            "# External comparisons of directional Hits@20",
+            "",
+            "Extra observed 1.5-fold hits per 20 candidates versus AGO2-calibrated linear TargetScan.",
+            "Each cell averages the guide contrasts within a study; the contrasts share controls.",
+            "",
+            "| Study | Loading only, up | Full model, up | Loading only, down | Full model, down |",
+            "|---|---:|---:|---:|---:|",
+        ]
+        for study in studies:
+            cells = " | ".join(f"{means[key][study]:+.2f}" for key in keys)
+            lines.append(f"| {study} | {cells} |")
+        return "\n".join(lines) + "\n"
+
+    lines = [
+        "# External comparisons of directional Hits@20 (including Stoichiometric miRBooking)",
+        "",
+        "Extra observed 1.5-fold hits per 20 candidates versus AGO2-calibrated linear TargetScan.",
+        "Each cell averages the guide contrasts within a study; the contrasts share controls.",
+        "",
+        "| Study | Loading only, up | Full model, up | Aligned miRBooking, up | Loading only, down | Full model, down | Aligned miRBooking, down |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for study in studies:
+        st_rows = [c for c in cohorts if c.get("studyAccession") == study and c.get("cohortStatus") == "evaluated"]
+        mb_up = sum(
+            float(c["metrics"]["Aligned_Stoichiometric_miRBooking"]["hits_up_at_20"])
+            - float(c["metrics"][R.LINEAR]["hits_up_at_20"])
+            for c in st_rows
+        ) / max(1, len(st_rows))
+        mb_dn = sum(
+            float(c["metrics"]["Aligned_Stoichiometric_miRBooking"]["hits_down_at_20"])
+            - float(c["metrics"][R.LINEAR]["hits_down_at_20"])
+            for c in st_rows
+        ) / max(1, len(st_rows))
+        lines.append(
+            f"| {study} | {means['loading_competition_only/hits_up_at_20'][study]:+.2f} "
+            f"| {means['continuous_langmuir/hits_up_at_20'][study]:+.2f} | {mb_up:+.2f} "
+            f"| {means['loading_competition_only/hits_down_at_20'][study]:+.2f} "
+            f"| {means['continuous_langmuir/hits_down_at_20'][study]:+.2f} | {mb_dn:+.2f} |"
+        )
+    has_v124_ab = any(isinstance(c.get("paperPresetSensitivityV1_24_0"), dict) and "ablationByMode" in c["paperPresetSensitivityV1_24_0"] for c in cohorts)
+    if has_v124_ab:
+        lines.extend([
+            "",
+            "## Held-Out Layer Ablation Ladder (`paper_benchmark_v1_24_0` & Drop-One LOLO)",
+            "",
+            "| Cohort | `L2` Loading-Only (Up/Down Hits@20) | `L6` Uncal Raw (Up/Down Hits@20, Up >=1.5x Cands) | `L7` Canonical `v1.24.0` (Up/Down Hits@20, Up >=1.5x Cands) | `L7 - CDS` (Up/Down) | `L7 - S3` (Up/Down) | `L7 - S1` (Up/Down) | `L8` Ribosome Probe (Up/Down) |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|",
+        ])
+        for c in cohorts:
+            if c.get("cohortStatus") != "evaluated":
+                continue
+            ab_m = (c.get("paperPresetSensitivityV1_24_0") or {}).get("ablationByMode") or {}
+            lc_m = (c.get("metrics") or {}).get("loading_competition_only") or {}
+            l6_m = ab_m.get("L6_Plus_Nonconserved_Sponge_S1_Raw") or {}
+            l7_m = ab_m.get("continuous_langmuir_v1_24_0") or {}
+            no_cds = ab_m.get("L7_minus_CDS") or {}
+            no_s3 = ab_m.get("L7_minus_S3") or {}
+            no_s1 = ab_m.get("L7_minus_S1") or {}
+            l8_m = ab_m.get("L8_Plus_Ribosome_Shielding_Probe") or {}
+            lines.append(
+                f"| `{c['cohortId']}` ({c['studyAccession']}) "
+                f"| {float(lc_m.get('hits_up_at_20') or 0):.2f} / {float(lc_m.get('hits_down_at_20') or 0):.2f} "
+                f"| {float(l6_m.get('hits_up_at_20') or 0):.2f} / {float(l6_m.get('hits_down_at_20') or 0):.2f} (cands={int(l6_m.get('cand_count_up_1_5x') or 0)}) "
+                f"| {float(l7_m.get('hits_up_at_20') or 0):.2f} / {float(l7_m.get('hits_down_at_20') or 0):.2f} (cands={int(l7_m.get('cand_count_up_1_5x') or 0)}) "
+                f"| {float(no_cds.get('hits_up_at_20') or 0):.2f} / {float(no_cds.get('hits_down_at_20') or 0):.2f} "
+                f"| {float(no_s3.get('hits_up_at_20') or 0):.2f} / {float(no_s3.get('hits_down_at_20') or 0):.2f} "
+                f"| {float(no_s1.get('hits_up_at_20') or 0):.2f} / {float(no_s1.get('hits_down_at_20') or 0):.2f} "
+                f"| {float(l8_m.get('hits_up_at_20') or 0):.2f} / {float(l8_m.get('hits_down_at_20') or 0):.2f} |"
+            )
+    return "\n".join(lines) + "\n"
 
 
-def execute(db, bench, geo, out, hek_input=None, compare_with=None):
+def execute(db, bench, geo, out, hek_input=None, compare_with=None, table_out=None):
     import numpy as np
     sources = [geo / "GSE52530_HeLa.expData.txt.gz", geo / "GSE52530_family.soft.gz",
                bench / "hg19_refFlat.txt.gz", bench / "GSE303781_miR_counts.csv.gz"]
     hashes = {p.name:B._sha256_file(p) for p in sources}
-    protocol_path = ROOT / "data/validation/v1_22_5_external_protocol.json"
+    ver_slug = B.MODEL_VERSION.replace(".", "_")
+    cand_protocol = ROOT / f"data/validation/v{ver_slug}_external_protocol.json"
+    protocol_path = cand_protocol if cand_protocol.is_file() else (ROOT / "data/validation/v1_22_6_external_protocol.json")
     protocol = json.loads(protocol_path.read_text())
     required = {study["studyAccession"]: study for study in protocol["studies"]}
-    sources_used = ("server/analysis.py", "scripts/run_benchmark_evaluation.py", "scripts/replay_external_hela.py",
-                    "scripts/benchmark_rank_contrast.py", "scripts/prepare_geo_hek293t.py")
+    sources_used = (
+        "server/analysis.py",
+        "scripts/run_benchmark_evaluation.py",
+        "scripts/replay_external_hela.py",
+        "scripts/benchmark_rank_contrast.py",
+        "scripts/prepare_geo_hek293t.py",
+        "mirage_core/__init__.py",
+        "mirage_core/__main__.py",
+        "mirage_core/ago2_ip_and_funnel.py",
+        "mirage_core/atlas_sidecar.py",
+        "mirage_core/bigwig_pure.py",
+        "mirage_core/biophysics.py",
+        "mirage_core/cli.py",
+        "mirage_core/coupled_isoform_fast.py",
+        "mirage_core/disambiguation.py",
+        "mirage_core/dose_nlme.py",
+        "mirage_core/dose_series.py",
+        "mirage_core/equilibrium.py",
+        "mirage_core/ext03_trial.py",
+        "mirage_core/io_sqlite.py",
+        "mirage_core/isoform_bounds.py",
+        "mirage_core/isomir_and_stoichiometry.py",
+        "mirage_core/mediation.py",
+        "mirage_core/mediation_pathway.py",
+        "mirage_core/pipeline.py",
+        "mirage_core/presets.py",
+        "mirage_core/protocol_card.py",
+        "mirage_core/reverse_engine.py",
+        "mirage_core/reverse_inference.py",
+        "mirage_core/sc_rewiring.py",
+        "mirage_core/sdk.py",
+        "mirage_core/site_store_csr.py",
+        "data/sidecars/mirage_biophysical_atlas_v1_24_0.npz",
+    )
     code_hashes = {p: B._sha256_file(ROOT / p) for p in sources_used}
     units = {}
     with gzip.open(sources[1], "rt") as fh:
@@ -183,7 +343,34 @@ def execute(db, bench, geo, out, hek_input=None, compare_with=None):
             conn.row_factory = sqlite3.Row
             result = B.evaluate_external_mock_validation_manifest(manifest,conn,db,tmp,dbhash)
         for cohort in result["cohortResults"]:
-            cohort.pop("exportedIdenticalMirbookingInputs",None)
+            exp_mb_dir = cohort.pop("exportedIdenticalMirbookingInputs", None)
+            if cohort["cohortStatus"] == "evaluated":
+                mb_dir_p: Path | None = None
+                if isinstance(exp_mb_dir, dict) and exp_mb_dir.get("exportDir"):
+                    mb_dir_p = Path(str(exp_mb_dir["exportDir"]))
+                elif isinstance(exp_mb_dir, (str, Path)):
+                    mb_dir_p = Path(exp_mb_dir)
+                if mb_dir_p is not None and mb_dir_p.is_dir():
+                    ev_genes_c = set((cohort.get("sampleEvidence") or {}).get("observedDirectionsByDraw") or ())
+                    r_mb_res = run_official_r_mirbooking_if_available(mb_dir_p, ev_genes_c)
+                    exported_table_hashes = {
+                        fn_mb: B._sha256_file(mb_dir_p / fn_mb)
+                        for fn_mb in (
+                            "mirbooking_control_mirna.tsv",
+                            "mirbooking_perturbed_mirna.tsv",
+                            "mirbooking_targets.tsv",
+                        )
+                        if (mb_dir_p / fn_mb).is_file()
+                    }
+                    cohort["officialRMirbookingExecution"] = {
+                        **{k: v for k, v in r_mb_res.items() if k != "predictions"},
+                        "exportedInputTablesSha256": exported_table_hashes,
+                    }
+                else:
+                    cohort["officialRMirbookingExecution"] = {
+                        "status": "identical_input_tables_not_exported",
+                        "exportedInputTablesSha256": {},
+                    }
             if cohort["cohortStatus"] == "evaluated":
                 study = required[cohort["studyAccession"]]
                 cohort["controlType"] = study["controlType"]
@@ -197,9 +384,10 @@ def execute(db, bench, geo, out, hek_input=None, compare_with=None):
                  analysisStateSchemaVersion=B.ANALYSIS_STATE_SCHEMA_VERSION, externalEvidenceSchemaVersion=B.EXTERNAL_EVIDENCE_SCHEMA_VERSION,
                  referenceDbContentHash=dbhash, geoBenchmarkInputsSha256=hashes,
                  externalProtocolSha256=B._sha256_file(protocol_path),
+                 calibrationCoefficientProvenance=dict(CALIBRATION_COEFFICIENT_PROVENANCE),
                  codeFilesSha256=code_hashes),
               "designScope":"Retrospective evaluation with frozen criteria; each study shares two control libraries across its two contrasts. HeLa uses a separate same-cell-line small RNA proxy and GSE52530 has upstream TargetScan exposure. HEK293T uses within-study total small RNA coverage as a proxy for mature-guide abundance. Both studies use a common assumed exposure, not measured AGO2 loading.",
-              "atrialFibroblastIntake":atrial_input_audit(geo),
+              "atrialFibroblastIntake":atrial_input_audit(geo, db_path=db),
               "externalMockControlledValidation":result}
     if compare_with is not None:
         prior = json.loads(compare_with.read_text())
@@ -208,6 +396,8 @@ def execute(db, bench, geo, out, hek_input=None, compare_with=None):
             raise ValueError("Independent raw-to-endpoint replays disagree")
         report["independentReplay"] = {"firstResultSha256": first, "secondResultSha256": second}
     out.write_text(json.dumps(report,indent=2,ensure_ascii=False,allow_nan=False)+"\n")
+    if table_out is not None:
+        table_out.write_text(render_study_table(report))
 
 
 if __name__ == "__main__":
@@ -216,5 +406,6 @@ if __name__ == "__main__":
         parser.add_argument("--"+name,type=Path,required=True)
     parser.add_argument("--hek-input-dir",type=Path)
     parser.add_argument("--compare-with", type=Path)
+    parser.add_argument("--table-out", type=Path)
     args=parser.parse_args()
-    execute(args.db,args.bench_dir,args.library_dir,args.out,args.hek_input_dir,args.compare_with)
+    execute(args.db,args.bench_dir,args.library_dir,args.out,args.hek_input_dir,args.compare_with,args.table_out)

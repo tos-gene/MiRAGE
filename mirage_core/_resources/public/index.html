@@ -1,0 +1,1081 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MiRAGE:MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</title>
+    <meta
+      name="description"
+      content="MiRAGE v1.23.5 — Stoichiometric AGO2-RISC Competition, Immutable-DB Biophysical Sidecar Atlas (S1/S3/S4/S5), Time-Continuous Kinetics, SVD-Certified Reverse Deconvolution, and Prospective Protocol Designer."
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body data-complexity="simple" data-workflow="forward" data-has-job="false">
+    <a class="skip-link" href="#analysisForm">入力フォームへ移動</a>
+
+    <header class="app-header">
+      <div class="brand-block">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 36 36" width="28" height="28" fill="none">
+            <circle cx="10" cy="10" r="3.5" class="brand-node-teal" />
+            <circle cx="26" cy="11" r="3.5" class="brand-node-coral" />
+            <circle cx="18" cy="26" r="4" class="brand-node-violet" />
+            <path d="M12.8 11.8L23.2 11.2M11.8 13L16.4 22.5M24.2 14L19.8 22.5" class="brand-link" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title-row">
+            <h1>MiRAGE</h1>
+            <span class="version-pill" id="versionPill">v1.23.5</span>
+          </div>
+          <p class="tool-expansion">MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</p>
+        </div>
+      </div>
+
+      <nav class="workflow-switcher" aria-label="解析目的の選択">
+        <button type="button" class="workflow-tab active" data-workflow-target="forward">
+          <span>摂動を予測</span>
+        </button>
+        <button type="button" class="workflow-tab" data-workflow-target="reverse">
+          <span>発現変化からmiRNAを推定</span>
+        </button>
+        <button type="button" class="workflow-tab" data-workflow-target="isomir">
+          <span>5′ isomiRを比較</span>
+        </button>
+      </nav>
+
+      <div class="header-right">
+        <div class="complexity-switch" role="group" aria-label="設定表示の切替">
+          <button type="button" id="simpleModeBtn" class="complexity-btn active" aria-pressed="true">
+            標準設定 (生物学者)
+          </button>
+          <button type="button" id="expertModeBtn" class="complexity-btn" aria-pressed="false">
+            詳細監査 (物理・統計)
+          </button>
+        </div>
+        <button class="ghost-button compact-btn" type="button" id="demoButton" aria-label="デモ入力を読み込む">
+          <span>デモ読込</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="reference-bar" aria-label="参照データ概要">
+      <span class="reference-bar-title">参照データ</span>
+      <span class="reference-status-text" id="dbStatus">確認中...</span>
+      <div class="reference-strip" id="referenceStrip"></div>
+    </div>
+
+    <section class="showcase-banner" id="signatureShowcaseBar" aria-label="静的配列予測では見えない4大非線形生命現象の1クリック実演">
+      <div class="showcase-banner-head">
+        <div>
+          <strong>なぜ静的配列予測 (TargetScan単独) では不十分なのか — 4大非線形現象 1クリック実証ショーケース</strong>
+          <span>クリックすると実例データを読み込み、有限AGO2追い出し脱抑制・5′ isomiR再配線・FWL共線逆推定・用量相転移スイートスポットをTargetScan対比スプリットビューで再現します。</span>
+        </div>
+      </div>
+      <div class="showcase-card-grid" id="showcaseCardGrid">
+        <button type="button" class="showcase-card" data-showcase-id="showcase_indirect_derepression">
+          <span class="showcase-kicker">現象 1 · 有限AGO2装填競合</span>
+          <strong>miR-155 Mimic導入による let-7 標的 HMGA2 の逆説的脱抑制上昇 (≥1.5×↑)</strong>
+          <small>TargetScan=0（結合部位なし）のがん遺伝子群が、内因性let-7のAGO2追い出しにより ≥1.5× 上昇する機構を定量分解</small>
+        </button>
+        <button type="button" class="showcase-card" data-showcase-id="showcase_5p_isomir_rewiring">
+          <span class="showcase-kicker">現象 2 · 5′ isomiR シード再配線</span>
+          <strong>同一前駆体 5′ 切断ずれ (+1 nt: miR-142-3p.1→.2) による MID 装填×標的スイッチ</strong>
+          <small>5′第1塩基 (5′-U→5′-G) のAGO2親和性差と g2–g8 シード移動を同一ヘアピン質量保存則で同時計算</small>
+        </button>
+        <button type="button" class="showcase-card" data-showcase-id="showcase_reverse_driver_vs_shadow">
+          <span class="showcase-kicker">現象 3 · 多ファミリー逆推定 (FWL)</span>
+          <strong>miR-15/16 活性化と重複 miR-503 シャドウ偽陽性の同時逆推定による条件付き分離</strong>
+          <small>単独濃縮検定では両方強有意になる90%重複ファミリーから、フルランク同時逆推定で真のドライバーのみを特定</small>
+        </button>
+        <button type="button" class="showcase-card" data-showcase-id="showcase_saturation_and_apa_flip">
+          <span class="showcase-kicker">現象 4 · 用量相転移×治療窓</span>
+          <strong>miR-155 Mimic 用量曲線 (5%–50%) における直接抑制プラトーと脱抑制毒性相転移</strong>
+          <small>低用量(10–15%)での特異的直接抑制と高用量(50%)でのHMGA2脱抑制立ち上がりから至適治療窓を特定</small>
+        </button>
+      </div>
+    </section>
+
+    <main class="workspace">
+      <div id="messages" class="messages workspace-messages" aria-live="polite"></div>
+
+      <section class="input-panel" aria-labelledby="input-title">
+        <div class="section-heading compact-heading">
+          <div>
+            <h2 id="input-title">基準状態 (Data A) の入力</h2>
+            <p class="workflow-lead" id="workflowLead">
+              細胞背景の small RNA-seq（必須）と対照 RNA-seq（任意）から基準プロファイルを構築し、続けて摂動予測へ進みます。
+            </p>
+          </div>
+          <span id="availability" class="availability-badge"></span>
+        </div>
+
+        <form id="analysisForm">
+          <div class="form-grid sample-context-grid">
+            <label>
+              <span>組織 / 細胞系列</span>
+              <select id="tissue" name="tissue" required></select>
+            </label>
+
+            <label>
+              <span>状態</span>
+              <select id="condition" name="condition" required>
+                <option value="normal">Normal</option>
+                <option value="cancer">Cancer</option>
+              </select>
+            </label>
+
+            <label class="expert-only full-span">
+              <span>miRNA測定プラットフォーム</span>
+              <select id="inputType" name="inputType">
+                <option value="ngs">NGS counts (Small RNA-seq / FASTQ)</option>
+                <option value="microarray">Microarray signal</option>
+                <option value="ago2_ip">AGO2-IP / RIP-seq (ガイド間AGO2装填組成を測定・細胞内絶対装填率は別途指定可)</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="upload-pair-grid">
+            <label class="dropzone-card" id="mirnaDropzone" for="fileInput">
+              <div class="dropzone-header">
+                <span class="dropzone-icon" aria-hidden="true">↑</span>
+                <div>
+                  <strong>miRNA プロファイル（必須）</strong>
+                  <small>CSV, TSV, FASTA, FASTQ, .gz, .zip</small>
+                </div>
+                <span class="file-picker-pill">ファイルを選択</span>
+              </div>
+              <input id="fileInput" class="sr-only-file" type="file" accept=".csv,.tsv,.txt,.fa,.fasta,.fna,.fastq,.fq,.gz,.zip" />
+              <div class="dropzone-status" id="mirnaFileBadge">未選択（デモまたは下の貼り付けも可）</div>
+            </label>
+
+            <label class="dropzone-card secondary-dropzone" id="baselineDropzone" for="baselineRnaFile">
+              <div class="dropzone-header">
+                <span class="dropzone-icon" aria-hidden="true">⊕</span>
+                <div>
+                  <strong>対照 Control RNA-seq（任意）</strong>
+                  <small>Gene Symbol + TPM / FPKM / counts+length</small>
+                </div>
+                <span class="file-picker-pill">ファイルを選択</span>
+              </div>
+              <input id="baselineRnaFile" class="sr-only-file" type="file" accept=".csv,.tsv,.txt,.gz" />
+              <div class="dropzone-status" id="baselineFileBadge">未指定：選択組織のHPA参照を使用</div>
+            </label>
+          </div>
+
+          <div class="form-grid compact-top-gap" id="baselineColumnConfig" hidden>
+            <label>
+              <span>対照 RNA-seq 入力単位</span>
+              <select id="baselineInputUnit">
+                <option value="auto" selected>自動判定 (TPM &gt; FPKM &gt; counts+length)</option>
+                <option value="tpm">TPM (転写産物長補正済モル比)</option>
+                <option value="fpkm">FPKM / RPKM (TPMへ変換)</option>
+                <option value="counts">Raw counts (effective_length列必須)</option>
+                <option value="cpm">CPM / RPM (長補正なし近似)</option>
+              </select>
+            </label>
+            <label>
+              <span>値カラム選択 (複数候補時)</span>
+              <select id="baselineValueColumn">
+                <option value="">自動 (モル濃度単位優先)</option>
+              </select>
+            </label>
+            <label class="full-span" id="baselineLengthWrap" hidden>
+              <span>有効遺伝子長カラム (counts→TPM変換用)</span>
+              <select id="baselineLengthColumn">
+                <option value="">自動 (effective_length / length)</option>
+              </select>
+            </label>
+          </div>
+
+          <label class="server-path-row" id="serverPathRow" hidden>
+            <span>サーバ上ファイルパス</span>
+            <input id="serverFilePath" type="text" placeholder="/path/to/sample.fastq" />
+          </label>
+
+          <div class="compact-drawers-row">
+            <details class="paste-drawer" id="pasteDrawer">
+              <summary>miRNA表をテキストで貼り付け</summary>
+              <label class="text-input">
+                <span class="sr-only">貼り付け入力</span>
+                <textarea id="pastedText" rows="3" spellcheck="false" placeholder="miRNA,expression&#10;hsa-let-7a-5p,1200&#10;hsa-miR-21-5p,850"></textarea>
+              </label>
+            </details>
+
+            <details class="paste-drawer" id="utrExtraDataDrawer">
+              <summary>追加データ（3′UTRアイソフォーム・部位有効率）</summary>
+              <div class="drawer-stack">
+                <p class="field-hint">
+                  APA短鎖化（tandem_apa）または代替最終エクソン（ale）の転写産物構成・部位別有効率を任意で指定できます。
+                </p>
+                <label class="text-input">
+                  <span>3′UTRアイソフォーム構成表 (Gene_Symbol, transcript_id, utr_length, usage_fraction, isoform_type)</span>
+                  <textarea
+                    id="utrIsoformProfilesText"
+                    rows="3"
+                    spellcheck="false"
+                    placeholder="Gene_Symbol,transcript_id,utr_length,usage_fraction,isoform_type&#10;HMGA2,ENST00000403681.5,850,0.75,tandem_apa&#10;HMGA2,ENST00000403681.5,3100,0.25,tandem_apa"
+                  ></textarea>
+                </label>
+                <label class="text-input">
+                  <span>部位別3′UTR有効率 (2〜5列: Gene_Symbol, [transcript_id,] utr_start, utr_end, effective_ratio)</span>
+                  <textarea
+                    id="siteIsoformRatiosText"
+                    rows="2"
+                    spellcheck="false"
+                    placeholder="Gene_Symbol,transcript_id,utr_start,utr_end,effective_ratio&#10;HMGA2,ENST00000403681.5,120,127,1.0"
+                  ></textarea>
+                </label>
+                <label class="text-input">
+                  <span>3′UTR 配列データ (任意・FASTA `&gt;GENE|ENST...` または CSV `Gene_Symbol,transcript_id,sequence` — Step 2 へ自動継承)</span>
+                  <textarea
+                    id="step1UtrSequencesText"
+                    rows="2"
+                    spellcheck="false"
+                    placeholder="&gt;HMGA2|ENST00000403681.5&#10;UUUCCAUAAGCUAUUUUGAUAAGCAUUU"
+                  ></textarea>
+                </label>
+              </div>
+            </details>
+          </div>
+
+          <div class="preset-selector-bar">
+            <label class="preset-select-label">
+              <span>計算条件プリセット（課題別選択・1クリック再現）</span>
+              <select id="presetProfileSelect" name="presetProfile">
+                <optgroup label="推奨課題別プリセット (v1.24.0)">
+                  <option value="upregulation_top20_loading_only" selected>急性上昇候補を20件選ぶ（装填競合のみ）</option>
+                  <option value="direct_repression_depletion_only">直接抑制候補を順位づける（標的結合減衰のみ）</option>
+                  <option value="paper_benchmark_v1_24_0">機構を統合解析する（v1.24.0 完全検証標準：2段階占有/効率監査＋創発的CVaR治療窓＋厳密APA ΔCt*証人）</option>
+                  <option value="paper_benchmark_v1_23_5">機構互換比較（v1.23.5 標準統合：正規化S1スポンジ＋部位型内KD直交S3＋出典階層S4＋S5 TF）</option>
+                  <option value="paper_benchmark_v1_23_4">機構互換比較（v1.23.4 サイドカー統合設定）</option>
+                  <option value="paper_benchmark_v1_23">機構互換比較（v1.23.3 単一ハミルトニアン35nt協同＋連成動力学＋低親和性CDSシンク）</option>
+                  <option value="discrete_stable_da">離散1:1安定マッチングを調べる（Stable DA）</option>
+                </optgroup>
+                <optgroup label="論文再現アーカイブ">
+                  <option value="paper_benchmark_v1_22_2">互換比較設定（v1.22.6 基準設定）</option>
+                </optgroup>
+                <option value="custom">カスタム設定</option>
+              </select>
+            </label>
+            <p class="field-hint preset-task-note" id="presetTaskGuidanceNote">
+              今回の外部4比較で、上昇上位20件の平均実測的中は装填競合のみ3.75件、完全モデル2.25件、較正線形基準2.50件です。2研究で対照を共有しています。急性miRNA導入後の間接上昇Top20抽出には「装填競合のみ」、導入miRNAによる直接抑制順位付けには「標的結合減衰のみ」、全機構の同時評価・比較対照には「完全機構モデル基準設定」または「離散Stable DA」を選択してください。
+            </p>
+          </div>
+
+          <div class="simple-engine-banner simple-only" id="calculationSummaryBanner">
+            <div>
+              <strong id="calculationSummaryTitle">計算設定（実効値）</strong>
+              <p id="calculationSummaryText">計算モデル: 装填競合のみ · 12,000 : 250,000分子</p>
+            </div>
+            <button type="button" class="link-button" id="openExpertInlineBtn">詳細設定を開く</button>
+          </div>
+
+          <fieldset class="form-group expert-only" id="expertModelFieldset">
+            <legend>計算設定（選択モデルで有効な項目のみ表示）</legend>
+            <div class="form-grid">
+              <label class="full-span">
+                <span>計算モデル（競合機構の選択）</span>
+                <select id="matchingMode" name="matchingMode">
+                  <option value="stable_da">Stable DA (1:1離散安定マッチング)</option>
+                  <option value="continuous_langmuir">Continuous Langmuir (連続平衡: 装填競合ON・標的結合減衰ON)</option>
+                  <option value="loading_competition_only" selected>装填競合のみ (連続平衡: 装填競合ON・標的結合減衰OFF)</option>
+                  <option value="target_depletion_only">標的結合減衰のみ (連続平衡: 装填競合OFF・標的結合減衰ON)</option>
+                  <option value="no_competition">No Competition (非競合対照: 装填競合OFF・標的結合減衰OFF)</option>
+                  <option value="greedy">Greedy rank (順位貪欲法)</option>
+                </select>
+              </label>
+
+              <p class="field-hint full-span" id="continuousModelNote" hidden>
+                ※連続平衡ソルバーではガイド別生化学KDと転写産物別残存率の線形合算（biochemical_kd_transcript_linear_survival）が自動適用され、離散モデル専用のβ・Hill・プール離散化方式は非適用です。未測定時の細胞内AGO2装填事前比率は85%であり、AGO2-IP組成データと細胞内絶対装填率（observedCellularAgo2OccupancyFraction）は厳密に分離されます。
+              </p>
+
+              <label id="siteOverlapWrap" hidden>
+                <span>3′UTR結合区間の多ファミリー競合</span>
+                <select id="siteOverlapMode" name="siteOverlapMode">
+                  <option value="competitive" selected>区間排他競合 (部分重複・立体障害考慮 / 標準)</option>
+                  <option value="exact_coordinate_only">完全一致座標のみ競合 (比較対照)</option>
+                  <option value="independent">独立占有 (比較対照)</option>
+                </select>
+              </label>
+
+              <label id="continuousSurvivalFormulaWrap" hidden>
+                <span>転写産物残存率式 (連続モデル対立仮説)</span>
+                <select id="continuousSurvivalFormula" name="continuousSurvivalFormula">
+                  <option value="additive_log_efficacy" selected>経験的対数加法式 2^{-min(4.5, Σ e_s θ_s)} (標準)</option>
+                  <option value="steady_state_kinetic_rate">一次分解定常速度式 1 / (1 + Σ (2^{e_s} − 1) θ_s) (初期mRNA固定)</option>
+                  <option value="coupled_steady_state_kinetic">連成定常速度式 m_g = m_g^{(0)} S_g(θ) (標的濃度更新・質量保存)</option>
+                  <option value="multiplicative_destabilization">排他分配関数・乗法不安定化式 E_S[Π_{r∈S}(1 - α_r)] (比較対照)</option>
+                </select>
+              </label>
+
+              <label id="postBindingEfficacyModeWrap" hidden>
+                <span>結合後の分解効率 e_s 仮定 (親和性 vs 分解の分離対照)</span>
+                <select id="postBindingEfficacyMode" name="postBindingEfficacyMode">
+                  <option value="context_scaled" selected>Context++連動効率 (標準)</option>
+                  <option value="pure_context_orthogonal">KD直交化・純粋局所UTR文脈効率 (v1.23.4 二重計上排除)</option>
+                  <option value="uniform_constant">一定結合後効率 e_0 = 0.55 (親和性単独対照)</option>
+                </select>
+              </label>
+
+              <label id="closeSiteInteractionWrap" hidden>
+                <span>同一転写産物内の近接部位距離則</span>
+                <select id="closeSiteInteractionMode" name="closeSiteInteractionMode">
+                  <option value="none" selected>Seed重複のみ排他 (標準 · gap=0 nt)</option>
+                  <option value="boltzmann_cooperative_13nt">1D Boltzmann転送行列 (13-nt AGO2排他＋8–35 nt TNRC6協同 · v1.23推奨)</option>
+                  <option value="ago2_footprint_steric">AGO2立体排他フットプリント (gap ≤ 8 nt 排他)</option>
+                  <option value="proximate_cooperative">近接協同 + 極近接排他 (8–35 nt 協同増強 / ≤ 6 nt 排他)</option>
+                </select>
+              </label>
+
+              <label>
+                <span>AGO2稼働miRNA割合</span>
+                <select id="activeMirnaFraction" name="activeMirnaFraction">
+                  <option value="0.1">10%</option>
+                  <option value="0.2">20%</option>
+                  <option value="0.25">25%</option>
+                  <option value="0.3">30%</option>
+                  <option value="0.4">40%</option>
+                  <option value="0.5" selected>50%</option>
+                  <option value="0.6">60%</option>
+                  <option value="0.7">70%</option>
+                  <option value="0.75">75%</option>
+                  <option value="0.8">80%</option>
+                  <option value="0.85">85% (生理的AGO2装填既定事前値)</option>
+                  <option value="0.9">90%</option>
+                  <option value="0.92">92% (高飽和がん細胞ショーケース設定)</option>
+                  <option value="0.95">95%</option>
+                  <option value="1">100% (未実測時は実効85%事前上限)</option>
+                </select>
+              </label>
+
+              <label class="expert-only">
+                <span>空AGO2分解速度比 τ (Smibert/Elkayam Apo-AGO2 Turnover)</span>
+                <select id="apoAgo2TurnoverRatio" name="apoAgo2TurnoverRatio">
+                  <option value="1.0" selected>τ = 1.0 (基準対称設定)</option>
+                  <option value="2.5">τ = 2.5 (生理的Apo-AGO2速分解 · v1.23推奨)</option>
+                  <option value="4.0">τ = 4.0 (高ターンオーバー上限)</option>
+                </select>
+              </label>
+
+              <label class="expert-only" id="cdsDecoyDemandWrap" hidden>
+                <span>80Sリボソーム掃引CDSデコイシンク比率 (cdsDecoyDemandFraction)</span>
+                <input id="cdsDecoyDemandFraction" name="cdsDecoyDemandFraction" type="number" min="0" max="1" step="0.01" value="0" />
+              </label>
+
+              <label class="expert-only" id="nonconservedSpongeWrap" hidden>
+                <span>非保存3′UTR/lncRNAシードスポンジ補正率 (S1 サイドカー)</span>
+                <input id="nonconservedSeedSpongeFraction" name="nonconservedSeedSpongeFraction" type="number" min="0" max="1" step="0.01" value="0" />
+              </label>
+
+              <label class="expert-only" id="amplitudeCalibrationWrap" hidden>
+                <span>摂動振幅校正モード (amplitudeCalibrationMode)</span>
+                <select id="amplitudeCalibrationMode" name="amplitudeCalibrationMode">
+                  <option value="raw_biophysical" selected>未校正・物理生値 (raw_biophysical)</option>
+                  <option value="nested_cv_calibrated">合成天井遵守・ネストCV振幅校正 (v1.23推奨)</option>
+                </select>
+              </label>
+
+              <label class="expert-only">
+                <span>実測 細胞内AGO2絶対占有率 (任意 · 定量RIP/質量分析時のみ指定)</span>
+                <input id="observedCellularAgo2Occupancy" type="number" min="0.01" max="1" step="0.01" placeholder="未測定時は空欄 (AGO2-IP単独では仮定しない)" />
+              </label>
+
+              <label id="rankCouplingBetaWrap">
+                <span>親和性×分子順位 結合β (離散モード専用)</span>
+                <select id="rankCouplingBeta" name="rankCouplingBeta">
+                  <option value="1.5" selected>β = 1.5 (質量作用)</option>
+                  <option value="2.5">β = 2.5 (広域標的分配)</option>
+                  <option value="0.8">β = 0.8 (高親和性重視)</option>
+                  <option value="0">β = 0 (辞書式)</option>
+                </select>
+              </label>
+
+              <label id="repressionModeWrap">
+                <span>抑制率モデル (離散モード専用)</span>
+                <select id="repressionMode" name="repressionMode">
+                  <option value="cooperative" selected>協同的Hill (複数サイト協同)</option>
+                  <option value="variable">可変 (累積スコア依存)</option>
+                  <option value="fixed">固定 (1マッチ一律)</option>
+                </select>
+              </label>
+
+              <label>
+                <span>実効AGO2ローディング補正</span>
+                <select id="ago2LoadingMode" name="ago2LoadingMode">
+                  <option value="calibrated" selected>生化学較正 (5′末端塩基選好＋飽和圧縮 R^0.72)</option>
+                  <option value="5nt_linear">5′末端塩基選好のみ (飽和圧縮なし・R^1.0 分離対照)</option>
+                  <option value="linear">生リード比例 (無補正)</option>
+                </select>
+              </label>
+
+              <label id="ago2PoolModeWrap">
+                <span>AGO2活性プール離散構成方式</span>
+                <select id="ago2PoolMode" name="ago2PoolMode">
+                  <option value="proportional" selected>比例装填 + 1分子動的優先度</option>
+                  <option value="ranked_cutoff">上位カットオフ方式 (比較用)</option>
+                </select>
+              </label>
+
+              <label>
+                <span>最大抑制率 (α_max)</span>
+                <select id="repressionStrength" name="repressionStrength">
+                  <option value="0.9">90% (残存0.1)</option>
+                  <option value="0.8" selected>80% (残存0.2)</option>
+                  <option value="0.7">70% (残存0.3)</option>
+                  <option value="0.6">60% (残存0.4)</option>
+                  <option value="0.5">50% (残存0.5)</option>
+                  <option value="0.2">20% (残存0.8)</option>
+                </select>
+              </label>
+
+              <label>
+                <span>miRNA仮想分子数</span>
+                <input id="maxMirna" name="maxMirna" type="number" min="100" step="100" value="12000" />
+              </label>
+
+              <label>
+                <span>mRNA離散化解像度 (仮想分子数)</span>
+                <input id="maxMrna" name="maxMrna" type="number" min="1000" step="1000" value="250000" />
+              </label>
+
+              <label>
+                <span>miRNA:mRNA 量比 ρ (任意)</span>
+                <input id="stoichiometryRatio" name="stoichiometryRatio" type="number" min="0.001" max="10" step="0.001" placeholder="空欄時は分子数比 (例: 0.048)" />
+              </label>
+
+              <label>
+                <span>乱数seed (空欄で整列IDハッシュ固定)</span>
+                <input id="randomSeed" name="randomSeed" type="number" min="1" step="1" placeholder="auto (order-invariant)" />
+              </label>
+            </div>
+          </fieldset>
+
+          <label class="data-use-acknowledgement">
+            <input id="dataUseAcknowledged" type="checkbox" required />
+            <span>
+              I confirm that I am authorized to analyze this input and that it contains no
+              patient-identifiable, controlled-access, or confidential data prohibited from this service.
+            </span>
+          </label>
+
+          <div class="actions">
+            <button class="primary-button full-cta" type="submit">
+              <span aria-hidden="true">▶</span>
+              <span>基準プロファイル (Data A) 解析開始</span>
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <section class="result-panel" id="resultPanel" aria-labelledby="result-title">
+        <div class="section-heading compact-heading">
+          <div>
+            <h2 id="result-title">解析条件と検証候補</h2>
+          </div>
+          <div class="muted" id="jobMeta">基準解析 未実行</div>
+        </div>
+
+        <div class="analysis-stamp" id="analysisStamp" aria-label="解析条件の記録"></div>
+        <div class="metric-grid" id="metrics"></div>
+        <div class="downloads" id="downloads"></div>
+
+        <div class="option-panel" id="optionPanel" hidden>
+          <div class="studio-header-row">
+            <span class="studio-active-label" id="activeWorkflowHeading">摂動を予測</span>
+            <span class="studio-job-tag" id="optionMeta">Data A ready</span>
+          </div>
+
+          <form id="mirnaOptionForm" class="option-form workflow-pane" data-pane="forward">
+            <div class="target-selector-bar">
+              <label class="search-box">
+                <span>miRNA 検索</span>
+                <input id="optionMirnaFilter" type="search" placeholder="例: let-7a, miR-21, miR-125b" />
+              </label>
+              <label class="mirna-select-box">
+                <span>操作対象 miRNA</span>
+                <select id="optionMirna" required></select>
+              </label>
+            </div>
+
+            <div class="modality-cards-label">実験条件プリセット</div>
+            <div class="modality-card-grid" id="modalityCardGrid" role="group" aria-label="実験モダリティ選択">
+              <button type="button" class="modality-card active" data-effect="mimic_35pct">
+                <strong>Synthetic Mimic</strong>
+                <span>投入重みシェア35% · 急性条件</span>
+              </button>
+              <button type="button" class="modality-card" data-effect="crispr_ko">
+                <strong>単一ローカス CRISPR KO</strong>
+                <span>当該ローカス欠失 · 重複座位按分</span>
+              </button>
+              <button type="button" class="modality-card" data-effect="lna_antagomir">
+                <strong>LNA-ASO 阻害</strong>
+                <span>同一Seedファミリー98%阻害</span>
+              </button>
+              <button type="button" class="modality-card" data-effect="lentiviral_oe">
+                <strong>Lentiviral 安定発現</strong>
+                <span>投入重みシェア12% · 探索的TF層</span>
+              </button>
+              <button type="button" class="modality-card" data-effect="tough_decoy">
+                <strong>Tough Decoy</strong>
+                <span>長期95%阻害 · 探索的TF層</span>
+              </button>
+              <button type="button" class="modality-card" data-effect="cluster_ko">
+                <strong>Genomic Cluster KO</strong>
+                <span>同一染色体クラスター一括欠失</span>
+              </button>
+            </div>
+
+            <div class="form-grid compact-top-gap">
+              <label>
+                <span>詳細プリセット・重みシェア / 倍率</span>
+                <select id="optionEffect">
+                  <optgroup label="ウェット実験モダリティ再現 (3段階摂動分離)">
+                    <option value="mimic_35pct" selected>Synthetic Mimic 標準条件 (Stage 2: AGO2装填シェア35%・急性＋5–50%安定性診断)</option>
+                    <option value="lentiviral_oe">Lentiviral / Pol III 安定発現 (Stage 2: 装填シェア12% + 探索的TF伝播)</option>
+                    <option value="crispr_ko">単一遺伝子座 CRISPR Indel KO (Stage 1: 総成熟miRNA欠失・重複座位按分)</option>
+                    <option value="crispr_all_loci_ko">重複全遺伝子座 一括CRISPR KO (Stage 1: 全コード座位同時欠失)</option>
+                    <option value="lna_antagomir">LNA-ASO / 結合阻害 anti-miR (Stage 3: AGO2装填保持・標的認識98%立体阻害)</option>
+                    <option value="tough_decoy">Tough Decoy / Sponge 競合捕捉 (Stage 3: AGO2装填保持・標的認識95%競合捕捉)</option>
+                    <option value="antagomir_degradation">TDMD / RNase-H ガイド分解阻害 (Stage 2: 装填ガイド分解＋AGO2枠解放)</option>
+                    <option value="cluster_ko">ポリシストロニック・クラスター一括 CRISPR KO (Stage 1 + 探索的TF伝播)</option>
+                    <option value="cluster_oe">ポリシストロニック・クラスター共発現 (Stage 2: 計20%装填シェア)</option>
+                  </optgroup>
+                  <optgroup label="外因性Mimic・重みシェア別 (5%–50%)">
+                    <option value="mimic_5pct">外因性Mimic 重みシェア 5%</option>
+                    <option value="mimic_10pct">外因性Mimic 重みシェア 10%</option>
+                    <option value="mimic_15pct">外因性Mimic 重みシェア 15%</option>
+                    <option value="mimic_25pct">外因性Mimic 重みシェア 25%</option>
+                    <option value="mimic_50pct">外因性Mimic 重みシェア 50%</option>
+                  </optgroup>
+                  <optgroup label="倍率指定プリセット">
+                    <option value="up_10x">上昇 ×10</option>
+                    <option value="up_100x">上昇 ×100</option>
+                    <option value="up_1000x">上昇 ×1000</option>
+                    <option value="down_0_1x">低下 ×1/10</option>
+                    <option value="down_0_01x">低下 ×1/100</option>
+                    <option value="down_0_001x">低下 ×1/1000</option>
+                    <option value="down_ko">低下 ×0 [KO]</option>
+                  </optgroup>
+                </select>
+              </label>
+
+              <label id="optionLocusWrap" hidden>
+                <span>CRISPR 欠失対象・前駆体遺伝子座</span>
+                <select id="optionLocus"></select>
+              </label>
+
+              <label id="optionLocusShareModeWrap" hidden>
+                <span>重複遺伝子座の寄与率推定方式</span>
+                <select id="optionLocusShareMode">
+                  <option value="auto" selected>反対鎖リード比から推定 (統計95%区間［t_{n-1}］＋両端含む感度グリッド検証)</option>
+                  <option value="uniform">遺伝子座間で均等按分</option>
+                  <option value="custom">寄与率を数値指定 (0〜1)</option>
+                </select>
+              </label>
+
+              <label id="optionLocusShareCustomWrap" hidden>
+                <span>欠失座位の寄与率 (0.0〜1.0)</span>
+                <input id="optionLocusShareCustom" type="number" min="0" max="1" step="0.01" value="0.5" />
+              </label>
+
+              <label class="expert-only">
+                <span>探索的 2次TFカスケード層 (Stage-2 TF Cascade)</span>
+                <select id="tfCascadeMode">
+                  <option value="auto" selected>自動 (Mimic急性=OFF / 慢性KO・安定発現=探索的ON)</option>
+                  <option value="chronic">ON: 慢性定常仮説 (η=0.28・探索用)</option>
+                  <option value="subacute">ON: 亜急性仮説 (η=0.12・探索用)</option>
+                  <option value="off">OFF: 1次AGO2直接・競合効果のみ (η=0)</option>
+                </select>
+              </label>
+              <label class="expert-only">
+                <span>測定時刻 (h, 空欄=定常状態 / 0=基準状態)</span>
+                <input id="assayDurationHours" type="number" min="0" step="any" placeholder="例: 6, 12, 24 (空欄=定常)" />
+              </label>
+              <label class="expert-only">
+                <span>用量反応曲線モダリティ (Dose-Response Modality)</span>
+                <select id="doseModalitySelect">
+                  <option value="mimic" selected>外因性 Mimic 装填スイープ (5%–50%)</option>
+                  <option value="inhibitor">AntagomiR / LNA-ASO 阻害スイープ (Hogan 2014)</option>
+                </select>
+              </label>
+            </div>
+
+            <label class="inline-check">
+              <input id="optionPerturbFamily" type="checkbox" />
+              <span>
+                同一TargetScan Seedファミリーを一括変動
+                <small id="optionFamilyHint" class="field-hint"></small>
+              </span>
+            </label>
+
+            <details class="paste-drawer compact-top-gap" id="postAgo2IpDrawer">
+              <summary>処置後実測 AGO2-IP / RIP-seq データ（任意・装填組成と細胞内絶対装填率を独立指定）</summary>
+              <div class="drawer-stack">
+                <p class="field-hint">
+                  処置後のAGO2装填実測値がある場合、ガイド間組成（測定分母内で正規化・深度不変）と細胞内AGO2絶対装填率を独立に渡せます。部分パネルではパネル外質量を未知区間として保持します。
+                </p>
+                <div class="form-grid">
+                  <label>
+                    <span>処置後試料ID (実測指定時は必須)</span>
+                    <input id="postAgo2IpSampleId" type="text" placeholder="例: GSM_POST_AGO2IP_REP1" />
+                  </label>
+                  <label>
+                    <span>反復数 (整数 ≥ 1)</span>
+                    <input id="postAgo2IpReplicateCount" type="number" min="1" step="1" value="1" />
+                  </label>
+                  <label>
+                    <span>複数列の集約区分</span>
+                    <select id="postAgo2IpReplicateAggregationMode">
+                      <option value="biological_replicates" selected>生物学的反復 (各列正規化後に等重み平均・深度不変)</option>
+                      <option value="technical_pool">同一試料の技術的プール (生リード合算)</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>測定分母の範囲</span>
+                    <select id="postAgo2IpDenominatorScope">
+                      <option value="all_sequenced_ago2_guides" selected>シーケンスされた全AGO2ガイド (正規化組成)</option>
+                      <option value="targeted_partial_panel">部分パネルのみ測定 (パネル外質量は未知区間)</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>実測 細胞内AGO2絶対装填率 (0.01〜1.0・任意)</span>
+                    <input id="postAgo2IpCellularOccupancy" type="number" min="0.01" max="1" step="0.01" placeholder="空欄時は基準設定または外部較正" />
+                  </label>
+                  <label>
+                    <span>操作ガイド最終総装填シェア (0〜1・スカラー指定時)</span>
+                    <input id="postAgo2IpPerturbedShare" type="number" min="0" max="1" step="0.001" placeholder="例: 0.40 (最終総和を固定)" />
+                  </label>
+                  <label>
+                    <span>部分パネル合計装填シェア (0〜1・部分パネル時任意)</span>
+                    <input id="postAgo2IpPanelShare" type="number" min="0" max="1" step="0.001" placeholder="空欄時は未知区間 [5%–95%]" />
+                  </label>
+                </div>
+                <label class="text-input">
+                  <span>処置後 AGO2-IP ガイドカウント表 (miRNA, reads — ファイル選択または貼り付け・深度10倍不変)</span>
+                  <input id="postAgo2IpCsvFile" class="inline-file-input" type="file" accept=".csv,.tsv,.txt" />
+                  <textarea
+                    id="postAgo2IpCsvText"
+                    rows="3"
+                    spellcheck="false"
+                    placeholder="miRNA,reads&#10;hsa-miR-125b-5p,400&#10;hsa-let-7a-5p,600"
+                  ></textarea>
+                </label>
+              </div>
+            </details>
+
+            <details class="paste-drawer compact-top-gap expert-only" id="perturbationExpertOverridesDrawer">
+              <summary>詳細反実仮想オーバーライド（部位別マスク・結合親和性 override・実測3段階用量校正・3′UTR配列）</summary>
+              <div class="drawer-stack">
+                <label class="text-input">
+                  <span>部位別CRISPR MRE欠失マスク maskedSiteKeys (1行1件: `mirna:GENE:start-end[:transcriptId]` または JSON配列)</span>
+                  <textarea
+                    id="maskedSiteKeysText"
+                    rows="2"
+                    spellcheck="false"
+                    placeholder="hsa-let-7a-5p:HMGA2:120-127:ENST00000403681.5"
+                  ></textarea>
+                </label>
+                <label class="text-input">
+                  <span>部位別結合親和性オーバーライド siteAffinityOverrides (JSON `{&quot;GENE|TX|owner|db_utr|start-end&quot;: ka_rel}` または CSV)</span>
+                  <textarea
+                    id="siteAffinityOverridesText"
+                    rows="2"
+                    spellcheck="false"
+                    placeholder="{&quot;HMGA2|ENST00000403681.5|guide:hsa-let-7a-5p|db_utr|120-127&quot;: 120.0}"
+                  ></textarea>
+                </label>
+                <label class="text-input">
+                  <span>Step 2 追加 3′UTR 配列データ (FASTA / CSV — 摂動予測・用量反応で共有)</span>
+                  <textarea
+                    id="pertUtrSequencesText"
+                    rows="2"
+                    spellcheck="false"
+                    placeholder="&gt;HMGA2|ENST00000403681.5&#10;UUUCCAUAAGCUAUUUUGAUAAGCAUUU"
+                  ></textarea>
+                </label>
+                <label class="text-input">
+                  <span>実測用量データ（JSON）。RNA応答の校正には集計法と標的遺伝子リスト（rnaTargetGenes）を指定してください。</span>
+                  <textarea
+                    id="empiricalDoseSeriesText"
+                    rows="2"
+                    spellcheck="false"
+                    placeholder="[{&quot;doseNm&quot;:1,&quot;pairedSampleId&quot;:&quot;D1&quot;,&quot;ago2LoadedSharePct&quot;:8.5,&quot;targetSiteOccupancy&quot;:0.14,&quot;directTargetMedianLog2FC&quot;:-0.22},{&quot;doseNm&quot;:5,&quot;pairedSampleId&quot;:&quot;D1&quot;,&quot;ago2LoadedSharePct&quot;:21.0,&quot;targetSiteOccupancy&quot;:0.32,&quot;directTargetMedianLog2FC&quot;:-0.45},{&quot;doseNm&quot;:20,&quot;pairedSampleId&quot;:&quot;D1&quot;,&quot;ago2LoadedSharePct&quot;:36.5,&quot;targetSiteOccupancy&quot;:0.51,&quot;directTargetMedianLog2FC&quot;:-0.68}]"
+                  ></textarea>
+                </label>
+              </div>
+            </details>
+
+            <details class="paste-drawer compact-top-gap" id="mediationDrawer">
+              <summary>細胞内特定経路の媒介検証 (Mediation Verification: MRE欠失 / ガイド欠失 / TF遮断レスキュー検定)</summary>
+              <div class="drawer-stack">
+                <p class="field-hint">
+                  選択中の摂動に対する特定遺伝子の反実仮想マスク変化量と、ウェット実験のMRE変異・クローンKOレスキュー結果（対応ペアまたは独立CRISPRクローンWelch検定・部分媒介25〜95%対応）を照合します。
+                </p>
+                <div class="form-grid">
+                  <label>
+                    <span>検証対象遺伝子 (targetGene)</span>
+                    <input id="mediationTargetGene" type="text" placeholder="例: HMGA2, CCND1" />
+                  </label>
+                  <label>
+                    <span>候補媒介因子 / 部位キー (candidateMediator)</span>
+                    <input id="mediationCandidateMediator" type="text" placeholder="例: hsa-let-7a-5p または hsa-let-7a-5p:HMGA2:120-127" />
+                  </label>
+                  <label class="full-span">
+                    <span>媒介経路タイプ</span>
+                    <select id="mediationPathwayType">
+                      <option value="endogenous_mirna_derepression" selected>内因性miRNA競合脱抑制 / 特定MRE部位 (maskedTargetMirnas / maskedSiteKeys)</option>
+                      <option value="tf_cascade">2次転写因子カスケード (zero_tf 反実仮想)</option>
+                    </select>
+                  </label>
+                </div>
+                <label class="text-input">
+                  <span>実験レスキューデータ experimentalBlindedEvidence (任意・JSON: 未指定時はモデル内媒介寄与のみ算出)</span>
+                  <textarea
+                    id="mediationEvidenceJson"
+                    rows="3"
+                    spellcheck="false"
+                    placeholder="{&quot;targetGene&quot;:&quot;HMGA2&quot;,&quot;perturbedMirna&quot;:&quot;hsa-miR-125b-5p&quot;,&quot;mediatorGuides&quot;:[&quot;hsa-let-7a-5p&quot;],&quot;intactEffectLog2FC&quot;:0.42,&quot;intactEffectSeLog2FC&quot;:0.06,&quot;mediatorDeletionEffectLog2FC&quot;:0.04,&quot;mediatorDeletionSeLog2FC&quot;:0.05,&quot;restoredEffectLog2FC&quot;:0.39,&quot;restoredEffectSeLog2FC&quot;:0.06,&quot;unrelatedControlEffectLog2FC&quot;:0.40,&quot;unrelatedControlSeLog2FC&quot;:0.06,&quot;deletionContrastSeLog2FC&quot;:0.05,&quot;restorationContrastSeLog2FC&quot;:0.05,&quot;independentBiologicalUnits&quot;:4,&quot;residualDf&quot;:3,&quot;designPairing&quot;:&quot;paired&quot;}"
+                  ></textarea>
+                </label>
+                <div class="option-button-row">
+                  <button class="ghost-button option-button" id="mediationVerifyButton" type="button">
+                    <span>特定媒介経路を検証</span>
+                  </button>
+                </div>
+              </div>
+            </details>
+
+            <div class="option-button-row">
+              <button class="primary-button option-cta" type="submit">
+                <span aria-hidden="true">↻</span>
+                <span>摂動予測を実行</span>
+              </button>
+              <button class="ghost-button option-button" id="doseResponseButton" type="button">
+                <span>Mimic用量反応曲線 (5%–50%)</span>
+              </button>
+              <button class="ghost-button option-button" id="stoichiometryButton" type="button">
+                <span>量比感度 &amp; 解像度収束検証</span>
+              </button>
+            </div>
+          </form>
+
+          <form id="reverseMirageForm" class="option-form workflow-pane" data-pane="reverse" hidden>
+            <div class="pane-intro">
+              <h3>発現変化からの候補 Seed Family 推定 (Reverse MiRAGE)</h3>
+              <p class="field-hint">
+                3′UTR標的密度・基準発現量を共変量除去し、収録219シードファミリー×上下2方向（438仮説）の整合度を評価します。有限標本Student-t検定・多ファミリー条件付きデコンボリューションq値と、反復デザインで交換可能な一意割当に基づく経験的置換p/q値を分離して出力します。
+              </p>
+            </div>
+
+            <div class="reverse-mode-selector" role="group" aria-label="逆推定の入力形式">
+              <button type="button" class="reverse-mode-btn active" data-reverse-mode="expression_table">
+                発現表（単一処置後表）
+              </button>
+              <button type="button" class="reverse-mode-btn" data-reverse-mode="effect_table">
+                差次発現表（log2FC + SE）
+              </button>
+              <button type="button" class="reverse-mode-btn" data-reverse-mode="replicate_matrix">
+                反復あり（試料行列 + デザイン表）
+              </button>
+            </div>
+            <input type="hidden" id="reverseInputMode" value="expression_table" />
+
+            <div class="reverse-format-guide" id="reverseFormatGuide">
+              <strong>必要列（発現表）:</strong> <code>Gene_Symbol, TPM</code>（または FPKM / counts+effective_length）。明示的な <code>0</code> 行は完全抑制として保持し、表に未記載の遺伝子と区別します。
+            </div>
+
+            <div id="reverseExpressionPane">
+              <label class="dropzone-card secondary-dropzone" id="observedDropzone" for="observedRnaFile">
+                <div class="dropzone-header">
+                  <span class="dropzone-icon" aria-hidden="true">↑</span>
+                  <div>
+                    <strong>処置後 / 疾患群 RNA-seq ファイル</strong>
+                    <small>Gene Symbol, TPM 形式 (CSV / TSV / TXT / .gz · 明示的 0 行保持)</small>
+                  </div>
+                  <span class="file-picker-pill">ファイルを選択</span>
+                </div>
+                <input id="observedRnaFile" class="sr-only-file" type="file" accept=".csv,.tsv,.txt,.gz" />
+                <div class="dropzone-status" id="observedFileBadge">未選択（下のテキスト貼り付けも利用可能）</div>
+              </label>
+              <div class="form-grid compact-top-gap" id="observedColumnConfig" hidden>
+                <label>
+                  <span>実測 RNA-seq 入力単位</span>
+                  <select id="observedInputUnit">
+                    <option value="auto" selected>自動判定 (TPM &gt; FPKM &gt; counts+length)</option>
+                    <option value="tpm">TPM</option>
+                    <option value="fpkm">FPKM / RPKM</option>
+                    <option value="counts">Raw counts (effective_length列必須)</option>
+                    <option value="cpm">CPM / RPM</option>
+                  </select>
+                </label>
+                <label>
+                  <span>値カラム選択 (複数候補時)</span>
+                  <select id="observedValueColumn">
+                    <option value="">自動 (モル濃度単位優先)</option>
+                  </select>
+                </label>
+                <label class="full-span" id="observedLengthWrap" hidden>
+                  <span>有効遺伝子長カラム (counts→TPM変換用)</span>
+                  <select id="observedLengthColumn">
+                    <option value="">自動 (effective_length / length)</option>
+                  </select>
+                </label>
+              </div>
+              <label class="text-input">
+                <span>または処置後発現表を貼り付け</span>
+                <textarea id="observedRnaText" rows="4" spellcheck="false" placeholder="Gene_Symbol,TPM&#10;ZEB1,0&#10;HMGA2,4.1&#10;GAPDH,820.5"></textarea>
+              </label>
+            </div>
+
+            <div id="reverseEffectPane" hidden>
+              <label class="text-input">
+                <span>差次発現表 (Gene_Symbol, log2FC, SE［任意］) — ファイル選択または貼り付け</span>
+                <input id="observedEffectFile" class="inline-file-input" type="file" accept=".csv,.tsv,.txt" />
+                <textarea
+                  id="observedEffectText"
+                  rows="5"
+                  spellcheck="false"
+                  placeholder="Gene_Symbol,log2FC,SE&#10;ZEB1,-1.42,0.18&#10;HMGA2,-0.95,0.21&#10;GAPDH,0.02,0.08"
+                ></textarea>
+              </label>
+              <label>
+                <span>要約SE検定の仮定遺伝子間相関 ρ (0.00 / 0.01 / 0.05 感度比較を同時出力)</span>
+                <select id="reverseAssumedRho">
+                  <option value="0.01" selected>ρ = 0.01 (Wu &amp; Smyth CAMERA 既定値)</option>
+                  <option value="0.0">ρ = 0.00 (独立測定誤差仮定)</option>
+                  <option value="0.05">ρ = 0.05 (強共変動・保守的仮定)</option>
+                </select>
+              </label>
+            </div>
+
+            <div id="reverseReplicatePane" hidden>
+              <div class="form-grid">
+                <label class="full-span">
+                  <span>反復発現行列 (Gene_Symbol + 各試料列) — ファイル選択または貼り付け</span>
+                  <input id="replicateMatrixFile" class="inline-file-input" type="file" accept=".csv,.tsv,.txt" />
+                  <textarea
+                    id="replicateMatrixText"
+                    rows="5"
+                    spellcheck="false"
+                    placeholder="Gene_Symbol,Ctrl_p1,Ctrl_p3,Ctrl_p4,KO_A_p1,KO_A_p3,KO_A_p4&#10;ZEB1,12.4,11.8,13.1,28.5,26.9,30.2&#10;GAPDH,810,795,825,805,800,818"
+                  ></textarea>
+                </label>
+                <label class="full-span">
+                  <span>実験デザイン対応表 (sample, group［control/treatment］, donor［個体/独立系列］, biosample［独立処置試料］, batch［測定バッチ］)</span>
+                  <textarea
+                    id="replicateDesignText"
+                    rows="4"
+                    spellcheck="false"
+                    placeholder="sample,group,donor,biosample,batch&#10;D1_Ctrl_b1,control,donor1,D1_ctrl,batch1&#10;D2_Ctrl_b1,control,donor2,D2_ctrl,batch1&#10;D3_Ctrl_b1,control,donor3,D3_ctrl,batch1&#10;D1_Trt_b1,treatment,donor1,D1_trt,batch1&#10;D2_Trt_b1,treatment,donor2,D2_trt,batch1&#10;D3_Trt_b1,treatment,donor3,D3_trt,batch1"
+                  ></textarea>
+                </label>
+                <div id="replicateDesignLiveSummary" class="design-live-preview full-span" aria-live="polite">
+                  デザイン対応表を入力すると、実行前に独立ドナー数・処置試料数・測定件数・集団推論の可否を表示します。
+                </div>
+                <label>
+                  <span>推論対象の推定量 (Estimand: 何の平均効果を求めるか)</span>
+                  <select id="reverseEstimandMode">
+                    <option value="auto" selected>自動（donor指定時はドナー集団への等重み平均効果）</option>
+                    <option value="donor_population_mean">ドナー集団への平均効果（ドナー別処置差を等重み集計）</option>
+                    <option value="treated_biosample_mean">独立に処置した試料への効果（処置biosample数重み）</option>
+                  </select>
+                </label>
+                <label>
+                  <span>最大一意置換評価数 (ブロック/無作為化単位交換)</span>
+                  <input id="reversePermutations" type="number" min="0" max="2000" step="50" value="500" />
+                </label>
+              </div>
+            </div>
+
+            <div class="form-grid compact-top-gap">
+              <label>
+                <span>追加データ：標的スコア評価集合 (3′UTRアイソフォーム有効率との連動)</span>
+                <select id="reverseTargetScoreScope">
+                  <option value="auto" selected>試料別有効標的スコアを優先適用 (Step 1 追加データ連動)</option>
+                  <option value="reference_db_unadjusted">参照DB標準スコア全体で評価 (試料別利用率未補正)</option>
+                </select>
+              </label>
+              <label>
+                <span>摂動の時間軸スコープ (適用範囲明示)</span>
+                <select id="reversePerturbationTimeframe">
+                  <option value="unknown" selected>未指定・経過時間不明 (unknown_scope: 記述順位を出力・急性検証済みを仮定しない)</option>
+                  <option value="acute">急性摂動・一過性変動 (24–48h主要検証範囲: 単一ドライバー順位付け)</option>
+                  <option value="chronic">慢性KO・定常状態 (2次転写リモデリング支配域・注意表示)</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="option-button-row">
+              <button class="primary-button option-cta" type="submit">
+                <span>候補 Seed Family を推定</span>
+              </button>
+            </div>
+          </form>
+
+          <form id="isomirOptionForm" class="option-form workflow-pane" data-pane="isomir" hidden>
+            <div class="pane-intro">
+              <h3>同一前駆体 5′ isomiR 比較（シード再配線 &amp; 投入AGO2保存モデル）</h3>
+              <p class="field-hint">
+                同一前駆体アーム上の5′末端切断ずれ（±1〜3 nt）による g2–g8 シード変化と 5′末端塩基（U/A/C/G）由来AGO2装填変化を比較します。DB由来・配列スキャン・実測部位すべてで同一ガイドの総AGO2量を厳密に保存します。
+              </p>
+            </div>
+            <div class="form-grid">
+              <label>
+                <span>Canonical / 基準 miRNA</span>
+                <select id="originalMirna" required></select>
+              </label>
+              <label>
+                <span>比較対象 5′ isomiR A</span>
+                <select id="isomirA" required></select>
+              </label>
+              <label>
+                <span>5′ isomiR A 比率 (%)</span>
+                <select id="isomirAPercent"></select>
+              </label>
+              <label>
+                <span>第2の 5′ isomiR B (任意)</span>
+                <select id="isomirB"></select>
+              </label>
+              <label>
+                <span>5′ isomiR B 比率 (%)</span>
+                <select id="isomirBPercent"></select>
+              </label>
+              <label>
+                <span>候補結合部位の評価範囲</span>
+                <select id="isomirCandidateMode">
+                  <option value="db_plus_sequence_shifted" selected>参照DB予測 ＋ シード遷移 (3′UTR配列提供時は実配列走査を優先)</option>
+                  <option value="db_plus_utr_sequence_scan">参照DB予測 ＋ 実3′UTR配列走査必須 (未収録isomiR・保持6mer/新生8mer確定)</option>
+                  <option value="utr_sequence_scan">実3′UTR配列走査専用 (対象ガイドのDB部位を入力配列走査で置換)</option>
+                  <option value="db_plus_experimental">参照DB予測 ＋ 配列走査/遷移 ＋ 実測結合部位</option>
+                  <option value="db_only">参照DB保存予測のみ</option>
+                </select>
+              </label>
+            </div>
+            <p class="field-hint" id="isomirAlignmentHint"></p>
+
+            <details class="paste-drawer compact-top-gap" id="isomirExtraDataDrawer">
+              <summary>追加データ（実験mimic配列の5′末端指定・実測CLIP結合部位）</summary>
+              <div class="drawer-stack">
+                <p class="field-hint">
+                  外部実験で使用したmimicの5′第1塩基が参照DB配列と異なる場合（例: miR-411延長mimic 5′-A vs DB 5′-G）、全長成熟配列を指定してAGO2装填係数と対応関係を記録できます。また同一遺伝子上の複数CLIP座標は順序不変で保持されます。
+                </p>
+                <div class="form-grid">
+                  <label>
+                    <span>Canonical 実測/導入成熟配列 (任意・g2–g8 seed一致必須)</span>
+                    <input id="originalSequenceInput" type="text" spellcheck="false" placeholder="空欄時は参照DB配列を使用" />
+                  </label>
+                  <label>
+                    <span>5′ isomiR A 実測/導入成熟配列 (任意・例: AUAGUAGACCGUAUAGCGUACG)</span>
+                    <input id="isomirASequenceInput" type="text" spellcheck="false" placeholder="空欄時は参照DB配列を使用" />
+                  </label>
+                </div>
+                <label class="text-input">
+                  <span>3′UTR 配列データ (FASTA `>GENE|ENST...` または CSV `Gene_Symbol,transcript_id,sequence` — 保持6merと新生8mer/7mer座標を実走査)</span>
+                  <textarea
+                    id="utrSequencesText"
+                    rows="3"
+                    spellcheck="false"
+                    placeholder=">TARGET_GENE|ENST000001&#10;UUUCCAUAAGCUAUUUUGAUAAGCAUUU"
+                  ></textarea>
+                </label>
+                <label class="text-input">
+                  <span>実測結合部位表 (mirna, Gene_Symbol, utr_start, utr_end, chimera_reads［結合証拠量・深度不変親和性］, site_type / ln_kd［任意］)</span>
+                  <textarea
+                    id="experimentalSitesText"
+                    rows="3"
+                    spellcheck="false"
+                    placeholder="mirna,Gene_Symbol,utr_start,utr_end,chimera_reads&#10;hsa-miR-411-5p.2,CPD,3834,3841,42"
+                  ></textarea>
+                </label>
+              </div>
+            </details>
+
+            <div class="option-button-row">
+              <button class="primary-button option-cta" type="submit">
+                <span aria-hidden="true">↻</span>
+                <span>5′ isomiR 比較を実行</span>
+              </button>
+            </div>
+          </form>
+
+          <div id="optionMessages" class="messages" aria-live="polite"></div>
+          <div class="downloads" id="optionDownloads"></div>
+
+          <div id="vizBentoGrid" class="viz-bento-grid" hidden></div>
+          <div id="validationDesignerPanel" class="validation-designer" hidden></div>
+
+          <div class="table-wrap option-table-wrap" id="optionTableWrap" hidden>
+            <table>
+              <caption>検証候補遺伝子一覧 (Data A vs Data B)</caption>
+              <thead>
+                <tr>
+                  <th>Gene Symbol / Transcript</th>
+                  <th>機構区分</th>
+                  <th>Data A TPM</th>
+                  <th>Data B TPM</th>
+                  <th>方向</th>
+                  <th>制御FC (Reg log2FC / 生TPM log2比)</th>
+                  <th>反実仮想5チャネル帰属 / 占有差 / 許容区間(UTR×親和性)</th>
+                </tr>
+              </thead>
+              <tbody id="optionGeneTable"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <details class="baseline-table-drawer" id="baselineTableDrawer">
+          <summary>基準状態 (Data A) 上位マッチ遺伝子一覧 (境界較正状態 Top 25)</summary>
+          <div class="table-wrap">
+            <table>
+              <caption>Top matched genes (Data A calibration)</caption>
+              <thead>
+                <tr>
+                  <th>Gene Symbol</th>
+                  <th>Data A TPM</th>
+                  <th>Matched-state TPM</th>
+                  <th>補正R</th>
+                  <th>Matched</th>
+                  <th>Virtual molecules</th>
+                  <th>Matched fraction</th>
+                </tr>
+              </thead>
+              <tbody id="geneTable">
+                <tr>
+                  <td colspan="7" class="empty">解析結果がここに表示されます</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </details>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <p>
+        If you use MiRAGE in your research, please cite: Hara, T. (2026).
+        <em>MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</em> (Version 1.23.5).
+        <a href="https://doi.org/10.5281/zenodo.21832889" target="_blank" rel="noopener noreferrer">MiRAGE プロジェクトの DOI</a>
+      </p>
+      <p>
+        MiRAGE uses
+        <a href="https://www.targetscan.org/vert_80/" target="_blank" rel="noopener noreferrer">TargetScanHuman 8.0</a>
+        miRNA&ndash;target predictions. Please cite the appropriate
+        <a href="https://www.targetscan.org/faqs.Release_8.html" target="_blank" rel="noopener noreferrer">TargetScan publication(s)</a>
+        when using results from this tool.
+      </p>
+      <p>
+        Tissue-specific mRNA expression data are derived from the
+        <a href="https://www.proteinatlas.org/" target="_blank" rel="noopener noreferrer">Human Protein Atlas</a>;
+        please follow its licence and citation guidance.
+      </p>
+      <p>MiRAGE source code is MIT-licensed; third-party reference data and user inputs are not covered by that licence.</p>
+      <p>
+        Research prototype: do not submit sensitive or controlled data. Read the
+        <a href="/data-use-notice.html">prototype data-use notice</a>.
+      </p>
+    </footer>
+
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>

@@ -10,8 +10,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DB = ROOT / "data" / "reference.sqlite"
-SCHEMA = ROOT / "sql" / "schema.sql"
-TISSUES = ROOT / "data" / "tissues.tsv"
+SCHEMA = (
+    (ROOT / "sql" / "schema.sql")
+    if (ROOT / "sql" / "schema.sql").is_file()
+    else (ROOT / "mirage_core" / "_resources" / "sql" / "schema.sql")
+)
+TISSUES = (
+    (ROOT / "data" / "tissues.tsv")
+    if (ROOT / "data" / "tissues.tsv").is_file()
+    else (ROOT / "mirage_core" / "_resources" / "data" / "tissues.tsv")
+)
 
 
 def name_key(value: str) -> str:

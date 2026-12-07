@@ -5,6 +5,11 @@ const state = {
   busy: false,
   optionBusy: false,
   currentJobId: null,
+  lastResult: null,
+  lastPerturbationResult: null,
+  jobBlobUrls: [],
+  designerBlobUrls: [],
+  showcaseBaselineRnaText: "",
   demoInput: null,
   inputMirnaSet: new Set(),
   complexity: "simple",
@@ -47,6 +52,15 @@ const els = {
   ago2PoolMode: document.querySelector("#ago2PoolMode"),
   maxMirna: document.querySelector("#maxMirna"),
   activeMirnaFraction: document.querySelector("#activeMirnaFraction"),
+  apoAgo2TurnoverRatio: document.querySelector("#apoAgo2TurnoverRatio"),
+  cdsDecoyDemandWrap: document.querySelector("#cdsDecoyDemandWrap"),
+  cdsDecoyDemandFraction: document.querySelector("#cdsDecoyDemandFraction"),
+  nonconservedSpongeWrap: document.querySelector("#nonconservedSpongeWrap"),
+  nonconservedSeedSpongeFraction: document.querySelector("#nonconservedSeedSpongeFraction"),
+  amplitudeCalibrationWrap: document.querySelector("#amplitudeCalibrationWrap"),
+  amplitudeCalibrationMode: document.querySelector("#amplitudeCalibrationMode"),
+  observedCellularAgo2Occupancy: document.querySelector("#observedCellularAgo2Occupancy"),
+  showcaseCardGrid: document.querySelector("#showcaseCardGrid"),
   repressionStrength: document.querySelector("#repressionStrength"),
   maxMrna: document.querySelector("#maxMrna"),
   stoichiometryRatio: document.querySelector("#stoichiometryRatio"),
@@ -94,6 +108,8 @@ const els = {
   optionLocusShareCustomWrap: document.querySelector("#optionLocusShareCustomWrap"),
   optionLocusShareCustom: document.querySelector("#optionLocusShareCustom"),
   tfCascadeMode: document.querySelector("#tfCascadeMode"),
+  assayDurationHours: document.querySelector("#assayDurationHours"),
+  doseModalitySelect: document.querySelector("#doseModalitySelect"),
   optionPerturbFamily: document.querySelector("#optionPerturbFamily"),
   optionFamilyHint: document.querySelector("#optionFamilyHint"),
   postAgo2IpDrawer: document.querySelector("#postAgo2IpDrawer"),
@@ -249,6 +265,7 @@ const ISOFORM_CANDIDATE_1_5X_STATUS_LABELS = {
   robustly_included_1_5x: "1.5×採用保証（全域で|log2FC|≥log2(1.5)）",
   robustly_excluded_1_5x: "1.5×非採用保証（全域で|log2FC|<log2(1.5)）",
   threshold_1_5x_flip_confirmed: "1.5×閾値跨ぎ確認済（許容構成間で採用反転）",
+  apa_assumption_dependent_1_5x: "未測定3′UTR短縮/APA構成比に依存（遠位部位消失時に1.5×未満；3′RACE/QuantSeq推奨）",
   affinity_assumption_dependent: "1.5×判定：結合親和性仮定に依存（親和性間で採用反転）",
   utr_share_assumption_dependent: "1.5×判定：3′UTR構成比仮定に依存（UTR構成間で採用反転）",
   joint_utr_and_affinity_assumption_dependent: "1.5×判定：UTR構成×結合親和性仮定に依存（採用反転）",
@@ -260,6 +277,7 @@ const ISOFORM_CANDIDATE_1_5X_STATUS_LABELS = {
 const ISOFORM_BOUND_SCOPE_LABELS = {
   explicit_gene_transcript_profile: "明示的遺伝子別転写産物プロファイル",
   exact_marginal_unique: "一意局所構成（共存自由度ゼロ）",
+  unmeasured_distal_apa_interval: "試料固有APA未測定（遠位部位保持率 [0, 1] 感度区間を併記）",
   exact_marginal_independent_of_other_genes: "他遺伝子の構成不確実性に非依存な厳密境界",
   conditional_single_gene_other_genes_fixed: "他遺伝子構成固定下の単一遺伝子条件付き境界",
 };
@@ -384,6 +402,9 @@ function syncModelControlVisibility() {
   if (els.continuousSurvivalFormulaWrap) els.continuousSurvivalFormulaWrap.hidden = !isCont;
   if (els.postBindingEfficacyModeWrap) els.postBindingEfficacyModeWrap.hidden = !isCont;
   if (els.closeSiteInteractionWrap) els.closeSiteInteractionWrap.hidden = !isCont;
+  if (els.cdsDecoyDemandWrap) els.cdsDecoyDemandWrap.hidden = !isCont;
+  if (els.nonconservedSpongeWrap) els.nonconservedSpongeWrap.hidden = !isCont;
+  if (els.amplitudeCalibrationWrap) els.amplitudeCalibrationWrap.hidden = !isCont;
   if (els.continuousModelNote) els.continuousModelNote.hidden = !isCont;
   if (els.rankCouplingBetaWrap) els.rankCouplingBetaWrap.hidden = isCont;
   if (els.repressionModeWrap) els.repressionModeWrap.hidden = isCont;
@@ -399,13 +420,44 @@ function detectCurrentPresetId() {
   const loadMode = els.ago2LoadingMode?.value || "calibrated";
   const poolMode = els.ago2PoolMode?.value || "proportional";
   const repStr = Number(els.repressionStrength?.value || 0.8);
+  const apoRatio = Number(els.apoAgo2TurnoverRatio?.value || 1.0);
   const stdCounts = mirMol === 12000 && mrnaMol === 250000 && (!stoichRaw || Math.abs(Number(stoichRaw) - 0.048) < 1e-6);
-  const stdPool = Math.abs(activeFrac - 0.5) < 1e-6 && loadMode === "calibrated" && poolMode === "proportional" && Math.abs(repStr - 0.8) < 1e-6;
+  const stdPool = Math.abs(activeFrac - 0.5) < 1e-6 && Math.abs(apoRatio - 1.0) < 1e-6 && loadMode === "calibrated" && poolMode === "proportional" && Math.abs(repStr - 0.8) < 1e-6;
+  const cdsFrac = Number(els.cdsDecoyDemandFraction?.value || 0);
+  const spongeFrac = Number(els.nonconservedSeedSpongeFraction?.value || 0);
+  const ampCalMode = els.amplitudeCalibrationMode?.value || "raw_biophysical";
   const isStdOverlap =
     (els.siteOverlapMode?.value || "competitive") === "competitive" &&
     (els.continuousSurvivalFormula?.value || "additive_log_efficacy") === "additive_log_efficacy" &&
     (els.postBindingEfficacyMode?.value || "context_scaled") === "context_scaled" &&
-    (els.closeSiteInteractionMode?.value || "none") === "none";
+    (els.closeSiteInteractionMode?.value || "none") === "none" &&
+    Math.abs(cdsFrac) < 1e-6 &&
+    Math.abs(spongeFrac) < 1e-6 &&
+    ampCalMode === "raw_biophysical";
+  const isV1234 =
+    (els.siteOverlapMode?.value || "competitive") === "competitive" &&
+    (els.continuousSurvivalFormula?.value || "additive_log_efficacy") === "coupled_steady_state_kinetic" &&
+    (els.postBindingEfficacyMode?.value || "context_scaled") === "pure_context_orthogonal" &&
+    (els.closeSiteInteractionMode?.value || "none") === "boltzmann_cooperative_13nt" &&
+    Math.abs(apoRatio - 2.5) < 1e-6 &&
+    Math.abs(cdsFrac - 0.30) < 1e-6 &&
+    Math.abs(spongeFrac - 0.25) < 1e-6 &&
+    ampCalMode === "nested_cv_calibrated";
+  if (modeVal === "continuous_langmuir" && stdCounts && Math.abs(activeFrac - 0.85) < 1e-6 && loadMode === "calibrated" && isV1234) {
+    return "paper_benchmark_v1_24_0";
+  }
+  const isV123 =
+    (els.siteOverlapMode?.value || "competitive") === "competitive" &&
+    (els.continuousSurvivalFormula?.value || "additive_log_efficacy") === "coupled_steady_state_kinetic" &&
+    (els.postBindingEfficacyMode?.value || "context_scaled") === "context_scaled" &&
+    (els.closeSiteInteractionMode?.value || "none") === "boltzmann_cooperative_13nt" &&
+    Math.abs(apoRatio - 2.5) < 1e-6 &&
+    Math.abs(cdsFrac - 0.30) < 1e-6 &&
+    Math.abs(spongeFrac) < 1e-6 &&
+    ampCalMode === "nested_cv_calibrated";
+  if (modeVal === "continuous_langmuir" && stdCounts && Math.abs(activeFrac - 0.85) < 1e-6 && loadMode === "calibrated" && isV123) {
+    return "paper_benchmark_v1_23";
+  }
   if (modeVal === "continuous_langmuir" && stdCounts && stdPool && isStdOverlap) {
     return "paper_benchmark_v1_22_2";
   }
@@ -430,12 +482,20 @@ function detectCurrentPresetId() {
 const PRESET_TASK_NOTES = {
   discrete_stable_da:
     "離散1:1安定マッチング設定：単一分子単位の対応関係・境界較正係数 R・占有上限を明示追跡する基本設定です。",
+  paper_benchmark_v1_24_0:
+    "v1.24.0 完全検証標準：2段階占有/効率分離監査＋創発的CVaR治療窓S(c)＋生存率空間APA ΔCt*証人＋2^3 Shapley細胞状態比較を統合した標準プリセットです。",
+  paper_benchmark_v1_23_5:
+    "v1.23.5 標準統合競合場：正規化S1シードスポンジ＋部位型内KD直交S3効率＋出典階層S4半減期＋S5符号付TFレギュロン＋時間連続緩和を統合した標準プリセットです。",
+  paper_benchmark_v1_23_4:
+    "v1.23.4 互換統合プリセット：S1/S3/S4/S5サイドカー統合設定です。",
+  paper_benchmark_v1_23:
+    "v1.23.3 統合生物物理モデル：13-nt AGO2立体排他＋8–35 nt TNRC6協同1D転送行列・連成定常mRNA動力学・低親和性リボソーム掃引CDSシンク・生理的Apo-AGO2分解(τ=2.5)・85%装填事前値を統合した推奨機構解析モードです。",
   paper_benchmark_v1_22_2:
-    "機構比較用の完全モデル。外部4比較で上位20候補中、実測1.5倍以上上昇は平均2.25件、低下は11.50件。",
+    "論文再現アーカイブ（v1.22.6 基準設定）：外部4比較で上位20候補中、実測1.5倍以上上昇は平均2.25件、低下は11.50件。",
   paper_benchmark_v1_22:
     "完全機構モデル基準設定 v1.22.0（旧暫定版）：装填競合・標的減衰・TF/UTR同時外包絡・多ファミリーFWLデコンボリューションを統合した比較基準です。",
   paper_benchmark_v2_0:
-    "完全機構モデル基準設定（互換エイリアス → v1.22.5）：装填競合・標的減衰を同時計算する機構分解対照基準です。",
+    "完全機構モデル基準設定（互換エイリアス → v1.22.6）：装填競合・標的減衰を同時計算する機構分解対照基準です。",
   paper_benchmark_v1_20:
     "完全機構モデル基準設定：パラログ隔離3′補償部位解決・AGO2装填競合・標的結合減衰・連続TF外包絡・多ファミリー同時デコンボリューション・対応ドナーLODO逆推定nM検証を評価する機構対照基準です（課題別の最良順位精度には下の課題別プリセットを選択してください）。",
   paper_benchmark_v1_19:
@@ -474,6 +534,44 @@ const PRESET_TASK_NOTES = {
 
 function applyPresetProfile(presetId) {
   if (
+    presetId === "paper_benchmark_v1_24_0" ||
+    presetId === "paper_benchmark_v1_23_5" ||
+    presetId === "paper_benchmark_v1_23_4"
+  ) {
+    if (els.matchingMode) els.matchingMode.value = "continuous_langmuir";
+    if (els.siteOverlapMode) els.siteOverlapMode.value = "competitive";
+    if (els.continuousSurvivalFormula) els.continuousSurvivalFormula.value = "coupled_steady_state_kinetic";
+    if (els.postBindingEfficacyMode) els.postBindingEfficacyMode.value = "pure_context_orthogonal";
+    if (els.closeSiteInteractionMode) els.closeSiteInteractionMode.value = "boltzmann_cooperative_13nt";
+    if (els.activeMirnaFraction) els.activeMirnaFraction.value = "0.85";
+    if (els.apoAgo2TurnoverRatio) els.apoAgo2TurnoverRatio.value = "2.5";
+    if (els.cdsDecoyDemandFraction) els.cdsDecoyDemandFraction.value = "0.30";
+    if (els.nonconservedSeedSpongeFraction) els.nonconservedSeedSpongeFraction.value = "0.25";
+    if (els.amplitudeCalibrationMode) els.amplitudeCalibrationMode.value = "nested_cv_calibrated";
+    if (els.ago2LoadingMode) els.ago2LoadingMode.value = "calibrated";
+    if (els.ago2PoolMode) els.ago2PoolMode.value = "proportional";
+    if (els.repressionStrength) els.repressionStrength.value = "0.8";
+    if (els.maxMirna) els.maxMirna.value = "12000";
+    if (els.maxMrna) els.maxMrna.value = "250000";
+    if (els.stoichiometryRatio) els.stoichiometryRatio.value = "";
+  } else if (presetId === "paper_benchmark_v1_23") {
+    if (els.matchingMode) els.matchingMode.value = "continuous_langmuir";
+    if (els.siteOverlapMode) els.siteOverlapMode.value = "competitive";
+    if (els.continuousSurvivalFormula) els.continuousSurvivalFormula.value = "coupled_steady_state_kinetic";
+    if (els.postBindingEfficacyMode) els.postBindingEfficacyMode.value = "context_scaled";
+    if (els.closeSiteInteractionMode) els.closeSiteInteractionMode.value = "boltzmann_cooperative_13nt";
+    if (els.activeMirnaFraction) els.activeMirnaFraction.value = "0.85";
+    if (els.apoAgo2TurnoverRatio) els.apoAgo2TurnoverRatio.value = "2.5";
+    if (els.cdsDecoyDemandFraction) els.cdsDecoyDemandFraction.value = "0.30";
+    if (els.nonconservedSeedSpongeFraction) els.nonconservedSeedSpongeFraction.value = "0";
+    if (els.amplitudeCalibrationMode) els.amplitudeCalibrationMode.value = "nested_cv_calibrated";
+    if (els.ago2LoadingMode) els.ago2LoadingMode.value = "calibrated";
+    if (els.ago2PoolMode) els.ago2PoolMode.value = "proportional";
+    if (els.repressionStrength) els.repressionStrength.value = "0.8";
+    if (els.maxMirna) els.maxMirna.value = "12000";
+    if (els.maxMrna) els.maxMrna.value = "250000";
+    if (els.stoichiometryRatio) els.stoichiometryRatio.value = "";
+  } else if (
     presetId === "paper_benchmark_v1_22_2" ||
     presetId === "paper_benchmark_v1_22" ||
     presetId === "paper_benchmark_v2_0" ||
@@ -501,6 +599,10 @@ function applyPresetProfile(presetId) {
     if (els.postBindingEfficacyMode) els.postBindingEfficacyMode.value = "context_scaled";
     if (els.closeSiteInteractionMode) els.closeSiteInteractionMode.value = "none";
     if (els.activeMirnaFraction) els.activeMirnaFraction.value = "0.5";
+    if (els.apoAgo2TurnoverRatio) els.apoAgo2TurnoverRatio.value = "1.0";
+    if (els.cdsDecoyDemandFraction) els.cdsDecoyDemandFraction.value = "0";
+    if (els.nonconservedSeedSpongeFraction) els.nonconservedSeedSpongeFraction.value = "0";
+    if (els.amplitudeCalibrationMode) els.amplitudeCalibrationMode.value = "raw_biophysical";
     if (els.ago2LoadingMode) els.ago2LoadingMode.value = "calibrated";
     if (els.ago2PoolMode) els.ago2PoolMode.value = "proportional";
     if (els.repressionStrength) els.repressionStrength.value = "0.8";
@@ -511,6 +613,10 @@ function applyPresetProfile(presetId) {
     if (els.matchingMode) els.matchingMode.value = "loading_competition_only";
     if (els.siteOverlapMode) els.siteOverlapMode.value = "competitive";
     if (els.activeMirnaFraction) els.activeMirnaFraction.value = "0.5";
+    if (els.apoAgo2TurnoverRatio) els.apoAgo2TurnoverRatio.value = "1.0";
+    if (els.cdsDecoyDemandFraction) els.cdsDecoyDemandFraction.value = "0";
+    if (els.nonconservedSeedSpongeFraction) els.nonconservedSeedSpongeFraction.value = "0";
+    if (els.amplitudeCalibrationMode) els.amplitudeCalibrationMode.value = "raw_biophysical";
     if (els.ago2LoadingMode) els.ago2LoadingMode.value = "calibrated";
     if (els.ago2PoolMode) els.ago2PoolMode.value = "proportional";
     if (els.repressionStrength) els.repressionStrength.value = "0.8";
@@ -521,6 +627,10 @@ function applyPresetProfile(presetId) {
     if (els.matchingMode) els.matchingMode.value = "target_depletion_only";
     if (els.siteOverlapMode) els.siteOverlapMode.value = "competitive";
     if (els.activeMirnaFraction) els.activeMirnaFraction.value = "0.5";
+    if (els.apoAgo2TurnoverRatio) els.apoAgo2TurnoverRatio.value = "1.0";
+    if (els.cdsDecoyDemandFraction) els.cdsDecoyDemandFraction.value = "0";
+    if (els.nonconservedSeedSpongeFraction) els.nonconservedSeedSpongeFraction.value = "0";
+    if (els.amplitudeCalibrationMode) els.amplitudeCalibrationMode.value = "raw_biophysical";
     if (els.ago2LoadingMode) els.ago2LoadingMode.value = "calibrated";
     if (els.ago2PoolMode) els.ago2PoolMode.value = "proportional";
     if (els.repressionStrength) els.repressionStrength.value = "0.8";
@@ -532,6 +642,10 @@ function applyPresetProfile(presetId) {
     if (els.repressionMode) els.repressionMode.value = "cooperative";
     if (els.rankCouplingBeta) els.rankCouplingBeta.value = "1.5";
     if (els.activeMirnaFraction) els.activeMirnaFraction.value = "0.5";
+    if (els.apoAgo2TurnoverRatio) els.apoAgo2TurnoverRatio.value = "1.0";
+    if (els.cdsDecoyDemandFraction) els.cdsDecoyDemandFraction.value = "0";
+    if (els.nonconservedSeedSpongeFraction) els.nonconservedSeedSpongeFraction.value = "0";
+    if (els.amplitudeCalibrationMode) els.amplitudeCalibrationMode.value = "raw_biophysical";
     if (els.ago2LoadingMode) els.ago2LoadingMode.value = "calibrated";
     if (els.ago2PoolMode) els.ago2PoolMode.value = "proportional";
     if (els.repressionStrength) els.repressionStrength.value = "0.8";
@@ -557,9 +671,10 @@ function updateCalculationSummary() {
   const isLangmuirFamily = CONTINUOUS_MODES.has(modeVal);
   const rawActiveFrac = Number(els.activeMirnaFraction?.value || 0.5);
   const reqActivePct = Math.round(rawActiveFrac * 100);
-  const effActivePct = isLangmuirFamily ? Math.min(92, reqActivePct) : reqActivePct;
-  const activeNote = isLangmuirFamily && reqActivePct > 92
-    ? `稼働AGO2 実効${effActivePct}% (指定${reqActivePct}%上限)`
+  const hasExplicitOcc = Boolean(els.observedCellularAgo2Occupancy?.value?.trim());
+  const effActivePct = isLangmuirFamily && !hasExplicitOcc ? Math.min(85, reqActivePct) : reqActivePct;
+  const activeNote = isLangmuirFamily && !hasExplicitOcc && reqActivePct > 85
+    ? `稼働AGO2 実効${effActivePct}% (未実測85%事前上限)`
     : `稼働AGO2 ${effActivePct}%`;
   const repModeVal = els.repressionMode?.value || "cooperative";
   const repMaxPct = Math.round(Number(els.repressionStrength?.value || 0.8) * 100);
@@ -942,6 +1057,42 @@ function setMessage(text, type = "warn") {
   els.messages.append(item);
 }
 
+function setOptionMessage(text, type = "error") {
+  if (!els.optionMessages) {
+    setMessage(text, type);
+    return;
+  }
+  els.optionMessages.innerHTML = "";
+  if (!text) return;
+  const item = document.createElement("div");
+  item.className = `message ${type}`;
+  item.textContent = text;
+  els.optionMessages.append(item);
+  els.optionMessages.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function registerBlobUrl(blob, bucket = "designer") {
+  const url = URL.createObjectURL(blob);
+  if (bucket === "job") {
+    state.jobBlobUrls.push(url);
+  } else {
+    state.designerBlobUrls.push(url);
+  }
+  return url;
+}
+
+function revokeBlobBucket(bucket = "designer") {
+  const arr = bucket === "job" ? state.jobBlobUrls : state.designerBlobUrls;
+  while (arr.length > 0) {
+    const u = arr.pop();
+    try {
+      URL.revokeObjectURL(u);
+    } catch {
+      // Ignore already-revoked URL
+    }
+  }
+}
+
 function clearDemoInput() {
   if (state.demoInput) setMessage("");
   state.demoInput = null;
@@ -1285,6 +1436,9 @@ function renderConfig(config) {
   els.dbStatus.className = `reference-status-text ${stats.expressionProfiles ? "ready" : "warn"}`;
   els.serverPathRow.hidden = !config.serverPathInputEnabled;
   renderReferenceStrip(config);
+  if (Array.isArray(config.signatureShowcases) && config.signatureShowcases.length > 0) {
+    renderShowcaseCardsFromConfig(config.signatureShowcases);
+  }
   renderOptionMirnaOptions(previousOptionMirna || config.targetscanMirnas?.[0] || config.mirnas?.[0]);
   fillPercentSelect(els.isomirAPercent, 20);
   fillPercentSelect(els.isomirBPercent, 0);
@@ -1376,6 +1530,7 @@ function renderAnalysisStamp(result) {
         : "区間排他競合";
   const presetIdSaved = summary.presetProfile;
   const presetLabelShort =
+    presetIdSaved === "paper_benchmark_v1_23" ||
     presetIdSaved === "paper_benchmark_v1_22_2" ||
     presetIdSaved === "paper_benchmark_v1_22_1" ||
     presetIdSaved === "paper_benchmark_v1_22" ||
@@ -1453,6 +1608,10 @@ function renderAnalysisStamp(result) {
 }
 
 function renderResult(result) {
+  revokeBlobBucket("job");
+  revokeBlobBucket("designer");
+  state.lastResult = result;
+  state.lastPerturbationResult = null;
   els.messages.innerHTML = "";
   els.optionMessages.innerHTML = "";
   els.optionDownloads.innerHTML = "";
@@ -1620,6 +1779,7 @@ function appendShapeMarker(svg, shapeType, cx, cy, size, cls, titleText) {
     marker.append(svgEl("title", {}, titleText));
   }
   svg.append(marker);
+  return marker;
 }
 
 function buildMaScatterCard(result) {
@@ -1712,12 +1872,12 @@ function buildMaScatterCard(result) {
 
   // Left sub-panel: all-gene horizontal density bars (log1p-scaled so tail and bulk are both legible)
   const bins = ps.histogramBins || [];
-  const maxLogCnt = Math.max(1, ...bins.map((b) => Math.log1p(Number(b.totalCount || 0))));
+  const maxLogCnt = Math.max(1, ...bins.map((b) => Math.log1p(Number(b.totalCount ?? b.count ?? 0))));
   for (const b of bins) {
-    const totCnt = Number(b.totalCount || 0);
+    const totCnt = Number(b.totalCount ?? b.count ?? 0);
     if (totCnt <= 0) continue;
-    const bLo = Number(b.binLo ?? 0);
-    const bHi = Number(b.binHi ?? 0);
+    const bLo = Number(b.binLo ?? b.binMin ?? b.lo ?? 0);
+    const bHi = Number(b.binHi ?? b.binMax ?? b.hi ?? 0);
     if (bHi < -maxAbsY || bLo > maxAbsY) continue;
     const yTop = mapY(Math.min(maxAbsY, bHi));
     const yBot = mapY(Math.max(-maxAbsY, bLo));
@@ -1730,9 +1890,9 @@ function buildMaScatterCard(result) {
       height: bh.toFixed(1),
       class: "hist-bar-all",
     });
-    rectAll.append(svgEl("title", {}, `[${bLo.toFixed(2)}, ${bHi.toFixed(2)}]: 全${totCnt}件 (直接標的 ${b.directTargetCount ?? 0}件)`));
+    const dirCnt = Number(b.directTargetCount ?? 0);
+    rectAll.append(svgEl("title", {}, `[${bLo.toFixed(2)}, ${bHi.toFixed(2)}]: 全${totCnt}件 (直接標的 ${dirCnt}件)`));
     svg.append(rectAll);
-    const dirCnt = Number(b.directTargetCount || 0);
     if (dirCnt > 0) {
       const bwDir = (Math.log1p(dirCnt) / maxLogCnt) * (histW - 4);
       svg.append(
@@ -1759,7 +1919,8 @@ function buildMaScatterCard(result) {
     const tip = `${p.g} | 実値 Log2FC: ${p.y >= 0 ? "+" : ""}${p.y} | ${mechLabel}`;
 
     if (isOverflowUp || isOverflowDn) {
-      appendShapeMarker(svg, isOverflowUp ? "overflow_up" : "overflow_down", cx, cy, 4.3, "overflow-marker", tip);
+      const mOv = appendShapeMarker(svg, isOverflowUp ? "overflow_up" : "overflow_down", cx, cy, 4.3, "overflow-marker", tip);
+      wireInteractiveGeneElement(mOv, p.g);
       overflowPoints.push({ p, cx, cy, isOverflowUp });
       continue;
     }
@@ -1767,11 +1928,11 @@ function buildMaScatterCard(result) {
     if (p.m === "unchanged") {
       appendShapeMarker(svg, "cross", cx, cy, 2.2, "dot-bg", tip);
     } else if (p.m === "secondary_tf_cascade") {
-      appendShapeMarker(svg, "square", cx, cy, 3.6, "dot-tf", tip);
+      wireInteractiveGeneElement(appendShapeMarker(svg, "square", cx, cy, 3.6, "dot-tf", tip), p.g);
     } else if (p.m === "direct_ago2_repression" || p.m === "direct_ago2_derepression") {
-      appendShapeMarker(svg, "circle", cx, cy, 3.7, "dot-direct", tip);
+      wireInteractiveGeneElement(appendShapeMarker(svg, "circle", cx, cy, 3.7, "dot-direct", tip), p.g);
     } else {
-      appendShapeMarker(svg, "diamond", cx, cy, 4.1, "dot-comp", tip);
+      wireInteractiveGeneElement(appendShapeMarker(svg, "diamond", cx, cy, 4.1, "dot-comp", tip), p.g);
     }
   }
 
@@ -1917,11 +2078,399 @@ function buildReverseDriversSvgCard(result) {
   return card;
 }
 
+function buildReproducibilityScriptText(pc, result) {
+  const jobId = state.currentJobId || "YOUR_JOB_ID";
+  const mir = pc?.perturbedMirna || result?.mirna || els.optionMirna?.value || "hsa-miR-155-5p";
+  const eff = result?.effect || els.optionEffect?.value || "mimic_35pct";
+  const tgt = pc?.primaryValidationTarget || "TARGET_GENE";
+  const tissue = state.lastResult?.summary?.tissue || els.tissue?.value || "liver";
+  const cond = state.lastResult?.summary?.condition || els.condition?.value || "normal";
+  return [
+    "#!/usr/bin/env python3",
+    `"""MiRAGE v${state.config?.modelVersion || "1.23.3"} Reproducible Analysis & Orthogonal Arm-4 Rescue Script."""`,
+    "from mirage_core import MirageEngine, build_wetlab_protocol_card",
+    "",
+    "engine = MirageEngine()",
+    `# Replay Step 2 perturbation & orthogonal Arm-4 rescue design for ${mir} -> ${tgt} (tissue=${tissue}/${cond}, refJob=${jobId})`,
+    "baseline = engine.fit_baseline(",
+    `    mirna_counts={${JSON.stringify(mir)}: 250.0, "hsa-let-7a-5p": 750.0},`,
+    `    tissue=${JSON.stringify(tissue)},`,
+    `    condition=${JSON.stringify(cond)},`,
+    `    preset_profile=${JSON.stringify(els.presetProfileSelect?.value || "paper_benchmark_v1_23")},`,
+    ")",
+    "perturbation = engine.predict_perturbation(",
+    "    baseline['jobId'],",
+    `    mirna=${JSON.stringify(mir)},`,
+    `    effect=${JSON.stringify(eff)},`,
+    ")",
+    "protocol = perturbation.get('wetlabProtocolCard') or build_wetlab_protocol_card(",
+    `    perturbed_mirna=${JSON.stringify(mir)},`,
+    `    target_gene=${JSON.stringify(tgt)},`,
+    ")",
+    "print('Changed >=1.5x genes:', perturbation['summary']['changed1_5x'])",
+    "print('Arm-4 Orthogonality Certificate:', protocol.get('arm4OrthogonalityCertificate'))",
+    "print(protocol['markdownProtocol'])",
+    "",
+  ].join("\n");
+}
+
+function buildProtocolCardElement(pc, fallbackResult) {
+  const pcCard = document.createElement("div");
+  pcCard.id = "activeProtocolCardContainer";
+  pcCard.className = "designer-card full-width";
+  const h = document.createElement("h4");
+  const tgtLabel = pc.primaryValidationTarget ? ` · 標的 ${pc.primaryValidationTarget}` : "";
+  h.textContent = `Wet-Lab プロスペクティブ検証 & 直交Arm-4レスキュー設計 (${pc.perturbedMirna || fallbackResult?.mirna || "-"}${tgtLabel})`;
+  const p = document.createElement("p");
+  const td = pc.doseDesign || pc.transfectionDesign || {};
+  const pg = pc.paralogCompensationAudit || pc.paralogCompensationGuard || {};
+  const pw = pc.fourArmMediationPowerPlan || pc.powerAnalysis80And90Pct || {};
+  const cert = pc.arm4OrthogonalityCertificate || {};
+  const doseNote = typeof td.recommendedConcentrationNm === "number"
+    ? `推奨単一濃度: ${td.recommendedConcentrationNm} nM`
+    : `3点パイロット滴定推奨: ${(td.pilotTitrationDosesNm || [1, 5, 25]).join(" / ")} nM`;
+  const orthNote = cert.syntheticGuide7merSeed
+    ? ` · [4] 直交Arm-4合成seed=${cert.syntheticGuide7merSeed} (内在性ヒト7mer衝突=${cert.endogenousHumanSeedCollisions ?? 0}件 / 走査${cert.screenedEndogenousSeedCount ?? 0}種 · GC保存=${cert.gcPreserved ? "○" : "△"})`
+    : "";
+  p.textContent =
+    `[1] 用量設計: ${doseNote} · [2] パラログ代償監視: 同族補償率 ${pg.paralogCompensationPct ?? 0}% (${pg.crisprKnockoutStrategy || "-"}) · ` +
+    `[3] 4群CRISPRレスキュー検出力(非心t・df補正): 80% n=${pw.minUnitsPerArmPower80Pct ?? 3}/群, 90% n=${pw.minUnitsPerArmPower90Pct ?? 4}/群${orthNote}`;
+  pcCard.append(h, p);
+  const mdStr = pc.markdownProtocol || pc.markdown;
+  if (mdStr) {
+    const dlRow = document.createElement("div");
+    dlRow.className = "downloads";
+    const safeSlug = `${pc.perturbedMirna || "mirage"}_${pc.primaryValidationTarget || "target"}`.replace(/[^a-zA-Z0-9_-]/g, "_");
+    const mdBlobUrl = registerBlobUrl(new Blob([mdStr], { type: "text/markdown;charset=utf-8" }), "designer");
+    const mdLink = document.createElement("a");
+    mdLink.href = mdBlobUrl;
+    mdLink.download = `wetlab_protocol_${safeSlug}.md`;
+    mdLink.textContent = "⬇ Wet-Lab 検証プロトコル (.md)";
+    const pyScript = buildReproducibilityScriptText(pc, fallbackResult);
+    const pyBlobUrl = registerBlobUrl(new Blob([pyScript], { type: "text/x-python;charset=utf-8" }), "designer");
+    const pyLink = document.createElement("a");
+    pyLink.href = pyBlobUrl;
+    pyLink.download = `reproduce_${safeSlug}.py`;
+    pyLink.textContent = "⬇ 再現 Python SDK スクリプト (.py)";
+    dlRow.append(mdLink, pyLink);
+    const det = document.createElement("details");
+    det.className = "rev-detail-drawer";
+    const sum = document.createElement("summary");
+    sum.textContent = "プロトコル全文（直交Arm-4変異・psiCHECK-2オリゴ・検出力表）を表示";
+    const pre = document.createElement("pre");
+    pre.className = "protocol-markdown-box";
+    pre.textContent = mdStr;
+    det.append(sum, pre);
+    pcCard.append(dlRow, det);
+  }
+  return pcCard;
+}
+
+async function selectGeneForInteractiveProtocolCard(geneSymbol) {
+  if (!geneSymbol || !state.currentJobId) return;
+  const rowEl = document.getElementById(`option-gene-row-${geneSymbol}`);
+  if (rowEl) {
+    for (const prev of document.querySelectorAll(".sweet-spot-row")) {
+      prev.classList.remove("sweet-spot-row");
+    }
+    rowEl.classList.add("sweet-spot-row");
+  }
+  const mirna = state.lastPerturbationResult?.mirna || els.optionMirna?.value || "";
+  const effect = state.lastPerturbationResult?.effect || els.optionEffect?.value || "mimic_35pct";
+  if (!mirna) return;
+  try {
+    const data = await runJsonJobWithAsyncQueue(
+      "/api/options/protocol-card",
+      "protocol_card",
+      { jobId: state.currentJobId, mirna, effect, targetGene: geneSymbol },
+      `${geneSymbol} の直交Arm-4検証プロトコル生成`,
+      els.optionMessages,
+    );
+    const pc = data.protocolCard || data.wetlabProtocolCard || data;
+    const newCard = buildProtocolCardElement(pc, state.lastPerturbationResult);
+    const det = newCard.querySelector("details");
+    if (det) det.open = true;
+    const existing = document.getElementById("activeProtocolCardContainer");
+    if (existing && existing.parentNode) {
+      existing.replaceWith(newCard);
+    } else if (els.validationDesignerPanel) {
+      els.validationDesignerPanel.hidden = false;
+      els.validationDesignerPanel.prepend(newCard);
+    }
+    newCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } catch (err) {
+    setOptionMessage(err.message || String(err), "error");
+  }
+}
+
+function wireInteractiveGeneElement(el, geneSymbol) {
+  if (!el || !geneSymbol) return;
+  el.classList.add("interactive-gene-dot");
+  el.setAttribute("tabindex", "0");
+  el.setAttribute("role", "button");
+  el.setAttribute("aria-label", `${geneSymbol}: クリックしてWet-Lab直交Arm-4プロトコルを生成`);
+  el.addEventListener("click", () => selectGeneForInteractiveProtocolCard(geneSymbol));
+  el.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" || ev.key === " ") {
+      ev.preventDefault();
+      selectGeneForInteractiveProtocolCard(geneSymbol);
+    }
+  });
+}
+
+const PHENOMENON_SPLIT_META = {
+  all: { label: "すべて", shortTag: "ALL" },
+  phenomenon_1_ago2_hijack_derepression: {
+    label: "① 有限AGO2追い出し脱抑制 (TS=0 → MiRAGE↑)",
+    shortTag: "① AGO2競合脱抑制",
+  },
+  phenomenon_2_boltzmann_cooperative_steric: {
+    label: "② 8–35nt Boltzmann協調・立体排他",
+    shortTag: "② 協調・立体非線形",
+  },
+  phenomenon_3_saturation_paralog_buffering: {
+    label: "③ 既飽和・パラログ緩衝 (TS過大予測)",
+    shortTag: "③ 既飽和緩衝",
+  },
+  phenomenon_4_apa_isoform_flip: {
+    label: "④ 3′UTR APA符号/閾値反転",
+    shortTag: "④ APA区間反転",
+  },
+  concordant_or_neutral: {
+    label: "整合直接制御",
+    shortTag: "整合制御",
+  },
+};
+
+function buildTargetScanSplitViewCard(result) {
+  const splitSum = result.targetscanSplitComparisonSummary;
+  if (!splitSum || !Array.isArray(splitSum.rows) || !splitSum.rows.length) {
+    return null;
+  }
+  const counts = splitSum.phenomenonCounts || {};
+  const allRows = splitSum.rows;
+
+  const card = document.createElement("div");
+  card.className = "designer-card full-width ts-split-card";
+  card.id = "targetscanSplitViewCard";
+
+  const head = document.createElement("div");
+  head.className = "ts-split-header";
+  const h = document.createElement("h4");
+  h.textContent =
+    "TargetScan 8.0 (開放系・静的スコア) vs MiRAGE v1.23.3 (閉鎖系・有限AGO2平衡) 対比スプリットビュー — 4大非線形現象の直接可視化";
+  const sub = document.createElement("p");
+  sub.className = "viz-caption";
+  sub.textContent =
+    `最大非線形乖離 max|Δ(MiRAGE − TargetScan)| = ${Number(splitSum.maxAbsNonlinearDeltaLog2FC || 0).toFixed(3)} log2FC · ` +
+    `遺伝子名をクリックすると直交Arm-4変異 & psiCHECK-2 (PmeI) 検証プロトコルを即時生成します。`;
+  head.append(h, sub);
+
+  const filterBar = document.createElement("div");
+  filterBar.className = "ts-filter-bar";
+  filterBar.setAttribute("role", "tablist");
+  filterBar.setAttribute("aria-label", "4大非線形現象フィルタ");
+
+  const svgHost = document.createElement("div");
+  svgHost.className = "ts-split-svg-host";
+
+  let activeFilter = "all";
+  const filterKeys = [
+    ["all", allRows.length],
+    ["phenomenon_1_ago2_hijack_derepression", counts.phenomenon_1_ago2_hijack_derepression ?? 0],
+    ["phenomenon_2_boltzmann_cooperative_steric", counts.phenomenon_2_boltzmann_cooperative_steric ?? 0],
+    ["phenomenon_3_saturation_paralog_buffering", counts.phenomenon_3_saturation_paralog_buffering ?? 0],
+    ["phenomenon_4_apa_isoform_flip", counts.phenomenon_4_apa_isoform_flip ?? 0],
+  ];
+
+  const renderSplitSvg = () => {
+    svgHost.innerHTML = "";
+    const filtered = (
+      activeFilter === "all"
+        ? allRows
+        : allRows.filter((r) => r.phenomenonClass === activeFilter)
+    ).slice(0, 12);
+
+    if (!filtered.length) {
+      const emptyP = document.createElement("p");
+      emptyP.className = "field-hint";
+      emptyP.textContent = "この摂動条件では選択カテゴリの該当遺伝子はありません（上の他の現象タブを選択してください）。";
+      svgHost.append(emptyP);
+      return;
+    }
+
+    const maxAbs = Math.max(
+      0.8,
+      ...filtered.flatMap((r) => [
+        Math.abs(Number(r.staticTargetScanLog2FC || 0)),
+        Math.abs(Number(r.mirageLog2FC || 0)),
+        Math.abs(Number(r.isoformMinLog2FC || 0)),
+        Math.abs(Number(r.isoformMaxLog2FC || 0)),
+      ]),
+    );
+    const W = 780;
+    const headerH = 28;
+    const rowH = 26;
+    const H = headerH + filtered.length * rowH + 10;
+
+    const tsZeroX = 250;
+    const tsHalfW = 78;
+    const mrZeroX = 468;
+    const mrHalfW = 92;
+    const scaleTs = (v) => tsZeroX + (Math.max(-maxAbs, Math.min(maxAbs, v)) / maxAbs) * tsHalfW;
+    const scaleMr = (v) => mrZeroX + (Math.max(-maxAbs, Math.min(maxAbs, v)) / maxAbs) * mrHalfW;
+
+    const svg = svgEl("svg", {
+      viewBox: `0 0 ${W} ${H}`,
+      class: "viz-svg ts-split-svg",
+      role: "img",
+      "aria-label": "TargetScan 8.0 vs MiRAGE v1.23.3 side-by-side diverging log2FC comparison",
+    });
+
+    // Column headers & zero axes
+    svg.append(
+      svgEl("text", { x: 8, y: 18, class: "svg-axis-title" }, "遺伝子 / 非線形現象区分"),
+      svgEl("text", { x: tsZeroX, y: 18, "text-anchor": "middle", class: "svg-axis-title" }, "TargetScan 8.0 (開放系・静的)"),
+      svgEl("text", { x: mrZeroX, y: 18, "text-anchor": "middle", class: "svg-axis-title" }, "MiRAGE v1.23.3 (閉鎖系・許容区間)"),
+      svgEl("text", { x: 580, y: 18, class: "svg-axis-title" }, "Δ非線形差 & チャネル帰属"),
+      svgEl("line", { x1: tsZeroX, y1: headerH - 4, x2: tsZeroX, y2: H - 6, class: "ts-zero-axis" }),
+      svgEl("line", { x1: mrZeroX, y1: headerH - 4, x2: mrZeroX, y2: H - 6, class: "ts-zero-axis" }),
+    );
+
+    filtered.forEach((r, idx) => {
+      const yTop = headerH + idx * rowH;
+      const yMid = yTop + 13;
+      const pMeta = PHENOMENON_SPLIT_META[r.phenomenonClass] || PHENOMENON_SPLIT_META.concordant_or_neutral;
+      const tsVal = Number(r.staticTargetScanLog2FC || 0);
+      const mrVal = Number(r.mirageLog2FC || 0);
+      const dVal = Number(r.deltaNonlinearLog2FC || 0);
+
+      if (idx % 2 === 1) {
+        svg.append(svgEl("rect", { x: 2, y: yTop + 1, width: W - 4, height: rowH - 2, rx: 4, class: "ts-row-stripe" }));
+      }
+
+      const geneTxt = svgEl(
+        "text",
+        { x: 8, y: yMid + 4, class: "svg-gene-tag" },
+        `${r.Gene_Symbol} · ${pMeta.shortTag}`,
+      );
+      wireInteractiveGeneElement(geneTxt, r.Gene_Symbol);
+      svg.append(geneTxt);
+
+      // Left Track: Static TargetScan 8.0
+      if (Math.abs(tsVal) < 0.005 && Math.abs(mrVal) >= 0.12) {
+        svg.append(
+          svgEl(
+            "text",
+            { x: tsZeroX, y: yMid + 4, "text-anchor": "middle", class: "ts-blindspot-label" },
+            "0.00 (結合部位なし・盲点)",
+          ),
+        );
+      } else {
+        const x1 = Math.min(tsZeroX, scaleTs(tsVal));
+        const bw = Math.max(2, Math.abs(scaleTs(tsVal) - tsZeroX));
+        svg.append(
+          svgEl("rect", { x: x1.toFixed(1), y: yTop + 6, width: bw.toFixed(1), height: 13, rx: 3, class: "ts-bar-static" }),
+          svgEl(
+            "text",
+            {
+              x: (tsVal <= 0 ? x1 - 4 : x1 + bw + 4).toFixed(1),
+              y: yMid + 4,
+              "text-anchor": tsVal <= 0 ? "end" : "start",
+              class: "svg-label",
+            },
+            tsVal.toFixed(2),
+          ),
+        );
+      }
+
+      // Right Track: MiRAGE v1.23.3 + Isoform [min, max] whisker
+      const isoLo = Number(r.isoformMinLog2FC ?? mrVal);
+      const isoHi = Number(r.isoformMaxLog2FC ?? mrVal);
+      if (Math.abs(isoHi - isoLo) > 0.01) {
+        svg.append(
+          svgEl("line", {
+            x1: scaleMr(isoLo).toFixed(1),
+            y1: yMid,
+            x2: scaleMr(isoHi).toFixed(1),
+            y2: yMid,
+            class: "ts-whisker-line",
+          }),
+        );
+      }
+      const mx1 = Math.min(mrZeroX, scaleMr(mrVal));
+      const mbw = Math.max(2.5, Math.abs(scaleMr(mrVal) - mrZeroX));
+      svg.append(
+        svgEl("rect", {
+          x: mx1.toFixed(1),
+          y: yTop + 6,
+          width: mbw.toFixed(1),
+          height: 13,
+          rx: 3,
+          class: mrVal >= 0 ? "ts-bar-mirage-up" : "ts-bar-mirage-down",
+        }),
+        svgEl(
+          "text",
+          {
+            x: (mrVal < 0 ? mx1 - 4 : mx1 + mbw + 4).toFixed(1),
+            y: yMid + 4,
+            "text-anchor": mrVal < 0 ? "end" : "start",
+            class: "svg-label",
+          },
+          `${mrVal >= 0 ? "+" : ""}${mrVal.toFixed(2)}`,
+        ),
+      );
+
+      // Rightmost: Delta + Theorem Sign Guarantee + Dominant Causal Channel
+      const robBadge =
+        r.isoformSignStatus === "sign_flip_confirmed"
+          ? "⚠APA符号反転"
+          : r.isoformDirectionRobust === true
+            ? "✓符号保証"
+            : "";
+      const chParts = [];
+      if (Math.abs(r.directChannelLog2FC) >= 0.02) chParts.push(`直${r.directChannelLog2FC >= 0 ? "+" : ""}${r.directChannelLog2FC.toFixed(2)}`);
+      if (Math.abs(r.ago2EvictionChannelLog2FC) >= 0.02) chParts.push(`競合${r.ago2EvictionChannelLog2FC >= 0 ? "+" : ""}${r.ago2EvictionChannelLog2FC.toFixed(2)}`);
+      if (Math.abs(r.nonlinearCooperativeChannelLog2FC) >= 0.02) chParts.push(`協調${r.nonlinearCooperativeChannelLog2FC >= 0 ? "+" : ""}${r.nonlinearCooperativeChannelLog2FC.toFixed(2)}`);
+      const summaryTxt = `Δ=${dVal >= 0 ? "+" : ""}${dVal.toFixed(2)} ${robBadge} ${chParts.length ? `[${chParts.join(" / ")}]` : ""}`.trim();
+      svg.append(svgEl("text", { x: 580, y: yMid + 4, class: "svg-label" }, summaryTxt));
+    });
+
+    svgHost.append(svg);
+  };
+
+  for (const [fKey, cntVal] of filterKeys) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `ts-filter-pill ${fKey === activeFilter ? "active" : ""}`;
+    btn.textContent = `${PHENOMENON_SPLIT_META[fKey].label} (${cntVal})`;
+    btn.addEventListener("click", () => {
+      activeFilter = fKey;
+      for (const b of filterBar.querySelectorAll(".ts-filter-pill")) {
+        b.classList.remove("active");
+      }
+      btn.classList.add("active");
+      renderSplitSvg();
+    });
+    filterBar.append(btn);
+  }
+
+  renderSplitSvg();
+  card.append(head, filterBar, svgHost);
+  return card;
+}
+
 /* Validation Candidate Renderer */
 function renderValidationDesigner(result) {
   if (!els.validationDesignerPanel) return;
+  revokeBlobBucket("designer");
   els.validationDesignerPanel.innerHTML = "";
   const cards = [];
+
+  const splitViewCard = buildTargetScanSplitViewCard(result);
+  if (splitViewCard) {
+    cards.push(splitViewCard);
+  }
 
   if (result.paralogDiagnostics && result.paralogDiagnostics.intactSiblingCount > 0 && !result.perturbFamily) {
     const pd = result.paralogDiagnostics;
@@ -2014,6 +2563,14 @@ function renderValidationDesigner(result) {
       `順位相関 ρ=${ds.spearmanRankCorrelation_5pct_vs_50pct ?? "-"} · ` +
       `Top20両端共通=${ds.top20StableAcross5To50Count ?? "-"}件 / 全点共通=${ds.top20StableAcrossAllGridPointsCount ?? "-"}件`;
     doseCard.append(h, p);
+    if (ds.recommendedSweetSpotSharePct != null) {
+      const swBadge = document.createElement("div");
+      swBadge.className = `sweetspot-badge ${ds.specificityRegimeLabel === "optimal_specificity_window" ? "optimal" : "caution"}`;
+      swBadge.textContent =
+        `🎯 創発的CVaR特異性スイートスポット推奨装填シェア: ${ds.recommendedSweetSpotSharePct}% ` +
+        `(S₁=${ds.specificityIndexAtSweetSpotLog2FC ?? "-"} log2FC · nM換算は多ドナー滴定で決定)`;
+      doseCard.append(swBadge);
+    }
     cards.push(doseCard);
   }
 
@@ -2075,6 +2632,27 @@ function renderValidationDesigner(result) {
         navWrap.append(navBtn);
       }
       isoCard.append(navWrap);
+      const witnessGrid = document.createElement("div");
+      witnessGrid.className = "witness-minibar-list";
+      for (const gItem of topAmb.slice(0, 6)) {
+        const wRow = document.createElement("div");
+        wRow.className = "witness-minibar-row";
+        const wLbl = document.createElement("span");
+        wLbl.className = "witness-gene-label";
+        wLbl.textContent = gItem.Gene_Symbol || "-";
+        wRow.append(wLbl, buildConstructiveWitnessMiniBarSvg(gItem));
+        if (gItem.apaDisambiguationQpcrAssay) {
+          const aq = gItem.apaDisambiguationQpcrAssay;
+          const aqNote = document.createElement("span");
+          aqNote.className = "apa-qpcr-chip";
+          aqNote.textContent =
+            `RT-qPCR決着: ψ*=${Number(aq.criticalDistalUsageRatioPsiStar).toFixed(2)} ` +
+            `(ΔCt*=${Number(aq.criticalCorrectedDeltaCtStar).toFixed(2)}, 遠位${aq.distalExtendedAmpliconWindow1Based?.[0]}nt〜)`;
+          wRow.append(aqNote);
+        }
+        witnessGrid.append(wRow);
+      }
+      isoCard.append(witnessGrid);
     }
     cards.push(isoCard);
   }
@@ -2156,6 +2734,10 @@ function renderValidationDesigner(result) {
     }
   }
 
+  if (result.wetlabProtocolCard && typeof result.wetlabProtocolCard === "object") {
+    cards.push(buildProtocolCardElement(result.wetlabProtocolCard, result));
+  }
+
   if (cards.length) {
     els.validationDesignerPanel.append(...cards);
     els.validationDesignerPanel.hidden = false;
@@ -2200,20 +2782,34 @@ function renderDoseResponseResult(result) {
       Array.isArray(donorSum.donorDoseRangeNm) && donorSum.donorDoseRangeNm.length === 2
         ? ` [ドナー別推定幅 ${donorSum.donorDoseRangeNm[0]}〜${donorSum.donorDoseRangeNm[1]} nM]`
         : "";
+    const rnaStatus = {
+      calibrated_on_matched_panel: "RNA応答は同じ標的パネルで校正済み",
+      target_panel_unverified: "実測とモデルのRNA標的パネルは照合未完了",
+      estimand_or_panel_mismatch: "RNAの集計法または標的パネルが異なるため校正不可",
+      heldout_validation_not_passed: "RNA応答の保留検証は未達"
+    }[calAudit.rnaResponseCalibrationStatus];
+    if (rnaStatus) {
+      const note = document.createElement("p");
+      note.textContent = rnaStatus;
+      els.validationDesignerPanel.append(note);
+    }
     const newDonorOk = Boolean(recByTgt.newUnseenDonor?.canRecommendSingleConcentrationNm ?? calAudit.canRecommendSingleConcentrationNm);
+    const hasIdentifiedDonors = Number(recByTgt.newUnseenDonor?.identifiedDonors ?? calAudit.perDonorDoseSummary?.nIndependentDonors ?? 0) >= 1;
     const calTag =
       newDonorOk && typeof result.recommendedExperimentalConcentrationNm === "number"
-        ? `保留ドナーの装填シェアから逆算（RNA目標の達成は未検証） ${result.recommendedExperimentalConcentrationNm} nM${donorSpanTxt}`
-        : result.experimentalConcentrationCalibrated && typeof result.recommendedExperimentalConcentrationNm === "number"
-          ? `観測コホート平均曲線 ${result.recommendedExperimentalConcentrationNm} nM (新規ドナー単一点推奨は保留)${donorSpanTxt}`
-          : typeof result.recommendedConcentrationLowerBoundNm === "number"
-            ? `飽和域のため単一推奨nMなし (片側下限 ≥ ${result.recommendedConcentrationLowerBoundNm} nM)`
-            : calAudit.forwardResponseCalibrated
-              ? "順方向応答は整合・逆推定識別性不足のため単一推奨nMなし"
-              : result.experimentalConcentrationCalibrated
-                ? "実測検証範囲外の点は外挿として推奨nMから除外"
-                : "実験モル濃度nM未校正";
-    banner.className = newDonorOk ? "message ok" : "message warn";
+        ? `保留ドナーLODO交差検証合格 ${result.recommendedExperimentalConcentrationNm} nM${donorSpanTxt}`
+        : !hasIdentifiedDonors && result.experimentalConcentrationCalibrated && typeof result.recommendedExperimentalConcentrationNm === "number"
+          ? `均一細胞株3段階校正 ${result.recommendedExperimentalConcentrationNm} nM`
+          : typeof result.cohortMeanConcentrationEstimateNm === "number"
+            ? `ドナー間異質性のため単一nM推奨不可 [コホート平均参考 ${result.cohortMeanConcentrationEstimateNm} nM · 新規ドナーは3点パイロット滴定]${donorSpanTxt}`
+            : typeof result.recommendedConcentrationLowerBoundNm === "number"
+              ? `飽和域のため単一推奨nMなし (片側下限 ≥ ${result.recommendedConcentrationLowerBoundNm} nM)`
+              : calAudit.forwardResponseCalibrated
+                ? "順方向応答は整合・逆推定識別性不足のため単一推奨nMなし"
+                : result.experimentalConcentrationCalibrated
+                  ? "実測検証範囲外の点は外挿として推奨nMから除外"
+                  : "実験モル濃度nM未校正";
+    banner.className = (newDonorOk || (!hasIdentifiedDonors && result.experimentalConcentrationCalibrated && typeof result.recommendedExperimentalConcentrationNm === "number")) ? "message ok" : "message warn";
     banner.textContent = `${result.mirna} 推奨モデル供給シェア (${drMaturity}${drHash ? ` · cfg:${drHash}` : ""}): ${best.occupancyPct}% [活性AGO2内 ${best.realizedActiveAgo2Pct ?? "-"}% / 結合RISC内 ${best.realizedMatchedRiscPct ?? "-"}% · ${calTag}] (全発現直接標的中央値低下 ${best.medianAllDirectFoldDrop ?? "-"}×・平均低下 ${best.meanDirectFoldDrop}×・抑制標的割合 ${best.repressedDirectTargetFractionPct ?? "-"}%・直接≥1.5倍低下 ${best.directDown1_5x}件・非標的AGO2競合≥1.5倍上昇 ${best.indirectAgo2HijackUp1_5x}件)`;
   } else {
     banner.className = "message warn";
@@ -2250,14 +2846,17 @@ function renderDoseResponseResult(result) {
     const nmText =
       typeof row.experimentalConcentrationNm === "number"
         ? `${row.experimentalConcentrationNm} nM (実測3段階・逆推定検証域内)`
-        : row.concentrationCalibrationStatus === "unreachable_above_max_tested_dose_one_sided_bound" &&
-            typeof row.oneSidedConcentrationLowerBoundNm === "number"
-          ? `到達不可 [実測最大 ≥ ${row.oneSidedConcentrationLowerBoundNm} nM 超]`
-          : typeof row.oneSidedConcentrationLowerBoundNm === "number"
-            ? `≥ ${row.oneSidedConcentrationLowerBoundNm} nM (飽和域・片側下限)`
-            : row.isExtrapolatedConcentration && typeof row.extrapolatedConcentrationEstimateNm === "number"
-              ? `NA [外挿参考 ${row.extrapolatedConcentrationEstimateNm} nM]`
-              : "未校正";
+        : row.concentrationCalibrationStatus === "cohort_mean_only_donor_heterogeneity_requires_titration" &&
+            typeof row.cohortMeanConcentrationEstimateNm === "number"
+          ? `単一推奨不可 [平均参考 ${row.cohortMeanConcentrationEstimateNm} nM · 3点滴定推奨]`
+          : row.concentrationCalibrationStatus === "unreachable_above_max_tested_dose_one_sided_bound" &&
+              typeof row.oneSidedConcentrationLowerBoundNm === "number"
+            ? `到達不可 [実測最大 ≥ ${row.oneSidedConcentrationLowerBoundNm} nM 超]`
+            : typeof row.oneSidedConcentrationLowerBoundNm === "number"
+              ? `≥ ${row.oneSidedConcentrationLowerBoundNm} nM (飽和域・片側下限)`
+              : row.isExtrapolatedConcentration && typeof row.extrapolatedConcentrationEstimateNm === "number"
+                ? `NA [外挿参考 ${row.extrapolatedConcentrationEstimateNm} nM]`
+                : "未校正";
     for (const val of [
       `${row.occupancyPct}%${isBestRow ? " (推奨)" : ""}`,
       `${row.realizedActiveAgo2Pct ?? "-"}% / ${row.realizedMatchedRiscPct ?? "-"}%`,
@@ -2856,6 +3455,341 @@ function renderStoichiometryResult(result) {
   }
 }
 
+function buildDiscordanceQuadrantSvgCard(result) {
+  const card = document.createElement("div");
+  card.className = "viz-card";
+  const h = document.createElement("h4");
+  h.textContent = "Why Static TargetScan Fails Here: 4象限乖離アトラス (静的WCS vs MiRAGE)";
+  const cap = document.createElement("p");
+  const dq = result.discordanceQuadrantsSummary || {};
+  const q2Cnt = dq.q2_ago2_hijack_upregulated_count ?? (Array.isArray(dq.indirectDerepressionNonTarget1_5x) ? dq.indirectDerepressionNonTarget1_5x.length : 0);
+  const q1Cnt = dq.q1_saturated_high_affinity_count ?? (Array.isArray(dq.endogenousSaturationMaskedDirect) ? dq.endogenousSaturationMaskedDirect.length : 0);
+  const q3Cnt = dq.q3_concordant_direct_repressed_count ?? (Array.isArray(dq.concordantDirectRepression1_5x) ? dq.concordantDirectRepression1_5x.length : 0);
+  const q4Cnt = dq.q4_apa_shortening_vulnerable_count ?? (Array.isArray(dq.apaShorteningVulnerableDirect) ? dq.apaShorteningVulnerableDirect.length : 0);
+  cap.className = "viz-caption";
+  cap.textContent =
+    `Q2 静的=0・AGO2競合脱抑制 (≥1.5×↑): ${q2Cnt}件 · ` +
+    `Q1 高親和性既飽和 (偽陽性罠): ${q1Cnt}件 · ` +
+    `Q3 整合直接抑制: ${q3Cnt}件 · ` +
+    `Q4 APA脆弱/背景: ${q4Cnt}件`;
+
+  const svg = svgEl("svg", {
+    viewBox: "0 0 360 220",
+    class: "viz-svg",
+    role: "img",
+    "aria-label": "4-Quadrant Discordance Atlas comparing static TargetScan WCS against MiRAGE competitive log2FC",
+  });
+
+  const padL = 44;
+  const padR = 14;
+  const padT = 16;
+  const padB = 30;
+  const plotW = 360 - padL - padR;
+  const plotH = 220 - padT - padB;
+  const zeroY = padT + plotH * 0.48;
+  const splitX = padL + plotW * 0.25; // |static WCS| = 0.25 threshold
+  const bandHalfH = (0.25 / 2.0) * (plotH * 0.45);
+
+  // Q2 (upper-left): Indirect AGO2 derepression on non-targets
+  svg.append(
+    svgEl("rect", {
+      x: padL,
+      y: padT,
+      width: splitX - padL,
+      height: Math.max(4, zeroY - bandHalfH - padT),
+      class: "quad-bg-hijack",
+    }),
+    // Q1 (right-middle): Strong static WCS (>=0.25) yet unresponsive (|LFC| < 0.25) due to saturation / competition
+    svgEl("rect", {
+      x: splitX,
+      y: zeroY - bandHalfH,
+      width: padL + plotW - splitX,
+      height: bandHalfH * 2,
+      class: "quad-bg-sat",
+    }),
+    // Q3 (lower-right): Concordant direct repression
+    svgEl("rect", {
+      x: splitX,
+      y: zeroY + bandHalfH,
+      width: padL + plotW - splitX,
+      height: Math.max(4, padT + plotH - (zeroY + bandHalfH)),
+      class: "quad-bg-rep",
+    }),
+    // Q4 (left-middle): Inert background / low-WCS
+    svgEl("rect", {
+      x: padL,
+      y: zeroY - bandHalfH,
+      width: splitX - padL,
+      height: bandHalfH * 2,
+      class: "quad-bg-inert",
+    }),
+  );
+
+  for (const [x1, y1, x2, y2, cls] of [
+    [padL, zeroY, padL + plotW, zeroY, "svg-zero"],
+    [splitX, padT, splitX, padT + plotH, "svg-grid"],
+    [padL, padT + plotH, padL + plotW, padT + plotH, "svg-axis"],
+    [padL, padT, padL, padT + plotH, "svg-axis"],
+  ]) {
+    svg.append(svgEl("line", { x1, y1, x2, y2, class: cls }));
+  }
+
+  // Prefer true static TargetScan WCS points (`discordancePlotPoints` spanning Q1..Q4); fallback to `topChanges`
+  const rawPts = Array.isArray(result.discordancePlotPoints) && result.discordancePlotPoints.length > 0
+    ? result.discordancePlotPoints
+    : (result.topChanges || []).slice(0, 80).map((r) => ({
+        g: r.Gene_Symbol,
+        staticWcs: Number(r.static_weighted_context_score ?? (Math.abs(Number(r.perturbed_mirna_log2fc || 0)) > 0.03 ? -0.35 : 0.0)),
+        calibratedLog2FC: Number(r.calibrated_log2_fold_change ?? r.log2_fold_change ?? 0),
+        rawLog2FC: Number(r.log2_fold_change ?? 0),
+        mech: r.mechanism_class || "-",
+      }));
+
+  for (const pt of rawPts) {
+    const wcsVal = Number(pt.staticWcs ?? pt.wcs ?? 0);
+    const lfcRaw = Number(pt.calibratedLog2FC ?? pt.yCal ?? pt.rawLog2FC ?? pt.y ?? 0);
+    const mechVal = pt.mech ?? pt.m ?? "-";
+    const lfc = Math.max(-2.0, Math.min(2.0, lfcRaw));
+    const staticStrength = Math.min(1.0, Math.max(0.0, Math.abs(wcsVal) / 1.0));
+    const cx = padL + staticStrength * plotW;
+    const cy = zeroY - (lfc / 2.0) * (plotH * 0.45);
+    let dotCls = "dot-inert";
+    if (pt.q === "Q1" || (staticStrength >= 0.25 && Math.abs(lfc) < 0.25)) {
+      dotCls = "dot-sat";
+    } else if (pt.q === "Q2" || lfc >= 0.25) {
+      dotCls = "dot-comp";
+    } else if (pt.q === "Q3" || lfc <= -0.25) {
+      dotCls = "dot-direct";
+    }
+    const c = svgEl("circle", { cx: cx.toFixed(1), cy: cy.toFixed(1), r: "3.4", class: dotCls });
+    c.append(
+      svgEl(
+        "title",
+        {},
+        `${pt.g} [${pt.q || "-"}] | Static TargetScan WCS=${wcsVal.toFixed(3)} | MiRAGE log2FC=${lfcRaw.toFixed(3)} (${mechVal}) — クリックで直交Arm-4検証プロトコル生成`,
+      ),
+    );
+    if (pt.g) {
+      wireInteractiveGeneElement(c, pt.g);
+    }
+    svg.append(c);
+  }
+
+  for (const [tx, ty, txt] of [
+    [padL + 3, padT + 11, "Q2: 静的=0・競合脱抑制↑"],
+    [splitX + 5, zeroY - 3, "Q1: 静的強・既飽和不応"],
+    [splitX + 5, padT + plotH - 6, "Q3: 整合直接抑制↓"],
+    [padL + 3, zeroY + 11, "Q4: 背景"],
+    [padL + plotW * 0.32, padT + 204, "静的 TargetScan |WCS| 親和性強度 →"],
+  ]) {
+    svg.append(svgEl("text", { x: tx, y: ty, class: "svg-label" }, txt));
+  }
+
+  card.append(h, cap, svg);
+  return card;
+}
+
+function buildAgo2PhaseDiagramSvgCard(result) {
+  const card = document.createElement("div");
+  card.className = "viz-card";
+  const h = document.createElement("h4");
+  h.textContent = "細胞内 AGO2 量論競合レジーム相図 (Share × ρ)";
+  const s = result.summary || {};
+  const pr = result.perturbationRealization || {};
+  const mdB = result.matchingDiagnosticsDataB || {};
+  const mdA = result.matchingDiagnosticsDataA || state.lastResult?.matchingDiagnostics || {};
+  const fallbackRho = Number(els.maxMirna?.value || 12000) / Math.max(1, Number(els.maxMrna?.value || 250000));
+  const rho = Number(mdB.loadedAgo2PerMrna ?? mdB.stoichiometryRatio ?? mdA.loadedAgo2PerMrna ?? state.lastResult?.stoichiometryRatio ?? fallbackRho);
+  const shareA = Number(pr.baselinePerturbedLoadedShare ?? s.baselinePoolShare ?? 0.02) * 100;
+  const shareB = Number(pr.perturbedGuideTotalLoadedShare ?? pr.realizedLoadedShare ?? s.postPerturbationPoolShare ?? s.realizedActiveAgo2Share ?? 0.35) * 100;
+  const cap = document.createElement("p");
+  cap.className = "viz-caption";
+  cap.textContent = `実効量比 ρ=${rho.toFixed(4)} · 操作ガイド装填シェア ${shareA.toFixed(1)}% (Data A) → ${shareB.toFixed(1)}% (Data B)`;
+
+  const svg = svgEl("svg", {
+    viewBox: "0 0 360 220",
+    class: "viz-svg",
+    role: "img",
+    "aria-label": "Intracellular AGO2 stoichiometric competition phase diagram across loaded share and miRNA:mRNA ratio",
+  });
+
+  const padL = 42;
+  const padT = 16;
+  const plotW = 304;
+  const plotH = 174;
+  const mapX = (shPct) => padL + Math.min(1, Math.max(0, shPct / 65)) * plotW;
+  const mapY = (rhoV) => (padT + plotH) - Math.min(1, Math.max(0, Math.log10(Math.max(0.005, rhoV) / 0.005) / 2.3)) * plotH;
+
+  // Background zone base + recommended sweet-spot window (15% - 35% loaded share)
+  svg.append(
+    svgEl("rect", { x: padL, y: padT, width: plotW, height: plotH, class: "phase-zone-dilute" }),
+    svgEl("rect", {
+      x: mapX(15).toFixed(1),
+      y: padT,
+      width: (mapX(35) - mapX(15)).toFixed(1),
+      height: plotH,
+      class: "phase-sweetspot-band",
+    }),
+  );
+
+  // Curved hyperbolic mass-action regime boundaries `s_comp(rho)` & `s_sat(rho)` across `rho in [0.005, 1.0]`
+  const rhoGrid = [0.005, 0.01, 0.02, 0.048, 0.1, 0.25, 0.5, 1.0];
+  const compPts = rhoGrid.map((rv) => {
+    const sComp = 9.0 + 18.0 * (rv / (0.06 + rv));
+    return `${mapX(sComp).toFixed(1)},${mapY(rv).toFixed(1)}`;
+  });
+  const satPts = rhoGrid.map((rv) => {
+    const sSat = 28.0 + 24.0 * (0.08 / (0.08 + rv));
+    return `${mapX(sSat).toFixed(1)},${mapY(rv).toFixed(1)}`;
+  });
+  svg.append(
+    svgEl("path", { d: `M ${compPts.join(" L ")}`, class: "phase-curve-line" }),
+    svgEl("path", { d: `M ${satPts.join(" L ")}`, class: "phase-curve-line" }),
+    svgEl("line", { x1: padL, y1: padT + plotH, x2: padL + plotW, y2: padT + plotH, class: "svg-axis" }),
+    svgEl("line", { x1: padL, y1: padT, x2: padL, y2: padT + plotH, class: "svg-axis" }),
+  );
+
+  for (const [lx, ly, ltxt] of [
+    [padL + 4, padT + 13, "①希薄線形域"],
+    [mapX(16), padT + 13, "②スイートスポット / 装填競合"],
+    [mapX(43), padT + 13, "③スポンジ飽和域"],
+    [10, padT + 96, "ρ↑"],
+  ]) {
+    svg.append(svgEl("text", { x: Number(lx).toFixed(1), y: String(ly), class: "svg-label" }, ltxt));
+  }
+
+  const xa = mapX(shareA);
+  const xb = mapX(shareB);
+  const yp = mapY(rho);
+
+  svg.append(
+    svgEl("line", { x1: xa.toFixed(1), y1: yp.toFixed(1), x2: xb.toFixed(1), y2: yp.toFixed(1), class: "phase-traj-arrow" }),
+  );
+
+  for (const [px, py, cls, lbl] of [
+    [xa, yp, "phase-point-a", `A (${shareA.toFixed(0)}%)`],
+    [xb, yp, "phase-point-b", `B (${shareB.toFixed(0)}%)`],
+  ]) {
+    svg.append(
+      svgEl("circle", { cx: Number(px).toFixed(1), cy: Number(py).toFixed(1), r: "5.0", class: String(cls) }),
+      svgEl("text", { x: (Number(px) + 6).toFixed(1), y: (Number(py) - 6).toFixed(1), class: "svg-gene-tag" }, String(lbl)),
+    );
+  }
+
+  svg.append(svgEl("text", { x: "98", y: "210", class: "svg-label" }, "操作ガイド実効AGO2装填シェア (%) →"));
+
+  card.append(h, cap, svg);
+  return card;
+}
+
+function buildGeneChannelWaterfallSvg(item) {
+  const svg = svgEl("svg", {
+    viewBox: "0 0 340 94",
+    class: "viz-svg",
+    role: "img",
+    "aria-label": `${item.Gene_Symbol || "Gene"} counterfactual channel attribution waterfall chart`,
+  });
+  const channels = [
+    ["操作", Number(item.perturbed_mirna_log2fc || 0)],
+    ["同族", Number(item.sibling_family_log2fc || 0)],
+    ["他miR", Number(item.other_mirnas_log2fc || 0)],
+    ["非線形", Number(item.nonlinear_interaction_log2fc || 0)],
+    ["TF", Number(item.tf_cascade_log2fc || 0)],
+    ["合計", Number(item.log2_fold_change || 0)],
+  ];
+  const maxSpan = Math.max(0.25, ...channels.map(([, v]) => Math.abs(v)));
+  const zeroX = 185;
+  const scale = 120 / maxSpan;
+  const zLine = document.createElementNS(SVG_NS, "line");
+  zLine.setAttribute("x1", String(zeroX));
+  zLine.setAttribute("y1", "6");
+  zLine.setAttribute("x2", String(zeroX));
+  zLine.setAttribute("y2", "88");
+  zLine.setAttribute("class", "svg-zero");
+  svg.append(zLine);
+
+  channels.forEach(([lbl, val], idx) => {
+    const y = 8 + idx * 14;
+    const t = document.createElementNS(SVG_NS, "text");
+    t.setAttribute("x", "6");
+    t.setAttribute("y", String(y + 9));
+    t.setAttribute("class", "svg-label");
+    t.textContent = `${lbl} (${val >= 0 ? "+" : ""}${val.toFixed(2)})`;
+    svg.append(t);
+
+    const w = Math.max(1.5, Math.abs(val) * scale);
+    const x = val >= 0 ? zeroX : zeroX - w;
+    const rect = document.createElementNS(SVG_NS, "rect");
+    rect.setAttribute("x", x.toFixed(1));
+    rect.setAttribute("y", String(y + 1));
+    rect.setAttribute("width", w.toFixed(1));
+    rect.setAttribute("height", "9");
+    rect.setAttribute("rx", "2");
+    rect.setAttribute("class", idx === 5 ? "wf-bar-net" : val >= 0 ? "wf-bar-pos" : "wf-bar-neg");
+    svg.append(rect);
+  });
+  return svg;
+}
+
+function buildMediationForestSvg(result) {
+  const decl = result.declaredExperimentAudit || {};
+  const arms = [
+    ["Intact (WT)", decl.intactEffectLog2FC, decl.intactEffectSeLog2FC],
+    ["Mediator Deletion", decl.mediatorDeletionEffectLog2FC, decl.mediatorDeletionSeLog2FC],
+    ["Restored Rescue", decl.restoredEffectLog2FC, decl.restoredEffectSeLog2FC],
+  ].filter(([, mu]) => typeof mu === "number" && Number.isFinite(mu));
+  if (!arms.length) return null;
+
+  const svg = svgEl("svg", {
+    viewBox: "0 0 460 110",
+    class: "viz-svg",
+    role: "img",
+    "aria-label": "Batch-orthogonal 4-arm causal mediation forest plot",
+  });
+  const maxAbs = Math.max(0.4, ...arms.map(([, m, se]) => Math.abs(m) + 2.2 * Number(se || 0.05)));
+  const zeroX = 270;
+  const scale = 155 / maxAbs;
+
+  const zLine = document.createElementNS(SVG_NS, "line");
+  zLine.setAttribute("x1", String(zeroX));
+  zLine.setAttribute("y1", "12");
+  zLine.setAttribute("x2", String(zeroX));
+  zLine.setAttribute("y2", "96");
+  zLine.setAttribute("class", "svg-zero");
+  svg.append(zLine);
+
+  arms.forEach(([name, mu, se], idx) => {
+    const y = 26 + idx * 28;
+    const ciHalf = 1.96 * Number(se || 0);
+    const xLo = zeroX + (mu - ciHalf) * scale;
+    const xHi = zeroX + (mu + ciHalf) * scale;
+    const xMu = zeroX + mu * scale;
+
+    const lbl = document.createElementNS(SVG_NS, "text");
+    lbl.setAttribute("x", "10");
+    lbl.setAttribute("y", String(y + 4));
+    lbl.setAttribute("class", "svg-gene-tag");
+    lbl.textContent = `${name}: ${mu >= 0 ? "+" : ""}${mu.toFixed(3)} ± ${ciHalf.toFixed(3)}`;
+    svg.append(lbl);
+
+    const whisker = document.createElementNS(SVG_NS, "line");
+    whisker.setAttribute("x1", xLo.toFixed(1));
+    whisker.setAttribute("y1", String(y));
+    whisker.setAttribute("x2", xHi.toFixed(1));
+    whisker.setAttribute("y2", String(y));
+    whisker.setAttribute("class", "svg-axis");
+    svg.append(whisker);
+
+    const dot = document.createElementNS(SVG_NS, "circle");
+    dot.setAttribute("cx", xMu.toFixed(1));
+    dot.setAttribute("cy", String(y));
+    dot.setAttribute("r", "4.5");
+    dot.setAttribute("class", idx === 1 ? "dot-direct" : "dot-comp");
+    svg.append(dot);
+  });
+  return svg;
+}
+
 function renderMediationResult(result) {
   if (els.vizBentoGrid) {
     els.vizBentoGrid.innerHTML = "";
@@ -2886,11 +3820,43 @@ function renderMediationResult(result) {
   const card = document.createElement("div");
   card.className = "designer-card full-width";
   const h = document.createElement("h4");
-  h.textContent = `細胞内媒介検証サマリー (${result.targetGene} · ${result.candidateMediator})`;
+  h.textContent = `細胞内4証拠軸スコアカード & バッチ直交フォレストプロット (${result.targetGene} · ${result.candidateMediator})`;
+  card.append(h);
+
+  const axesGrid = document.createElement("div");
+  axesGrid.className = "mediation-axes-grid";
+  for (const [title, okFlag, statusStr] of [
+    ["1. 基準物理結合", axes.baselineBindingVerified, axes.baselineBindingStatus || "-"],
+    ["2. 欠失依存性 (ΔMRE/KO)", axes.deletionDependencySupported, axes.deletionDependencyStatus || "-"],
+    ["3. 装填・占有変化整合", axes.loadingAndOccupancyShiftConcordant, axes.siteOccupancyShiftStatus || "-"],
+    ["4. 復元レスキュー回復", axes.restorationRescueSupported, axes.restorationStatus || "-"],
+    ["5. バッチ直交識別性", axes.batchDeconfounded !== false && !axes.batchConfounded, axes.batchConfounded ? "confounded" : "orthogonal"],
+  ]) {
+    const ac = document.createElement("div");
+    ac.className = `med-axis-card ${okFlag ? "axis-pass" : "axis-fail"}`;
+    const st = document.createElement("strong");
+    st.textContent = `${okFlag ? "✓" : "△"} ${title}`;
+    const sp = document.createElement("span");
+    sp.textContent = `状態: ${statusStr}`;
+    ac.append(st, sp);
+    axesGrid.append(ac);
+  }
+  card.append(axesGrid);
+
+  const forestSvg = buildMediationForestSvg(result);
+  if (forestSvg) {
+    card.append(forestSvg);
+  }
+
+  const rawDet = document.createElement("details");
+  rawDet.className = "rev-detail-drawer";
+  const rawSum = document.createElement("summary");
+  rawSum.textContent = "監査用 完全JSON出力を表示";
   const pre = document.createElement("pre");
   pre.className = "mediation-json-preview";
   pre.textContent = JSON.stringify(result, null, 2);
-  card.append(h, pre);
+  rawDet.append(rawSum, pre);
+  card.append(rawDet);
   els.validationDesignerPanel.append(card);
 }
 
@@ -2915,6 +3881,7 @@ function renderOptionResult(result) {
     renderStoichiometryResult(result);
     return;
   }
+  state.lastPerturbationResult = result;
   els.optionMessages.innerHTML = "";
   for (const warning of result.warnings || []) {
     const item = document.createElement("div");
@@ -2927,7 +3894,12 @@ function renderOptionResult(result) {
   summary.className = "message ok";
   if (els.vizBentoGrid) {
     els.vizBentoGrid.innerHTML = "";
-    els.vizBentoGrid.append(buildStoichiometryDonutCard(result), buildMaScatterCard(result));
+    els.vizBentoGrid.append(
+      buildStoichiometryDonutCard(result),
+      buildMaScatterCard(result),
+      buildDiscordanceQuadrantSvgCard(result),
+      buildAgo2PhaseDiagramSvgCard(result),
+    );
     els.vizBentoGrid.hidden = false;
   }
   renderValidationDesigner(result);
@@ -2961,8 +3933,9 @@ function renderOptionResult(result) {
   }
   const jwMap = result.isoformCooccurrenceSummary?.jointSignAndAffinityWitnessesByGene;
   if (jwMap && Object.keys(jwMap).length > 0) {
-    const blobUrl = URL.createObjectURL(
+    const blobUrl = registerBlobUrl(
       new Blob([JSON.stringify(jwMap, null, 2)], { type: "application/json;charset=utf-8" }),
+      "job",
     );
     const wLink = document.createElement("a");
     wLink.href = blobUrl;
@@ -3127,13 +4100,194 @@ function renderOptionResult(result) {
         row.append(c);
       }
       row.append(dirCell);
-      for (const v of [fcDisplay, satHeadR]) {
-        const c = document.createElement("td");
-        c.textContent = v;
-        row.append(c);
+      const fcCell = document.createElement("td");
+      fcCell.textContent = fcDisplay;
+      row.append(fcCell);
+
+      const chCell = document.createElement("td");
+      const badgeWrap = document.createElement("div");
+      badgeWrap.className = "channel-badge-row";
+      for (const [lbl, rawV] of [
+        ["操作", item.perturbed_mirna_log2fc],
+        ["同族", item.sibling_family_log2fc],
+        ["他miR", item.other_mirnas_log2fc],
+        ["TF", item.tf_cascade_log2fc],
+      ]) {
+        const nv = Number(rawV || 0);
+        if (Math.abs(nv) < 0.01 && lbl !== "操作") continue;
+        const bp = document.createElement("span");
+        bp.className = `ch-pill ${nv > 0.01 ? "pos" : nv < -0.01 ? "neg" : ""}`;
+        bp.textContent = `${lbl}:${nv >= 0 ? "+" : ""}${nv.toFixed(2)}`;
+        badgeWrap.append(bp);
       }
+      if (item.apa_assumption_dependent_1_5x === true || item.apa_assumption_dependent_1_5x === "True") {
+        const apaPill = document.createElement("span");
+        apaPill.className = "ch-pill apa-warn";
+        apaPill.textContent = "APA依存(要3′UTR定量)";
+        badgeWrap.append(apaPill);
+      }
+      if (item.dose_top20_all_grid === true || item.dose_top20_all_grid === "True") {
+        const stPill = document.createElement("span");
+        stPill.className = "ch-pill sweetspot-stable-pill";
+        stPill.textContent = "★全用量Top20安定";
+        badgeWrap.append(stPill);
+      }
+      const protoBtn = document.createElement("button");
+      protoBtn.type = "button";
+      protoBtn.className = "gene-protocol-btn";
+      protoBtn.textContent = "🧪 検証設計";
+      protoBtn.addEventListener("click", () => selectGeneForInteractiveProtocolCard(item.Gene_Symbol));
+      badgeWrap.append(protoBtn);
+      const wfDet = document.createElement("details");
+      wfDet.className = "channel-waterfall-drawer";
+      const wfSum = document.createElement("summary");
+      wfSum.textContent = isoRange ? "4チャネル内訳・許容区間を表示" : "4チャネル内訳・ウォーターフォールを表示";
+      const wfMeta = document.createElement("p");
+      wfMeta.className = "channel-waterfall-meta";
+      wfMeta.textContent = satHeadR;
+      wfDet.append(wfSum, wfMeta, buildGeneChannelWaterfallSvg(item));
+      if (isoRange) {
+        wfDet.append(buildConstructiveWitnessMiniBarSvg(item));
+      }
+      chCell.append(badgeWrap, wfDet);
+      row.append(chCell);
       els.optionGeneTable.append(row);
     }
+  }
+}
+
+const OPTION_URL_TO_ASYNC_JOB_TYPE = {
+
+function buildConstructiveWitnessMiniBarSvg(gItem) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 220 26");
+  svg.setAttribute("class", "witness-minibar-svg");
+  const loOuter = Number(gItem.outerMinLog2FC ?? gItem.minLog2FC ?? gItem.isoform_min_log2fc ?? 0);
+  const hiOuter = Number(gItem.outerMaxLog2FC ?? gItem.maxLog2FC ?? gItem.isoform_max_log2fc ?? 0);
+  const loAch = Number(gItem.achievedMinLog2FC ?? gItem.isoform_achieved_min_log2fc ?? loOuter);
+  const hiAch = Number(gItem.achievedMaxLog2FC ?? gItem.isoform_achieved_max_log2fc ?? hiOuter);
+  const nom = Number(gItem.nestedLog2FC ?? gItem.calibrated_log2_fold_change ?? gItem.log2_fold_change ?? 0);
+  const spanAbs = Math.max(0.85, Math.abs(loOuter), Math.abs(hiOuter), Math.abs(nom)) * 1.15;
+  const toX = (val) => Math.max(8, Math.min(212, 110 + (Number(val || 0) / spanAbs) * 100));
+
+  const mk = (tag, attrs) => {
+    const el = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+    return el;
+  };
+  svg.append(
+    mk("line", { x1: 8, y1: 13, x2: 212, y2: 13, class: "witness-axis-line" }),
+    mk("line", { x1: 110, y1: 3, x2: 110, y2: 23, class: "witness-zero-line" }),
+    mk("line", { x1: toX(-0.585), y1: 5, x2: toX(-0.585), y2: 21, class: "witness-thr-line" }),
+    mk("line", { x1: toX(0.585), y1: 5, x2: toX(0.585), y2: 21, class: "witness-thr-line" })
+  );
+  const xOut1 = toX(Math.min(loOuter, hiOuter));
+  const xOut2 = toX(Math.max(loOuter, hiOuter));
+  svg.append(mk("rect", { x: xOut1, y: 7, width: Math.max(2, xOut2 - xOut1), height: 12, rx: 3, class: "witness-band-outer" }));
+  const xAch1 = toX(Math.min(loAch, hiAch));
+  const xAch2 = toX(Math.max(loAch, hiAch));
+  svg.append(mk("rect", { x: xAch1, y: 9, width: Math.max(2, xAch2 - xAch1), height: 8, rx: 2, class: "witness-band-achieved" }));
+  svg.append(
+    mk("circle", { cx: xAch1, cy: 13, r: 3.5, class: "witness-dot-min" }),
+    mk("circle", { cx: xAch2, cy: 13, r: 3.5, class: "witness-dot-max" }),
+    mk("line", { x1: toX(nom), y1: 4, x2: toX(nom), y2: 22, class: "witness-nominal-tick" })
+  );
+  const ttl = document.createElementNS(ns, "title");
+  ttl.textContent = `外側包含=[${loOuter.toFixed(3)}, ${hiOuter.toFixed(3)}] / 構成的達成証人=[${loAch.toFixed(3)}, ${hiAch.toFixed(3)}] log2FC`;
+  svg.append(ttl);
+  return svg;
+}
+  "/api/options/mirna-perturbation": "mirna_perturbation",
+  "/api/options/mirna": "mirna_perturbation",
+  "/api/options/isomir": "isomir",
+  "/api/options/reverse-mirage": "reverse_mirage",
+  "/api/options/dose-response": "dose_response",
+  "/api/options/stoichiometry-sensitivity": "stoichiometry",
+  "/api/options/stoichiometry": "stoichiometry",
+  "/api/options/mediation-verification": "mediation_verify",
+  "/api/options/mediation-verify": "mediation_verify",
+  "/api/options/protocol-card": "protocol_card",
+};
+
+async function runJsonJobWithAsyncQueue(syncUrl, asyncJobType, payload, labelText, messageTargetEl = els.messages) {
+  const msgContainer = messageTargetEl || els.messages;
+  if (!state.config?.asyncJobsSupported || !asyncJobType) {
+    const response = await fetch(syncUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await readApiResponse(response);
+    if (!response.ok) throw new Error(data.error || "Request failed.");
+    return data;
+  }
+
+  const subRes = await fetch("/api/jobs/submit", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ endpoint: syncUrl, jobType: asyncJobType, payload }),
+  });
+  if (subRes.status === 404) {
+    const response = await fetch(syncUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await readApiResponse(response);
+    if (!response.ok) throw new Error(data.error || "Request failed.");
+    return data;
+  }
+  const subData = await readApiResponse(subRes);
+  if (!subRes.ok) throw new Error(subData.error || "Job submission failed.");
+  const asyncJobId = subData.asyncJobId;
+  let cancelledByUser = false;
+  let cancelRequestedMs = 0;
+
+  const banner = document.createElement("div");
+  banner.className = "message warn async-job-banner";
+  const statusSpan = document.createElement("span");
+  statusSpan.textContent = `${labelText} を実行中... (ジョブ ${asyncJobId})`;
+  const cancelBtn = document.createElement("button");
+  cancelBtn.type = "button";
+  cancelBtn.className = "async-cancel-btn";
+  cancelBtn.textContent = "中断";
+  cancelBtn.addEventListener("click", async () => {
+    cancelledByUser = true;
+    cancelRequestedMs = Date.now();
+    cancelBtn.disabled = true;
+    statusSpan.textContent = `${labelText} の協調的中断を要求中... (ジョブ ${asyncJobId})`;
+    try {
+      await fetch(`/api/jobs/${encodeURIComponent(asyncJobId)}`, { method: "DELETE" });
+    } catch {
+      // Ignore network race on cancellation
+    }
+  });
+  banner.append(statusSpan, cancelBtn);
+  msgContainer.innerHTML = "";
+  msgContainer.append(banner);
+
+  const startedMs = Date.now();
+  while (true) {
+    await new Promise((resolve) => setTimeout(resolve, Date.now() - startedMs < 2000 ? 220 : 450));
+    const pollRes = await fetch(`/api/jobs/${encodeURIComponent(asyncJobId)}`);
+    const pollData = await readApiResponse(pollRes);
+    if (!pollRes.ok) throw new Error(pollData.error || "Failed to poll async job status.");
+    const st = pollData.status;
+    if (st === "completed" && pollData.result && !cancelledByUser) {
+      msgContainer.innerHTML = "";
+      return pollData.result;
+    }
+    if (st === "failed") {
+      throw new Error(pollData.error || "Async analysis failed.");
+    }
+    if (st === "cancelled" || (cancelledByUser && st === "completed") || (cancelledByUser && Date.now() - cancelRequestedMs > 30000)) {
+      throw new Error("解析ジョブを中断しました。");
+    }
+    const elapsedSec = ((Date.now() - startedMs) / 1000).toFixed(1);
+    statusSpan.textContent = st === "cancelling"
+      ? `${labelText} を安全に停止中 (${elapsedSec}s)...`
+      : `${labelText} を計算中 (${st} · ${elapsedSec}s)...`;
   }
 }
 
@@ -3143,13 +4297,8 @@ async function postOption(url, payload) {
   }
   setOptionBusy(true);
   try {
-    const response = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const data = await readApiResponse(response);
-    if (!response.ok) throw new Error(data.error || "Option analysis failed.");
+    const asyncType = OPTION_URL_TO_ASYNC_JOB_TYPE[url] || "";
+    const data = await runJsonJobWithAsyncQueue(url, asyncType, payload, "Step 2 摂動・逆推論", els.optionMessages);
     renderOptionResult(data);
   } finally {
     setOptionBusy(false);
@@ -3212,6 +4361,13 @@ async function submitAnalysis(event) {
       maxMirnaMolecules: Number(els.maxMirna.value || 12000),
       stoichiometryRatio: stoichRaw ? Number(stoichRaw) : undefined,
       activeMirnaFraction: Number(els.activeMirnaFraction.value || 0.5),
+      apoAgo2TurnoverRatio: els.apoAgo2TurnoverRatio ? Number(els.apoAgo2TurnoverRatio.value || 1.0) : 1.0,
+      cdsDecoyDemandFraction: els.cdsDecoyDemandFraction ? Number(els.cdsDecoyDemandFraction.value || 0.0) : 0.0,
+      nonconservedSeedSpongeFraction: els.nonconservedSeedSpongeFraction ? Number(els.nonconservedSeedSpongeFraction.value || 0.0) : 0.0,
+      amplitudeCalibrationMode: els.amplitudeCalibrationMode ? els.amplitudeCalibrationMode.value : "raw_biophysical",
+      observedCellularAgo2OccupancyFraction: els.observedCellularAgo2Occupancy?.value?.trim()
+        ? Number(els.observedCellularAgo2Occupancy.value)
+        : undefined,
       repressionStrength: Number(els.repressionStrength.value || 0.8),
       maxMrnaMolecules: Number(els.maxMrna.value || 250000),
       randomSeed: els.randomSeed.value ? Number(els.randomSeed.value) : undefined,
@@ -3224,6 +4380,12 @@ async function submitAnalysis(event) {
     if (step1UtrSeqRaw) {
       optionsObj.utrSequencesText = step1UtrSeqRaw;
     }
+    if (state.showcaseBaselineRnaText) {
+      filePayload.baselineRnaText = state.showcaseBaselineRnaText;
+    }
+    if (state.activeShowcaseOptionsOverride) {
+      Object.assign(optionsObj, state.activeShowcaseOptionsOverride);
+    }
     const payload = {
       tissue: els.tissue.value,
       condition: els.condition.value,
@@ -3232,23 +4394,22 @@ async function submitAnalysis(event) {
       ...filePayload,
       options: optionsObj,
     };
-    const response = file && !state.demoInput && !serverFilePath
-      ? await fetch("/api/analyze-upload", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/octet-stream",
-            "X-Mir-File-Name": encodeURIComponent(file.name),
-            "X-Mir-Analysis": encodeURIComponent(JSON.stringify(payload)),
-          },
-          body: file,
-        })
-      : await fetch("/api/analyze", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
-    const data = await readApiResponse(response);
-    if (!response.ok) throw new Error(data.error || "Analysis failed.");
+    let data;
+    if (file && !state.demoInput && !serverFilePath) {
+      const response = await fetch("/api/analyze-upload", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-Mir-File-Name": encodeURIComponent(file.name),
+          "X-Mir-Analysis": encodeURIComponent(JSON.stringify(payload)),
+        },
+        body: file,
+      });
+      data = await readApiResponse(response);
+      if (!response.ok) throw new Error(data.error || "Analysis failed.");
+    } else {
+      data = await runJsonJobWithAsyncQueue("/api/analyze", "step1_baseline", payload, "Step 1 基準状態平衡");
+    }
     renderResult(data);
   } catch (error) {
     setMessage(error.message || String(error), "error");
@@ -3333,7 +4494,7 @@ function attachExpertPerturbationOverrides(reqPayload) {
 async function submitMirnaOption(event) {
   event.preventDefault();
   if (state.optionBusy) return;
-  setMessage("");
+  setOptionMessage("");
   try {
     const reqPayload = {
       jobId: state.currentJobId,
@@ -3342,23 +4503,29 @@ async function submitMirnaOption(event) {
       tfCascadeMode: els.tfCascadeMode ? els.tfCascadeMode.value : "auto",
       perturbFamily: Boolean(els.optionPerturbFamily?.checked),
     };
+    const rawAssayHrs = els.assayDurationHours?.value?.trim() ?? "";
+    if (rawAssayHrs !== "") {
+      reqPayload.assayDurationHours = Number(rawAssayHrs);
+    }
     attachLocusOptionsToPayload(reqPayload);
     attachPostPerturbationAgo2IpToPayload(reqPayload);
     attachExpertPerturbationOverrides(reqPayload);
     await postOption("/api/options/mirna-perturbation", reqPayload);
   } catch (error) {
-    setMessage(error.message || String(error), "error");
+    setOptionMessage(error.message || String(error), "error");
   }
 }
 
 async function submitDoseResponse() {
   if (state.optionBusy) return;
-  setMessage("");
+  setOptionMessage("");
   try {
     const reqPayload = {
       jobId: state.currentJobId,
       mirna: els.optionMirna.value,
       perturbFamily: Boolean(els.optionPerturbFamily?.checked),
+      modality: els.doseModalitySelect ? els.doseModalitySelect.value : "mimic",
+      tfCascadeMode: els.tfCascadeMode ? els.tfCascadeMode.value : "off",
     };
     attachExpertPerturbationOverrides(reqPayload);
     const empDoseRaw = els.empiricalDoseSeriesText?.value?.trim() || "";
@@ -3367,13 +4534,13 @@ async function submitDoseResponse() {
     }
     await postOption("/api/options/dose-response", reqPayload);
   } catch (error) {
-    setMessage(error.message || String(error), "error");
+    setOptionMessage(error.message || String(error), "error");
   }
 }
 
 async function submitMediationVerification() {
   if (state.optionBusy) return;
-  setMessage("");
+  setOptionMessage("");
   try {
     const targetGene = els.mediationTargetGene?.value?.trim() || "";
     const candidateMediator = els.mediationCandidateMediator?.value?.trim() || "";
@@ -3396,13 +4563,13 @@ async function submitMediationVerification() {
     }
     await postOption("/api/options/mediation-verification", reqPayload);
   } catch (error) {
-    setMessage(error.message || String(error), "error");
+    setOptionMessage(error.message || String(error), "error");
   }
 }
 
 async function submitStoichiometrySensitivity() {
   if (state.optionBusy) return;
-  setMessage("");
+  setOptionMessage("");
   try {
     const reqPayload = {
       jobId: state.currentJobId,
@@ -3411,6 +4578,10 @@ async function submitStoichiometrySensitivity() {
       tfCascadeMode: els.tfCascadeMode ? els.tfCascadeMode.value : "auto",
       perturbFamily: Boolean(els.optionPerturbFamily?.checked),
     };
+    const rawAssayHrs = els.assayDurationHours?.value?.trim() ?? "";
+    if (rawAssayHrs !== "") {
+      reqPayload.assayDurationHours = Number(rawAssayHrs);
+    }
     if (els.optionLocus && !els.optionLocusWrap?.hidden && els.optionLocus.value) {
       reqPayload.locusId = els.optionLocus.value;
       if (els.optionLocus.value !== "ALL_LOCI" && els.optionLocusShareMode?.value) {
@@ -3424,14 +4595,14 @@ async function submitStoichiometrySensitivity() {
     attachExpertPerturbationOverrides(reqPayload);
     await postOption("/api/options/stoichiometry-sensitivity", reqPayload);
   } catch (error) {
-    setMessage(error.message || String(error), "error");
+    setOptionMessage(error.message || String(error), "error");
   }
 }
 
 async function submitReverseMirage(event) {
   event.preventDefault();
   if (state.optionBusy) return;
-  setMessage("");
+  setOptionMessage("");
   try {
     const payload = { jobId: state.currentJobId };
     if (els.reverseTargetScoreScope?.value) payload.targetScoreScope = els.reverseTargetScoreScope.value;
@@ -3473,14 +4644,14 @@ async function submitReverseMirage(event) {
     }
     await postOption("/api/options/reverse-mirage", payload);
   } catch (error) {
-    setMessage(error.message || String(error), "error");
+    setOptionMessage(error.message || String(error), "error");
   }
 }
 
 async function submitIsomirOption(event) {
   event.preventDefault();
   if (state.optionBusy) return;
-  setMessage("");
+  setOptionMessage("");
   try {
     const isoBVal = els.isomirB?.value || "";
     const expSites = els.experimentalSitesText?.value?.trim() || "";
@@ -3513,7 +4684,7 @@ async function submitIsomirOption(event) {
     }
     await postOption("/api/options/isomir", reqPayload);
   } catch (error) {
-    setMessage(error.message || String(error), "error");
+    setOptionMessage(error.message || String(error), "error");
   }
 }
 
@@ -3595,6 +4766,8 @@ for (const settingEl of [
   els.postBindingEfficacyMode,
   els.closeSiteInteractionMode,
   els.activeMirnaFraction,
+  els.apoAgo2TurnoverRatio,
+  els.observedCellularAgo2Occupancy,
   els.rankCouplingBeta,
   els.repressionMode,
   els.ago2LoadingMode,
@@ -3690,9 +4863,180 @@ els.observedRnaText?.addEventListener("input", () => {
 });
 els.inputType?.addEventListener("change", () => {
   if (els.inputType.value === "ago2_ip") {
-    if (els.activeMirnaFraction) els.activeMirnaFraction.value = "1";
+    // S-05: AGO2-IP measures guide composition within loaded AGO2, NOT 100% cellular AGO2 saturation!
+    if (els.activeMirnaFraction) els.activeMirnaFraction.value = "0.85";
     if (els.ago2LoadingMode) els.ago2LoadingMode.value = "linear";
     updateCalculationSummary();
+  }
+});
+
+function renderShowcaseCardsFromConfig(showcases) {
+  if (!els.showcaseCardGrid || !Array.isArray(showcases) || showcases.length === 0) return;
+  els.showcaseCardGrid.innerHTML = "";
+  for (const sc of showcases) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "showcase-card";
+    btn.dataset.showcaseId = sc.id;
+    const kicker = document.createElement("span");
+    kicker.className = "showcase-kicker";
+    kicker.textContent = sc.badge || "Discovery Showcase";
+    const strong = document.createElement("strong");
+    strong.textContent = sc.title || sc.id;
+    const small = document.createElement("small");
+    small.textContent = sc.subtitle || sc.whyUnique || "";
+    btn.append(kicker, strong, small);
+    els.showcaseCardGrid.append(btn);
+  }
+}
+
+async function runSignatureShowcase(showcaseId) {
+  if (state.busy || state.optionBusy) return;
+  const showcases = state.config?.signatureShowcases || [];
+  // Support both canonical SSOT IDs and legacy HTML fallback IDs
+  const legacyMap = {
+    ago2_hijack_hmga2: "showcase_indirect_derepression",
+    isomir_5p_rewiring: "showcase_5p_isomir_rewiring",
+    reverse_paralog_deconvolution: "showcase_reverse_driver_vs_shadow",
+  };
+  const resolvedId = legacyMap[showcaseId] || showcaseId;
+  const sc = showcases.find((item) => item.id === resolvedId || item.id === showcaseId);
+  if (!sc) return;
+
+  clearDemoInput();
+  // Clear stale file inputs & expert overrides before 1-click showcase execution
+  for (const fileEl of [els.fileInput, els.baselineRnaFile, els.observedRnaFile, els.observedEffectFile, els.replicateMatrixFile, els.postAgo2IpCsvFile]) {
+    if (fileEl) fileEl.value = "";
+  }
+  for (const txtEl of [
+    els.serverFilePath,
+    els.utrIsoformProfilesText,
+    els.siteIsoformRatiosText,
+    els.observedCellularAgo2Occupancy,
+    els.maskedSiteKeysText,
+    els.siteAffinityOverridesText,
+    els.pertUtrSequencesText,
+    els.postAgo2IpSampleId,
+    els.postAgo2IpCsvText,
+    els.postAgo2IpPerturbedShare,
+    els.postAgo2IpCellularOccupancy,
+    els.postAgo2IpPanelShare,
+    els.observedRnaText,
+  ]) {
+    if (txtEl) txtEl.value = "";
+  }
+  if (els.mirnaFileBadge) {
+    els.mirnaFileBadge.textContent = "未選択（デモまたは下の貼り付けも可）";
+    els.mirnaFileBadge.classList.remove("loaded");
+  }
+  if (els.baselineFileBadge) {
+    els.baselineFileBadge.textContent = "未指定：選択組織のHPA参照を使用";
+    els.baselineFileBadge.classList.remove("loaded");
+  }
+  state.showcaseBaselineRnaText = sc.step1?.baselineRnaText || "";
+  state.activeShowcaseOptionsOverride = sc.step1?.options ? { ...sc.step1.options } : null;
+  if (els.dataUseAcknowledged) els.dataUseAcknowledged.checked = true;
+  if (els.pasteDrawer) els.pasteDrawer.open = true;
+
+  const s1 = sc.step1 || {};
+  if (s1.tissue && els.tissue) {
+    els.tissue.value = s1.tissue;
+    updateAvailability();
+  }
+  if (s1.condition && els.condition) {
+    els.condition.value = s1.condition;
+    updateAvailability();
+  }
+  if (s1.inputType && els.inputType) {
+    els.inputType.value = s1.inputType;
+  }
+  const opts = s1.options || {};
+  if (opts.presetProfile && els.presetProfileSelect) {
+    els.presetProfileSelect.value = opts.presetProfile;
+    applyPresetProfile(opts.presetProfile);
+  }
+  if (opts.matchingMode && els.matchingMode) els.matchingMode.value = opts.matchingMode;
+  if (opts.activeMirnaFraction != null && els.activeMirnaFraction) els.activeMirnaFraction.value = String(opts.activeMirnaFraction);
+  if (opts.observedCellularAgo2OccupancyFraction != null && els.observedCellularAgo2Occupancy) {
+    els.observedCellularAgo2Occupancy.value = String(opts.observedCellularAgo2OccupancyFraction);
+  }
+  if (opts.maxMirnaMolecules != null && els.maxMirna) els.maxMirna.value = String(opts.maxMirnaMolecules);
+  if (opts.maxMrnaMolecules != null && els.maxMrna) els.maxMrna.value = String(opts.maxMrnaMolecules);
+  if (opts.apoAgo2TurnoverRatio != null && els.apoAgo2TurnoverRatio) els.apoAgo2TurnoverRatio.value = String(opts.apoAgo2TurnoverRatio);
+  if (els.pastedText && s1.pastedText) {
+    els.pastedText.value = s1.pastedText;
+  }
+  if (els.step1UtrSequencesText) {
+    els.step1UtrSequencesText.value = s1.utrSequencesText || "";
+  }
+  if (opts.presetProfile && els.presetProfileSelect) {
+    els.presetProfileSelect.value = opts.presetProfile;
+  }
+  syncSubmitState();
+
+  const s2Opt = sc.step2Option;
+  const s2 = sc.step2Payload || {};
+  if (s2Opt === "isomir") {
+    setWorkflowMode("isomir");
+  } else if (s2Opt === "reverse_mirage") {
+    setWorkflowMode("reverse");
+  } else {
+    setWorkflowMode("forward");
+  }
+
+  try {
+    await submitAnalysis(new Event("submit"));
+  } finally {
+    state.showcaseBaselineRnaText = "";
+    state.activeShowcaseOptionsOverride = null;
+  }
+  if (!state.currentJobId) return;
+
+  if (s2Opt === "mirna_perturbation") {
+    if (els.optionMirna && s2.mirna) {
+      renderOptionMirnaOptions(s2.mirna);
+      els.optionMirna.value = s2.mirna;
+    }
+    if (els.optionEffect && s2.effect) els.optionEffect.value = s2.effect;
+    syncModalityCards();
+    await postOption("/api/options/mirna-perturbation", { jobId: state.currentJobId, ...s2 });
+  } else if (s2Opt === "dose_response") {
+    if (els.optionMirna && s2.mirna) {
+      renderOptionMirnaOptions(s2.mirna);
+      els.optionMirna.value = s2.mirna;
+    }
+    syncModalityCards();
+    await postOption("/api/options/dose-response", { jobId: state.currentJobId, ...s2 });
+  } else if (s2Opt === "isomir") {
+    if (els.originalMirna && s2.originalMirna) {
+      renderIsomirSelectors(s2.originalMirna, s2.isomirA || "", s2.isomirB || "");
+    }
+    const pctA = s2.isomirAPercent ?? s2.percentA;
+    if (els.isomirAPercent && pctA != null) {
+      els.isomirAPercent.value = String(pctA);
+    }
+    await postOption("/api/options/isomir", {
+      jobId: state.currentJobId,
+      ...s2,
+      ...(pctA != null ? { isomirAPercent: Number(pctA), percentA: Number(pctA) } : {}),
+    });
+  } else if (s2Opt === "reverse_mirage") {
+    setReverseInputMode("effect_table");
+    if (els.observedEffectText && s2.effectTableText) {
+      els.observedEffectText.value = s2.effectTableText;
+    }
+    await postOption("/api/options/reverse-mirage", {
+      jobId: state.currentJobId,
+      reverseInputMode: "effect_table",
+      ...s2,
+    });
+  }
+}
+
+els.showcaseCardGrid?.addEventListener("click", (ev) => {
+  const btn = ev.target.closest("[data-showcase-id]");
+  if (btn) {
+    runSignatureShowcase(btn.dataset.showcaseId);
   }
 });
 

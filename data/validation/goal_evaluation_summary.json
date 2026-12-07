@@ -1,18 +1,18 @@
 {
   "scientificReadinessPct": 95,
-  "modelVersion": "1.22.5",
-  "analysisStateSchemaVersion": 24,
-  "elapsedSeconds": 195.29,
-  "passedItems": 256,
-  "totalItems": 257,
-  "achievementPct": 99.61,
-  "softwareAndDbPassedItems": 254,
-  "softwareAndDbTotalItems": 254,
+  "modelVersion": "1.24.0",
+  "analysisStateSchemaVersion": 31,
+  "elapsedSeconds": 92.99,
+  "passedItems": 329,
+  "totalItems": 330,
+  "achievementPct": 99.7,
+  "softwareAndDbPassedItems": 327,
+  "softwareAndDbTotalItems": 327,
   "softwareAndDbAchievementPct": 100.0,
   "breakdown": {
     "unitTests": {
-      "passed": 199,
-      "total": 199,
+      "passed": 239,
+      "total": 239,
       "skipped": 0,
       "failedIds": []
     },
@@ -21,8 +21,8 @@
       "total": 28
     },
     "round24ScientificAndParityGate": {
-      "passed": 27,
-      "total": 27,
+      "passed": 60,
+      "total": 60,
       "failedIds": []
     },
     "externalEmpiricalDatasets": {
@@ -64,7 +64,7 @@
       "detail": {
         "kdm2a_eff_aff": 0.453302,
         "expected_eff_aff": 0.453302,
-        "uses_min_bug": false
+        "z_two_sites_gt_one": true
       }
     },
     {
@@ -94,7 +94,6 @@
       "passed": true,
       "detail": {
         "post_ko_loaded_ago2_per_mrna": 0.03380153,
-        "baseline_loaded": 0.048,
         "stale_state_key_present": false
       }
     },
@@ -130,8 +129,9 @@
       "category": "round24_scientific_gate",
       "passed": true,
       "detail": {
-        "isomir_csv_key_typo_present": false,
-        "stage1_witness_truncated_at_top25": false
+        "evaluated_gene_count": 36,
+        "all_30plus_enclosed": true,
+        "isomir_completed": true
       }
     },
     {
@@ -159,7 +159,7 @@
       "passed": true,
       "detail": {
         "let7_sig": false,
-        "let7_joint_z": 0.7377
+        "let7_joint_z": 0.7414
       }
     },
     {
@@ -177,9 +177,10 @@
       "category": "round24_scientific_gate",
       "passed": true,
       "detail": {
-        "bad_4_plus_df_res_present": false,
-        "unmeasured_loss_drop_bug": false,
-        "has_perm_cond": true
+        "unmeasured_loss_has_q": true,
+        "has_cond_perm_col": true,
+        "residual_df": 3,
+        "smyth_eb_df": 3.0
       }
     },
     {
@@ -253,7 +254,7 @@
       "detail": {
         "lo500_nm": 130.060271,
         "unbalanced_ec50_nm": 5.042433,
-        "hardcoded_exploratory_tier": false
+        "observed_uncal_tier": "exploratory_uncalibrated_dose"
       }
     },
     {
@@ -280,7 +281,7 @@
       "category": "round24_scientific_gate",
       "passed": true,
       "detail": {
-        "main_passes_hek_id_to_gene": true,
+        "id_to_gene_maps_enst_to_pten": true,
         "mock_retained_count": 3
       }
     },
@@ -289,7 +290,6 @@
       "category": "round24_scientific_gate",
       "passed": true,
       "detail": {
-        "main_passes_mock_cols": true,
         "powerDesignStatus": "confirmed_mock_biological_replicate_variance"
       }
     },
@@ -298,9 +298,8 @@
       "category": "round24_scientific_gate",
       "passed": true,
       "detail": {
-        "fake_self_diff_present": false,
-        "calls_section19": true,
-        "runs_5nt_linear_acute": true
+        "has_section19_callable": true,
+        "5nt_linear_calibrated_guides": 2
       }
     },
     {
@@ -308,10 +307,10 @@
       "category": "round24_scientific_gate",
       "passed": true,
       "detail": {
-        "maxError": 2.220446049250313e-16,
+        "maxError": 6.661338147750939e-16,
         "reference": {
-          "G": -0.4112452955236273,
-          "H": 0.599312464661152
+          "G": -0.41124529550194144,
+          "H": 0.5993124647671082
         }
       }
     },
@@ -322,6 +321,381 @@
       "detail": {
         "benchmark_default_sink": 0.35,
         "public_default_sink": 0.35
+      }
+    },
+    {
+      "id": "R26-01_boltzmann_transfer_matrix_13nt_footprint_and_tnrc6_cooperativity",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "theta_none": 0.3333333333333333,
+        "theta_coop": 0.4088669950738916,
+        "cov_coop": 0.044650440437768446,
+        "clash_sum": 0.8,
+        "calibrated_lfc": -0.8190000000000001
+      }
+    },
+    {
+      "id": "R26-02_3prime_compensatory_g2_mismatch_survival_and_tdmd_detection",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "comp_g2mm_lfc": -0.12384063,
+        "comp_survived_offset6mer": true,
+        "tdmd_hit": {
+          "tdmdSusceptible": true,
+          "verifiedSeedType": "8mer",
+          "threePrimeWcPairs": 12,
+          "threePrimeWobblePairs": 0,
+          "maxContiguousThreePrimeWc": 12,
+          "centralBulgePreserved": true,
+          "registerOffsetFromSeed": 7,
+          "seedSpan": [
+            26,
+            33
+          ]
+        }
+      }
+    },
+    {
+      "id": "R26-03_reverse_mirage_custom_fasta_scan_and_guide_affinity_override",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "z_with_fasta_8mers": 3.9886,
+        "z_after_zero_ka_override": 0.5378
+      }
+    },
+    {
+      "id": "R26-04_reverse_mirage_3family_subspace_and_ov28_spill_suppression",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "fam_sub3_group_sig": true,
+        "fam_sub3_status": "group_detected_individually_unidentifiable",
+        "fam_ov28_sig": false
+      }
+    },
+    {
+      "id": "R26-05_ago2_ip_explicit_occupancy_gate_and_apo_turnover_ratio",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "unmeasured_flag": false,
+        "measured_flag": true,
+        "ko_loaded_apo1": 0.030854843791,
+        "ko_loaded_apo4": 0.019363570222
+      }
+    },
+    {
+      "id": "R26-06_unmeasured_apa_uncertainty_and_full_non_alpha_prioritization",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "apa_dependent": false,
+        "apa_span": 0.350341,
+        "zzzz_in_prioritized": true
+      }
+    },
+    {
+      "id": "R26-07_de_deadlocked_lodo_cv_donor_blup_and_single_dose_leak_suppression",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "tight_4donor_lodo_passed": true,
+        "wide_donor_single_nm_suppressed": true,
+        "blup_ec50_ordered": true
+      }
+    },
+    {
+      "id": "R26-08_mediation_non_intact_occupancy_audit_and_joint_sum_to_zero_batch_ols",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "failed_deletion_occ082_rejected": true,
+        "batch_offset_040_ols_proven": true
+      }
+    },
+    {
+      "id": "R26-09_prospective_trial_rejects_trivial_bounds_and_tiny_donor_fraction",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "tight_plan_ok": true,
+        "wide_bounds_rejected": true,
+        "tiny_fraction_rejected": true
+      }
+    },
+    {
+      "id": "R26-10_mirage_engine_sdk_wetlab_protocol_card_and_blas_tf_corr_parity",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "sdk_status": "completed",
+        "has_protocol_markdown": true,
+        "blas_vs_exact_corr_diff": 1.1102230246251565e-16
+      }
+    },
+    {
+      "id": "R27-01_single_hamiltonian_8_12nt_cooperativity_headroom_cap_and_woodbury",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "w_clash6": 0.0,
+        "w_grim10": 1.575,
+        "headroom_capped": 0.07972,
+        "woodbury_free": 81.1636
+      }
+    },
+    {
+      "id": "R27-02_tandem_apa_bounds_nested_donor_hc2_and_placebo_trial_rejection",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "apa_bounds": [
+          -0.521,
+          0.0
+        ],
+        "placebo_rejected": true,
+        "retained_unit_fe": true
+      }
+    },
+    {
+      "id": "R27-03_readonly_db_immutability_ssot_showcases_and_sequence_protocol_cli",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "cli_rc": 0,
+        "showcases_ok": true,
+        "hmga2_sc1_lfc": 0.6194,
+        "db_mtime_unchanged": true
+      }
+    },
+    {
+      "id": "R28-01_biophysics_35nt_horizon_smooth_euler_calibration_and_gu_tdmd",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "horizon_35nt": true,
+        "euler_channel_err": 0.0,
+        "tdmd_gu_wobble": 1
+      }
+    },
+    {
+      "id": "R28-02_acklam_chi2_rotation_invariant_nullspace_fieller_and_joint_blup",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "z_at_p020": 0.841621,
+        "chi2_err": 6.938893903907228e-17,
+        "nullspace_groups": [
+          [
+            0,
+            1,
+            2
+          ],
+          [
+            3,
+            4,
+            5
+          ],
+          [
+            6
+          ]
+        ],
+        "fieller_ci95": [
+          0.82923,
+          1.082142
+        ]
+      }
+    },
+    {
+      "id": "R28-03_orthogonal_arm4_rescue_zero_human_mirnome_seed_collisions_and_noncentral_t_power",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "screened_human_7mer_seeds": 2064,
+        "tested_guides": 43,
+        "collision_failures": 0
+      }
+    },
+    {
+      "id": "R28-04_async_jobtype_routing_strict_csp_cleanliness_and_v1_23_2_sync",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "async_endpoint_routing": true,
+        "strict_csp_clean": true,
+        "modelVersion": "1.24.0",
+        "schemaVersion": 31
+      }
+    },
+    {
+      "id": "R29-01_v1_23_3_csr_mmap_targetscan_split_view_pmei_and_showcase_ui_parity",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "csr_mmap_ok": true,
+        "pmei_pam_oligo_ok": true,
+        "ui_split_view_and_4showcases_ok": true
+      }
+    },
+    {
+      "id": "R30-01_v1_23_4_immutable_db_sidecar_s1_sponge_s2_pm_s3_orthogonal_s4_halflife_s5_tf_regulon",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "sidecar_seeds": 2064,
+        "sidecar_genes": 20835,
+        "curated_tf_edges": 220,
+        "myc_vs_gapdh_4h_lfc": [
+          0.7883,
+          0.1608
+        ]
+      }
+    },
+    {
+      "id": "R30-02_v1_23_4_cooperative_cancel_pure_bigwig_zlib_state_and_anndata_sdk",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "cooperative_cancel": true,
+        "pure_bigwig_v4": true,
+        "zlib_and_anndata_sdk": true
+      }
+    },
+    {
+      "id": "R30-03_v1_23_4_d1_blindspot_d2_titration_and_d5_ext03_preregistration_validator",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "d1_blindspot_ok": true,
+        "d2_titration_ok": true,
+        "d5_ext03_validator_passed": true
+      }
+    },
+    {
+      "id": "R31-01_v1_23_5_markov_row_stochastic_and_within_sitetype_kd_orthogonalization",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "markovRowStochastic": true,
+        "markovStationary": true,
+        "withinSiteTypeSpearmanVsNegLnKd": {
+          "8mer": 0.00877,
+          "7mer-m8": 0.0102,
+          "7mer-A1": 0.00096
+        }
+      }
+    },
+    {
+      "id": "R31-02_v1_23_5_prospective_trial_alias_rejection_and_unmeasured_template_safety",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "templateDraftUnmeasuredClean": true
+      }
+    },
+    {
+      "id": "R31-03_v1_23_5_assay_duration_t0_continuity_and_compositional_closure_identity",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "t0_exact_zero": true,
+        "t_eps_continuous": true
+      }
+    },
+    {
+      "id": "R31-04_v1_23_5_gauss_markov_contrast_identifiability_and_calibrated_only_blindspot",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "panelMatrixRank": 2,
+        "zeroSiteUp1_5xGeneCount": 0
+      }
+    },
+    {
+      "id": "R31-05_v1_23_5_decoupled_4stage_pipeline_and_pegrna_strand_geometry",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "plusStrandOk": true,
+        "minusStrandOk": true,
+        "expressedGenes": 3
+      }
+    },
+    {
+      "id": "R31-06_v1_23_5_require_npz_guard_and_canonical_preset_unification",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "requireNpzRaised": true,
+        "spongeFraction": 0.25
+      }
+    },
+    {
+      "id": "R32-01_v1_24_0_two_stage_biophysical_audit_npz_orth_ols_stoichiometry_and_accessibility",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "stage2MeanFwlSpearman": 1.0,
+        "clusterSignFlipP": 0.007812,
+        "curatedHalfLifeGenes": 150
+      }
+    },
+    {
+      "id": "R32-02_v1_24_0_emergent_cvar_specificity_sweet_spot_and_apa_witness_qpcr_assay",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "sweetSpotSharePct": 25.0,
+        "psiStar": 0.3801,
+        "deltaCtStar": 1.3956
+      }
+    },
+    {
+      "id": "R32-03_v1_24_0_single_pass_anndata_csc_and_exact_8world_shapley_cell_state_rewiring",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "coExpressedGeneCount": 2,
+        "maxAbsShapleyResidual": 0.0
+      }
+    },
+    {
+      "id": "R32-04_v1_24_0_turnkey_ext03_two_phase_freeze_evaluate_and_adversarial_rejection",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "positiveRoundtripPassed": true,
+        "sampleReuseRejected": true,
+        "gateAudit": {
+          "G1_protocol_sha256_integrity": true,
+          "G2_non_template_and_blacklist_clean": true,
+          "G3_reference_db_and_version_match": true,
+          "G4_prospective_heldout_rna_and_anti_leakage": true,
+          "G5_mediation_temporal_and_sample_independence": true,
+          "G6_four_arm_svd_batch_orthogonal_mediation": true,
+          "G7_goal_criteria_prospective_envelope": true
+        }
+      }
+    },
+    {
+      "id": "R32-05_v1_24_0_six_module_domain_decomposition_and_monkeypatch_transparency",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "serverAnalysisLines": 20078,
+        "monkeypatchPropagated": true
+      }
+    },
+    {
+      "id": "R32-06_v1_24_0_canonical_preset_ablation_ladder_and_witness_svg_ui",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "defaultCanonicalPresetId": "paper_benchmark_v1_24_0",
+        "ablationLadderCount": 11
       }
     },
     {
@@ -337,7 +711,7 @@
       "category": "external_empirical_dataset",
       "passed": true,
       "detail": {
-        "reason": "Both frozen external studies complete, all four contrasts scored in both directions"
+        "reason": "Both frozen external studies independently reproduced with verified descriptive uncertainty and derived tables"
       }
     },
     {
