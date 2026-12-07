@@ -695,12 +695,16 @@ class MirageEngine:
     def _build_step1_options(self, preset: str, input_type: str, extra_options: dict[str, Any] | None) -> dict[str, Any]:
         opts = resolve_preset_options(preset)
         opts["presetProfile"] = preset
-        # P1-06: AGO2-IP measures guide composition within loaded AGO2, NOT cellular AGO2 saturation; do not inject 0.85
-        # as an observed cellular occupancy unless the caller explicitly provides `observedCellularAgo2OccupancyFraction`.
-        if str(input_type).strip().lower() == "ago2_ip":
+        # P1-06 & R-06: AGO2-IP uses linear post-loading weights; AQ-seq uses 5'-nt MID affinity with linear molar counts (`5nt_linear`).
+        norm_it = str(input_type).strip().lower()
+        if norm_it == "ago2_ip":
             opts["ago2LoadingMode"] = "linear"
+        elif norm_it == "aqseq":
+            opts["ago2LoadingMode"] = "5nt_linear"
         if extra_options:
             opts.update(extra_options)
+            if norm_it == "aqseq" and "ago2LoadingMode" in extra_options:
+                opts["_explicitAgo2LoadingMode"] = True
         return opts
 
     def fit_baseline(
@@ -715,7 +719,7 @@ class MirageEngine:
         extra_options: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Run Step-1 baseline intracellular equilibrium calibration and return the baseline job dictionary."""
-        from server import analysis as A
+        from mirage_core import engine_core as A
 
         mirna_txt = (
             mirna_counts
@@ -759,7 +763,7 @@ class MirageEngine:
         extra_options: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Run perturbation either on an existing `job_id` or in one shot from `mirna_profile` (`Ext-2` unified)."""
-        from server import analysis as A
+        from mirage_core import engine_core as A
 
         eff_mir = mirna or perturbed_mirna
         if not eff_mir:
@@ -1073,7 +1077,7 @@ class MirageEngine:
         extra_payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Run Reverse MiRAGE simultaneous FWL + full-rank eigen-subspace multi-family deconvolution."""
-        from server import analysis as A
+        from mirage_core import engine_core as A
 
         base_res = self.fit_baseline(mirna_counts=mirna_profile, tissue=tissue, condition=condition)
         req: dict[str, Any] = {
@@ -1100,7 +1104,7 @@ class MirageEngine:
         preset: str = DEFAULT_CANONICAL_PRESET_ID,
     ) -> dict[str, Any]:
         """Run 5'-isomiR cleavage-shift network rewiring under precursor mass conservation (`P4-04`)."""
-        from server import analysis as A
+        from mirage_core import engine_core as A
 
         base_res = self.fit_baseline(
             mirna_counts=mirna_profile,
@@ -1134,7 +1138,7 @@ class MirageEngine:
         empirical_dose_series: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Run multi-dose mimic/antagomir specificity sweet-spot & NLME calibration curve analysis (`P4-04`, `E-05`)."""
-        from server import analysis as A
+        from mirage_core import engine_core as A
 
         base_res = self.fit_baseline(mirna_counts=mirna_profile, baseline_tpm=baseline_rna, tissue=tissue, condition=condition)
         req: dict[str, Any] = {"jobId": base_res["jobId"], "mirna": mirna, "modality": modality}
@@ -1150,7 +1154,7 @@ class MirageEngine:
         *,
         baseline_endogenous_share_pct: float = 0.0,
     ) -> dict[str, Any]:
-        from server import analysis as A
+        from mirage_core import engine_core as A
 
         return A.evaluate_multistage_dose_calibration_series(
             calibration_series,
@@ -1161,7 +1165,7 @@ class MirageEngine:
     @staticmethod
     def verify_mediation(**kwargs: Any) -> dict[str, Any]:
         """Run 4-arm batch-orthogonal HC2 CRISPR causal mediation verification (`P4-04`)."""
-        from server import analysis as A
+        from mirage_core import engine_core as A
 
         return A.verify_specific_mediation_pathway(**kwargs)
 
@@ -1176,7 +1180,7 @@ class MirageEngine:
         baseline_rna: dict[str, float] | Any | None = None,
     ) -> dict[str, Any]:
         """Run intracellular AGO2:mRNA stoichiometry ratio (`rho`) phase-space sensitivity sweep (`P4-04`)."""
-        from server import analysis as A
+        from mirage_core import engine_core as A
 
         base_res = self.fit_baseline(mirna_counts=mirna_profile, baseline_tpm=baseline_rna, tissue=tissue, condition=condition)
         return A.run_option_stoichiometry_sensitivity(

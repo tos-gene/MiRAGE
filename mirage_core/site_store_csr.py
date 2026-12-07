@@ -164,6 +164,102 @@ class _CsrTableBacking:
             count=len(self.genes),
         )
 
+    def build_gene_sim_index_map(self, g2i: dict[str, int], m_conc_list: list[float]) -> Any:
+        """Vectorized `int32` mapping `csr_gene_id -> simulation gi` (`-1` when unexpressed; `R-11`)."""
+        if not HAS_NUMPY or np is None:
+            return None
+        return np.fromiter(
+            ((g2i[g] if (g in g2i and m_conc_list[g2i[g]] > 0.0) else -1) for g in self.genes),
+            dtype=np.int32,
+            count=len(self.genes),
+        )
+
+    def extract_expressed_slice_arrays(self, lo: int, hi: int, gene_sim_idx: Any) -> dict[str, Any] | None:
+        """Zero-tuple NumPy slice extraction returning flat columnar arrays for expressed genes (`R-11`)."""
+        if hi <= lo or gene_sim_idx is None or not HAS_NUMPY or np is None:
+            return None
+        g_slice = self.gene_id_arr[lo:hi]
+        sim_gi = gene_sim_idx[g_slice]
+        keep_rel = np.flatnonzero(sim_gi >= 0)
+        if keep_rel.size == 0:
+            return {
+                "size": 0,
+                "sim_gi": sim_gi[:0],
+                "csr_gid": g_slice[:0],
+                "tx_id": self.tx_id_arr[:0],
+                "us": self.us_arr[:0],
+                "ue": self.ue_arr[:0],
+                "stype_id": self.stype_id_arr[:0],
+                "floats": self.floats_arr[:0],
+                "genes_vocab": self.genes,
+                "txs_vocab": self.txs,
+                "stypes_vocab": self.stypes,
+            }
+        idx = lo + keep_rel
+        return {
+            "size": int(keep_rel.size),
+            "sim_gi": sim_gi[keep_rel],
+            "csr_gid": self.gene_id_arr[idx],
+            "tx_id": self.tx_id_arr[idx],
+            "us": self.us_arr[idx],
+            "ue": self.ue_arr[idx],
+            "stype_id": self.stype_id_arr[idx],
+            "floats": self.floats_arr[idx],
+            "genes_vocab": self.genes,
+            "txs_vocab": self.txs,
+            "stypes_vocab": self.stypes,
+        }
+
+    def extract_expressed_index_arrays(self, row_indices: Any, gene_sim_idx: Any) -> dict[str, Any] | None:
+        """Zero-tuple NumPy index extraction for supplementary family site indices (`R-11`)."""
+        if row_indices is None or gene_sim_idx is None or not HAS_NUMPY or np is None:
+            return None
+        if len(row_indices) == 0:
+            return {
+                "size": 0,
+                "sim_gi": np.empty(0, dtype=np.int32),
+                "csr_gid": np.empty(0, dtype=np.int32),
+                "tx_id": np.empty(0, dtype=np.int32),
+                "us": np.empty(0, dtype=np.int32),
+                "ue": np.empty(0, dtype=np.int32),
+                "stype_id": np.empty(0, dtype=np.int32),
+                "floats": np.empty((0, 5), dtype=np.float64),
+                "genes_vocab": self.genes,
+                "txs_vocab": self.txs,
+                "stypes_vocab": self.stypes,
+            }
+        g_sub = self.gene_id_arr[row_indices]
+        sim_gi = gene_sim_idx[g_sub]
+        keep_mask = sim_gi >= 0
+        if not bool(np.any(keep_mask)):
+            return {
+                "size": 0,
+                "sim_gi": sim_gi[:0],
+                "csr_gid": g_sub[:0],
+                "tx_id": self.tx_id_arr[:0],
+                "us": self.us_arr[:0],
+                "ue": self.ue_arr[:0],
+                "stype_id": self.stype_id_arr[:0],
+                "floats": self.floats_arr[:0],
+                "genes_vocab": self.genes,
+                "txs_vocab": self.txs,
+                "stypes_vocab": self.stypes,
+            }
+        keep = row_indices[keep_mask]
+        return {
+            "size": int(keep.size),
+            "sim_gi": sim_gi[keep_mask],
+            "csr_gid": self.gene_id_arr[keep],
+            "tx_id": self.tx_id_arr[keep],
+            "us": self.us_arr[keep],
+            "ue": self.ue_arr[keep],
+            "stype_id": self.stype_id_arr[keep],
+            "floats": self.floats_arr[keep],
+            "genes_vocab": self.genes,
+            "txs_vocab": self.txs,
+            "stypes_vocab": self.stypes,
+        }
+
     def decode_expressed_slice(self, lo: int, hi: int, expr_mask: Any) -> list[SiteRecordTuple]:
         """Filter out unexpressed genes in C via `np.flatnonzero` before creating tuples (`E1`)."""
         if hi <= lo:

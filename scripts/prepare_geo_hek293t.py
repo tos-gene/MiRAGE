@@ -12,6 +12,9 @@ import shutil
 import tarfile
 import tempfile
 from collections import Counter, defaultdict
+from concurrent.futures import ProcessPoolExecutor
+import multiprocessing as mp
+import os
 from pathlib import Path
 from typing import Any
 
@@ -282,22 +285,54 @@ def quantify_small_rna_fastq_5prime_exact(
     }
 
 
-def quantify(geo, gtf, gff, folder, *, small_rna_fastq_dir: Path | None = None, mirbase_mature_fa: Path | None = None):
+def _signal_worker(task: tuple[dict[tuple[str, str], Path], dict[Any, Any], str, bool]) -> dict[str, float]:
+    tracks_map, segments_map, sample_id, sum_loci = task
+    return signal(tracks_map, segments_map, sample_id, sum_mature_loci=sum_loci)
+
+
+def quantify(
+    geo,
+    gtf,
+    gff,
+    folder,
+    *,
+    small_rna_fastq_dir: Path | None = None,
+    mirbase_mature_fa: Path | None = None,
+    workers: int | None = None,
+):
     genes, guides = annotations(gtf, gff)
     mrna_tar = geo / "GSE197483_RAW.tar"
     mirna_tar = geo / "GSE196460_RAW.tar"
     fq_meta = None
+    eff_workers = min(6, max(1, int(workers if workers is not None else (os.cpu_count() or 2))))
+    if mp.current_process().daemon:
+        eff_workers = 1
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         m_tracks = extract_tracks(mrna_tar, MRNA, root)
-        expression = [signal(m_tracks, genes, sample) for sample in MRNA]
         fq_candidates = sorted(small_rna_fastq_dir.glob("*.fastq*")) if (small_rna_fastq_dir and small_rna_fastq_dir.is_dir()) else []
         if fq_candidates and mirbase_mature_fa and mirbase_mature_fa.is_file():
-            small = None
-            fq_meta = quantify_small_rna_fastq_5prime_exact(fq_candidates, mirbase_mature_fa, folder / "HEK293T_small.csv")
+            s_tracks = None
         else:
             s_tracks = extract_tracks(mirna_tar, MIRNA, root)
-            small = [signal(s_tracks, guides, sample, sum_mature_loci=True) for sample in MIRNA]
+
+        if eff_workers > 1:
+            all_tasks: list[tuple[dict[tuple[str, str], Path], dict[Any, Any], str, bool]] = [
+                (m_tracks, genes, sample, False) for sample in MRNA
+            ]
+            if s_tracks is not None:
+                all_tasks.extend((s_tracks, guides, sample, True) for sample in MIRNA)
+            ctx = mp.get_context("spawn")
+            with ProcessPoolExecutor(max_workers=min(eff_workers, len(all_tasks)), mp_context=ctx) as pool:
+                results = list(pool.map(_signal_worker, all_tasks))
+            expression = results[: len(MRNA)]
+            small = results[len(MRNA) :] if s_tracks is not None else None
+        else:
+            expression = [signal(m_tracks, genes, sample) for sample in MRNA]
+            small = [signal(s_tracks, guides, sample, sum_mature_loci=True) for sample in MIRNA] if s_tracks is not None else None
+
+        if fq_candidates and mirbase_mature_fa and mirbase_mature_fa.is_file():
+            fq_meta = quantify_small_rna_fastq_5prime_exact(fq_candidates, mirbase_mature_fa, folder / "HEK293T_small.csv")
     for name, start in (("HEK293T_Mock", 0), ("HEK293T_miR-1", 2), ("HEK293T_miR-124", 4)):
         with (folder / f"{name}.tsv").open("w") as fh:
             writer = csv.writer(fh, delimiter="\t", lineterminator="\n")
@@ -322,6 +357,7 @@ if __name__ == "__main__":
         parser.add_argument("--" + arg, type=Path, required=True)
     parser.add_argument("--small-rna-fastq-dir", type=Path)
     parser.add_argument("--mirbase-mature-fasta", type=Path)
+    parser.add_argument("--workers", type=int, default=None, help="Parallel spawn workers for BigWig quantification")
     args = parser.parse_args()
     args.out_dir.mkdir(parents=True, exist_ok=True)
     provenance = quantify(
@@ -331,5 +367,6 @@ if __name__ == "__main__":
         args.out_dir,
         small_rna_fastq_dir=args.small_rna_fastq_dir,
         mirbase_mature_fa=args.mirbase_mature_fasta,
+        workers=args.workers,
     )
     (args.out_dir / "coverage_source_sha256.json").write_text(json.dumps(provenance, indent=2) + "\n")

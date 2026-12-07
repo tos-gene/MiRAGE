@@ -659,7 +659,8 @@ def check_comparator_invariance():
                 conn, baseline_mirna_weights={guide: 1, "guide2": 1}, perturbed_mirna_weights={guide: 3, "guide2": 1},
                 baseline_tpm={"G": 1, "H": 1}, eval_genes={"G", "H"}, total_mirna_pM=1000, total_mrna_pM=1000,
                 out_dir=out)
-    with sqlite3.connect(":memory:") as conn, tempfile.TemporaryDirectory() as tmp:
+    import contextlib
+    with contextlib.closing(sqlite3.connect(":memory:")) as conn, tempfile.TemporaryDirectory() as tmp:
         conn.execute("CREATE TABLE targetscan_family_member(canonical_name, targetscan_family)")
         root = Path(tmp)
         reference, baseline = evaluate(conn, 1, -2, None)
@@ -2553,7 +2554,7 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
             csp_clean = ('style=' not in idx_txt) and ('.style.' not in js_txt) and ('setAttribute("style"' not in js_txt) and ("setAttribute('style'" not in js_txt)
             _rec(
                 "R28-04_async_jobtype_routing_strict_csp_cleanliness_and_v1_23_2_sync",
-                ep_ok and csp_clean and A.MODEL_VERSION == "1.24.0" and A.ANALYSIS_STATE_SCHEMA_VERSION == 31,
+                ep_ok and csp_clean and A.MODEL_VERSION == "1.24.1" and A.ANALYSIS_STATE_SCHEMA_VERSION == 31,
                 {"async_endpoint_routing": ep_ok, "strict_csp_clean": csp_clean, "modelVersion": A.MODEL_VERSION, "schemaVersion": A.ANALYSIS_STATE_SCHEMA_VERSION},
             )
         except Exception as exc:
@@ -3234,29 +3235,29 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
                 {"positiveRoundtripPassed": ev_ok32["overallPass"], "sampleReuseRejected": not ev_bad32["overallPass"], "gateAudit": ev_ok32["gateAudit"]},
             )
 
-            # R32-05: 6-module domain decomposition of server/analysis.py (< 21,000 lines) & monkeypatch transparency
+            # R32-05: 6-module domain decomposition & one-way DAG (`server/analysis.py < 3,000` lines) & monkeypatch transparency
             an_lines32 = len((REPO_ROOT / "server" / "analysis.py").read_text(encoding="utf-8").splitlines())
             from mirage_core import isoform_bounds as ib_mod32, reverse_engine as re_mod32
 
             with unittest.mock.patch.object(A, "HAS_NUMPY", False):
-                mp_ok32 = (ib_mod32._sa.HAS_NUMPY is False) and (re_mod32._sa.HAS_NUMPY is False)
+                mp_ok32 = (ib_mod32._ec.HAS_NUMPY is False) and (re_mod32._ec.HAS_NUMPY is False)
             _rec(
                 "R32-05_v1_24_0_six_module_domain_decomposition_and_monkeypatch_transparency",
-                bool(an_lines32 < 21000 and mp_ok32 and A.HAS_NUMPY is True),
+                bool(an_lines32 < 3000 and mp_ok32 and A.HAS_NUMPY is True),
                 {"serverAnalysisLines": an_lines32, "monkeypatchPropagated": mp_ok32},
             )
 
-            # R32-06: Canonical paper_benchmark_v1_24_0 preset, ABLATION_LADDER_V1_24, & Web UI Witness SVG / Sweet-Spot CSP
+            # R32-06: Canonical paper_benchmark_v1_24_1 preset, ABLATION_LADDER_V1_24, & Web UI Witness SVG / Sweet-Spot CSP
             js32 = (REPO_ROOT / "public" / "app.js").read_text(encoding="utf-8")
             idx32 = (REPO_ROOT / "public" / "index.html").read_text(encoding="utf-8")
             _rec(
                 "R32-06_v1_24_0_canonical_preset_ablation_ladder_and_witness_svg_ui",
                 bool(
-                    DEFAULT_CANONICAL_PRESET_ID == "paper_benchmark_v1_24_0"
+                    DEFAULT_CANONICAL_PRESET_ID == "paper_benchmark_v1_24_1"
                     and len(ABLATION_LADDER_V1_24) >= 10
                     and V1_24_0_CANONICAL_PRESET["stoichiometryMode"] == "fixed_canonical"
                     and V1_24_0_CANONICAL_PRESET["localAccessibilityMode"] == "off"
-                    and "paper_benchmark_v1_24_0" in idx32
+                    and "paper_benchmark_v1_24_1" in idx32
                     and "buildConstructiveWitnessMiniBarSvg" in js32
                     and "sweetspot-badge" in js32
                 ),

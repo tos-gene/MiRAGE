@@ -85,7 +85,7 @@ def solve_equilibrium(
     results_root: str | Path | None = None,
 ) -> EquilibriumWorkspace:
     """Stage 1: Solve baseline intracellular AGO2-RISC & mRNA chemical-potential equilibrium."""
-    from server import analysis as A
+    from mirage_core import engine_core as A
 
     db_p = Path(db_path).expanduser().resolve()
     owns_tmp = results_root is None
@@ -94,10 +94,15 @@ def solve_equilibrium(
 
     opts = resolve_preset_options(preset)
     opts["presetProfile"] = preset
-    if str(input_type).strip().lower() == "ago2_ip":
+    norm_it = str(input_type).strip().lower()
+    if norm_it == "ago2_ip":
         opts["ago2LoadingMode"] = "linear"
+    elif norm_it == "aqseq":
+        opts["ago2LoadingMode"] = "5nt_linear"
     if extra_options:
         opts.update(extra_options)
+        if norm_it == "aqseq" and "ago2LoadingMode" in extra_options:
+            opts["_explicitAgo2LoadingMode"] = True
 
     mir_txt = mirna_profile if isinstance(mirna_profile, str) else _dict_to_two_col_csv(mirna_profile, "miRNA", "expression")
     payload: dict[str, Any] = {
@@ -135,7 +140,7 @@ def estimate_effects(
     extra_options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Stage 2: Compute transcriptome-wide perturbation effects purely in memory (`0` CSV bytes written to disk)."""
-    from server import analysis as A
+    from mirage_core import engine_core as A
 
     req: dict[str, Any] = {
         "jobId": workspace.job_id,
@@ -212,6 +217,7 @@ def classify_candidates(
         {"geneSymbol": gs, "scoredLog2FC": round(ev, 6), "rawLog2FC": round(rv, 6), "mechanismClass": mc}
         for gs, ev, rv, mc in sorted(expressed_scored, key=lambda x: (x[1], x[2], x[0]))[:k]
     ]
+    zb_summary = compute_zero_site_blind_spot_summary(rows, direct_set, scoring_effect_column=scoring_column)
     return {
         "scoringColumn": scoring_column,
         "foldThreshold": fold_threshold,
@@ -223,7 +229,8 @@ def classify_candidates(
         "physiologicalDerepressionUpGenes": phys_up_genes,
         "topUpCandidates": top_up,
         "topDownCandidates": top_down,
-        "zeroSiteBlindSpotSummary": compute_zero_site_blind_spot_summary(rows, direct_set, scoring_effect_column=scoring_column),
+        "topCompetitionHijackCandidates": list(zb_summary.get("top20ByFractionalDerepressionEta") or []),
+        "zeroSiteBlindSpotSummary": zb_summary,
         "threeWayBlindedCandidateTriage": build_three_way_blinded_candidate_triage(rows, direct_set, top_k=k),
     }
 

@@ -30,11 +30,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from mirage_core.atlas_sidecar import get_biophysical_sidecar_atlas
+from mirage_core.atlas_sidecar import SIDECAR_FILENAME, get_biophysical_sidecar_atlas
 from mirage_core.biophysics import evaluate_two_stage_biophysical_audit
 from mirage_core.presets import (
+    ABLATION_LADDER_V1_24,
     CALIBRATION_COEFFICIENT_PROVENANCE,
-    V1_24_0_CANONICAL_PRESET,
+    V1_24_1_CANONICAL_PRESET,
+    build_ablation_solve_plan,
 )
 from scripts import benchmark_rank_contrast as ranking
 from scripts import run_benchmark_evaluation as B
@@ -49,11 +51,13 @@ MODES = (
     "L5_Plus_KD_Orthogonal_S3_Raw",
     "L6_Plus_Nonconserved_Sponge_S1_Raw",
     "continuous_langmuir_v1_24_0",
+    "continuous_langmuir_v1_24_1",
     "L7_minus_CDS",
     "L7_minus_S3",
     "L7_minus_S1",
     "L7_minus_Calibration",
     "L8_Plus_Ribosome_Shielding_Probe",
+    "L9_Plus_Lineage_Stoichiometry_Probe",
 )
 SEQUENTIAL_ABLATION_CHAIN = (
     ("L0_Static_TargetScan", "TargetScan"),
@@ -63,14 +67,15 @@ SEQUENTIAL_ABLATION_CHAIN = (
     ("L4_Plus_CDS_Sweep_Raw", "L4_Plus_CDS_Sweep_Raw"),
     ("L5_Plus_KD_Orthogonal_S3_Raw", "L5_Plus_KD_Orthogonal_S3_Raw"),
     ("L6_Plus_Nonconserved_Sponge_S1_Raw", "L6_Plus_Nonconserved_Sponge_S1_Raw"),
-    ("L7_Full_Canonical_v1_24_0", "continuous_langmuir_v1_24_0"),
+    ("L7_Full_Canonical_v1_24_1", "continuous_langmuir_v1_24_1"),
     ("L8_Plus_Ribosome_Shielding_Probe", "L8_Plus_Ribosome_Shielding_Probe"),
+    ("L9_Plus_Lineage_Stoichiometry_Probe", "L9_Plus_Lineage_Stoichiometry_Probe"),
 )
 LOLO_DROP_ONE_PAIRS = (
-    ("drop_CDS_30pct", "continuous_langmuir_v1_24_0", "L7_minus_CDS"),
-    ("drop_KD_Orthogonal_S3", "continuous_langmuir_v1_24_0", "L7_minus_S3"),
-    ("drop_Nonconserved_Sponge_S1", "continuous_langmuir_v1_24_0", "L7_minus_S1"),
-    ("drop_Amplitude_Calibration", "continuous_langmuir_v1_24_0", "L7_minus_Calibration"),
+    ("drop_CDS_30pct", "continuous_langmuir_v1_24_1", "L7_minus_CDS"),
+    ("drop_KD_Orthogonal_S3", "continuous_langmuir_v1_24_1", "L7_minus_S3"),
+    ("drop_Nonconserved_Sponge_S1", "continuous_langmuir_v1_24_1", "L7_minus_S1"),
+    ("drop_Amplitude_Calibration", "continuous_langmuir_v1_24_1", "L7_minus_Calibration"),
 )
 METRICS = (
     "hits_up_at_20",
@@ -101,6 +106,7 @@ SOURCE_FILES = (
     "mirage_core/disambiguation.py",
     "mirage_core/dose_nlme.py",
     "mirage_core/dose_series.py",
+    "mirage_core/engine_core.py",
     "mirage_core/equilibrium.py",
     "mirage_core/ext03_trial.py",
     "mirage_core/io_sqlite.py",
@@ -108,6 +114,7 @@ SOURCE_FILES = (
     "mirage_core/isomir_and_stoichiometry.py",
     "mirage_core/mediation.py",
     "mirage_core/mediation_pathway.py",
+    "mirage_core/mirna_token_resolver.py",
     "mirage_core/pipeline.py",
     "mirage_core/presets.py",
     "mirage_core/protocol_card.py",
@@ -116,7 +123,9 @@ SOURCE_FILES = (
     "mirage_core/sc_rewiring.py",
     "mirage_core/sdk.py",
     "mirage_core/site_store_csr.py",
-    "data/sidecars/mirage_biophysical_atlas_v1_24_0.npz",
+    "mirage_core/tf_regulon_curated.py",
+    "mirage_core/types_and_constants.py",
+    f"data/sidecars/{SIDECAR_FILENAME}",
 )
 
 
@@ -202,7 +211,7 @@ def _run_single_contrast_modes(conn, db: Path, temp: Path, dbhash: str, pid: int
     configs = {}
     delta_occ_canonical = {}
     base_occ_canonical = {}
-    v1240_sponge = float(V1_24_0_CANONICAL_PRESET["nonconservedSeedSpongeFraction"])
+    _ = ABLATION_LADDER_V1_24
 
     def _extract_raw_and_cal(pred_raw: dict[str, float], rows_b: list[dict]) -> tuple[dict[str, float], dict[str, float]]:
         cal_p = {
@@ -242,29 +251,30 @@ def _run_single_contrast_modes(conn, db: Path, temp: Path, dbhash: str, pid: int
         configs[base_mode] = st["effectiveModelConfigHash"]
         shutil.rmtree(temp / jid, ignore_errors=True)
 
-    solve_specs = (
-        ("s_l3", 0.0, "context_scaled", 0.0, "raw_biophysical", "off", ("L3_Hamiltonian_Base_Raw",), (), False),
-        ("s_l4_v123", 0.30, "context_scaled", 0.0, "nested_cv_calibrated", "off", ("L4_Plus_CDS_Sweep_Raw",), ("continuous_langmuir_v1_23",), False),
-        ("s_l5_noS1", 0.30, "pure_context_orthogonal", 0.0, "nested_cv_calibrated", "off", ("L5_Plus_KD_Orthogonal_S3_Raw",), ("L7_minus_S1",), False),
-        ("s_l6_l7", 0.30, "pure_context_orthogonal", v1240_sponge, "nested_cv_calibrated", "off", ("L6_Plus_Nonconserved_Sponge_S1_Raw", "L7_minus_Calibration"), ("continuous_langmuir_v1_24_0",), True),
-        ("s_noCDS", 0.0, "pure_context_orthogonal", v1240_sponge, "nested_cv_calibrated", "off", (), ("L7_minus_CDS",), False),
-        ("s_noS3", 0.30, "context_scaled", v1240_sponge, "nested_cv_calibrated", "off", (), ("L7_minus_S3",), False),
-        ("s_l8_rib", 0.30, "pure_context_orthogonal", v1240_sponge, "nested_cv_calibrated", "ribosome_and_structure_shielded", (), ("L8_Plus_Ribosome_Shielding_Probe",), False),
-    )
-    for stag, cds_f, s3_m, sp_f, amp_m, loc_acc, raw_targets, cal_targets, rec_occ in solve_specs:
+    # Single Source of Truth (`R-04`): drive all ablation solves directly from `presets.build_ablation_solve_plan()`!
+    for plan_grp in build_ablation_solve_plan():
+        stag = str(plan_grp["solveTag"])
+        s_opts = dict(plan_grp["options"])
+        raw_targets = tuple(plan_grp["rawTargets"])
+        cal_targets = tuple(plan_grp["calTargets"])
+        rec_occ = bool(plan_grp["recordCanonicalOccupancy"])
         jid = hashlib.sha256(f"{cell}/{guide}/{stag}".encode()).hexdigest()[:32]
         st = B._make_state_v14(
             conn, db, temp, jid, pid, profile, competition_tpm,
-            matching_mode="continuous_langmuir", site_overlap_mode="competitive", cached_db_hash=dbhash,
-            close_site_interaction_mode="boltzmann_cooperative_13nt",
-            continuous_survival_formula="coupled_steady_state_kinetic",
-            active_mirna_fraction=0.85,
-            apo_ago2_turnover_ratio=2.5,
-            cds_decoy_demand_fraction=cds_f,
-            post_binding_efficacy_mode=s3_m,
-            nonconserved_seed_sponge_fraction=sp_f,
-            amplitude_calibration_mode=amp_m,
-            local_accessibility_mode=loc_acc,
+            matching_mode=str(s_opts.get("matchingMode", "continuous_langmuir")),
+            site_overlap_mode=str(s_opts.get("siteOverlapMode", "competitive")),
+            cached_db_hash=dbhash,
+            close_site_interaction_mode=str(s_opts.get("closeSiteInteractionMode", "boltzmann_cooperative_13nt")),
+            steric_exclusion_gap_nt=int(s_opts.get("stericExclusionGapNt", 13)),
+            continuous_survival_formula=str(s_opts.get("continuousSurvivalFormula", "coupled_steady_state_kinetic")),
+            active_mirna_fraction=float(s_opts.get("activeMirnaFraction", 0.85)),
+            apo_ago2_turnover_ratio=float(s_opts.get("apoAgo2TurnoverRatio", 2.5)),
+            cds_decoy_demand_fraction=float(s_opts.get("cdsDecoyDemandFraction", 0.0)),
+            post_binding_efficacy_mode=str(s_opts.get("postBindingEfficacyMode", "pure_context_orthogonal")),
+            nonconserved_seed_sponge_fraction=float(s_opts.get("nonconservedSeedSpongeFraction", 0.0)),
+            amplitude_calibration_mode=str(s_opts.get("amplitudeCalibrationMode", "nested_cv_calibrated")),
+            stoichiometry_mode=str(s_opts.get("stoichiometryMode", "fixed_canonical")),
+            local_accessibility_mode=str(s_opts.get("localAccessibilityMode", "off")),
         )
         req_s = dict(
             jobId=jid, mirna=guide, effect="mimic_35pct", tfCascadeMode="off",
@@ -272,15 +282,17 @@ def _run_single_contrast_modes(conn, db: Path, temp: Path, dbhash: str, pid: int
             _skipDiskCsv=True, _returnInMemoryRows=True,
             counterfactualEquilibriumMode="fixed_endpoint_activities",
             isoformCooccurrenceAssumption="tandem_apa_nested",
-            closeSiteInteractionMode="boltzmann_cooperative_13nt",
-            continuousSurvivalFormula="coupled_steady_state_kinetic",
-            activeMirnaFraction=0.85,
-            apoAgo2TurnoverRatio=2.5,
-            cdsDecoyDemandFraction=cds_f,
-            postBindingEfficacyMode=s3_m,
-            nonconservedSeedSpongeFraction=sp_f,
-            amplitudeCalibrationMode=amp_m,
-            localAccessibilityMode=loc_acc,
+            closeSiteInteractionMode=str(s_opts.get("closeSiteInteractionMode", "boltzmann_cooperative_13nt")),
+            stericExclusionGapNt=int(s_opts.get("stericExclusionGapNt", 13)),
+            continuousSurvivalFormula=str(s_opts.get("continuousSurvivalFormula", "coupled_steady_state_kinetic")),
+            activeMirnaFraction=float(s_opts.get("activeMirnaFraction", 0.85)),
+            apoAgo2TurnoverRatio=float(s_opts.get("apoAgo2TurnoverRatio", 2.5)),
+            cdsDecoyDemandFraction=float(s_opts.get("cdsDecoyDemandFraction", 0.0)),
+            postBindingEfficacyMode=str(s_opts.get("postBindingEfficacyMode", "pure_context_orthogonal")),
+            nonconservedSeedSpongeFraction=float(s_opts.get("nonconservedSeedSpongeFraction", 0.0)),
+            amplitudeCalibrationMode=str(s_opts.get("amplitudeCalibrationMode", "nested_cv_calibrated")),
+            stoichiometryMode=str(s_opts.get("stoichiometryMode", "fixed_canonical")),
+            localAccessibilityMode=str(s_opts.get("localAccessibilityMode", "off")),
         )
         res = B.run_option_mirna_perturbation(db, req_s, temp)
         pred_raw, rows_b, *_ = B._read_pred_and_rows(temp, jid, res)
@@ -489,7 +501,7 @@ def run(args):
                            controlType="within_batch_other_transfections_LOO", treated=[design[i]["sampleId"] for i in treated],
                            controlsByTreated=[[design[i]["sampleId"] for i in pool] for pool in pools],
                            metrics=vals,
-                           _fwlTriples=[(float(d_occ_c.get(g, 0.0)), float(preds["continuous_langmuir_v1_24_0"][g]), float(observed[g])) for g in eval_genes],
+                           _fwlTriples=[(float(d_occ_c.get(g, 0.0)), float(preds["continuous_langmuir_v1_24_1"][g]), float(observed[g])) for g in eval_genes],
                            _baseOccSample=(ctpm, b_occ_c) if cond == sorted_guides[0][0] else None)
                 matched_pairs = [(t, c) for t in treated for c, lib in enumerate(design)
                                  if lib["condition"] == "lsy6" and lib["batchId"] == design[t]["batchId"]]
@@ -669,7 +681,7 @@ def render_ablation_markdown(report: dict) -> str:
     md_ab = [
         f"# MiRAGE v{ver_s} Controlled Layer Ablation & Two-Stage Biophysical Audit (58 Libraries, 28 Perturbations)",
         "",
-        "## 1. Sequential Layer Progression (`L0` -> `L8`, Uncensored Gains & Losses)",
+        "## 1. Sequential Layer Progression (`L0` -> `L9`, Uncensored Gains & Losses)",
         "",
         "| Layer | Model Key | Up ROC-AUC | Up AP | Up Hits@20 | Down Hits@20 | Down >=1.5x Cands | Up >=1.5x Cands | Calib Slope |",
         "|---|---|---:|---:|---:|---:|---:|---:|---:|",

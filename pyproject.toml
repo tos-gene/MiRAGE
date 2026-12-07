@@ -5,7 +5,7 @@ backend-path = ["."]
 
 [project]
 name = "mirage-core"
-version = "1.24.0"
+version = "1.24.1"
 description = "MiRAGE: Bidirectional Intracellular AGO2 Competition-Field Simulator, Reverse Deconvolution, NLME Dose Calibration & Causal Mediation Engine"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -42,7 +42,7 @@ mirage = "mirage_core.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["mirage_core*", "server*", "scripts*"]
+include = ["mirage_core*", "server*"]
 
 [tool.setuptools.package-data]
 "mirage_core" = ["_resources/**/*", "_resources/*/*", "_resources/*"]

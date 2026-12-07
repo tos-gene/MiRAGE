@@ -75,7 +75,8 @@ class BiologicalRankContrastTests(unittest.TestCase):
             ("G", "TX1", 2, 9, "7mer-m8", -0.3, None, None, None, -1.0),
             ("G", "TX2", 2, 9, "8mer", -0.8, None, None, None, -2.0),
         ]
-        with (sqlite3.connect(":memory:") as conn, tempfile.TemporaryDirectory() as temp,
+        import contextlib
+        with (contextlib.closing(sqlite3.connect(":memory:")) as conn, tempfile.TemporaryDirectory() as temp,
               mock.patch.object(benchmark.analysis_mod, "_get_db_binding_site_bundle", return_value={}),
               mock.patch.object(benchmark.analysis_mod, "_resolve_canonical_guide_db_site_records",
                                 return_value=[records])):
@@ -105,7 +106,8 @@ class ReleaseEvidenceTests(unittest.TestCase):
             "competitor": [("H", "TX3", 1, 8, "8mer", -0.5, None, None, None, -2.0)],
             "trace": [("G", "TX2", 1, 8, "8mer", -0.5, None, None, None, -2.0)],
         }
-        with (sqlite3.connect(":memory:") as conn, tempfile.TemporaryDirectory() as temp,
+        import contextlib
+        with (contextlib.closing(sqlite3.connect(":memory:")) as conn, tempfile.TemporaryDirectory() as temp,
               mock.patch.object(benchmark.analysis_mod, "_get_db_binding_site_bundle",
                                 return_value={"has_guide_sites": True, "by_guide": guides})):
             folder = Path(temp)
@@ -142,7 +144,8 @@ class ReleaseEvidenceTests(unittest.TestCase):
 
         record = ("G", "TX1", 1, 8, "8mer", -0.5, None, None, None, -6.5)
         bundle = {"has_guide_sites": True, "by_guide": {"a": [record], "b": [record]}}
-        with (sqlite3.connect(":memory:") as conn,
+        import contextlib
+        with (contextlib.closing(sqlite3.connect(":memory:")) as conn,
               mock.patch.object(benchmark.analysis_mod, "_get_db_binding_site_bundle", return_value=bundle)):
             conn.execute("CREATE TABLE targetscan_family_member(canonical_name,targetscan_family)")
             pred, meta = benchmark.score_official_mirbooking_identical_inputs(

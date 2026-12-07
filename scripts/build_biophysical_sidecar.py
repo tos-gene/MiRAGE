@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the immutable-DB biophysical & regulatory sidecar `.npz` (`mirage_biophysical_atlas_v1_24_0.npz`).
+"""Build the immutable-DB biophysical & regulatory sidecar `.npz` (`mirage_biophysical_atlas_v1_24_1.npz`).
 
 Reads `data/reference.sqlite` strictly in read-only mode (`?mode=ro`, `PRAGMA query_only = ON`) without modifying
 a single byte of the SQLite database, and compiles:
@@ -48,7 +48,7 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def build_sidecar(db_path: Path, out_dir: Path, *, sync_wheel_resource: bool = True) -> dict[str, object]:
+def build_sidecar(db_path: Path, out_dir: Path, *, sync_wheel_resource: bool = False) -> dict[str, object]:
     db_resolved = db_path.resolve()
     db_file_sha_before = _sha256_file(db_resolved)
     db_content_hash = A.compute_reference_db_content_hash(db_resolved)
@@ -74,14 +74,19 @@ def build_sidecar(db_path: Path, out_dir: Path, *, sync_wheel_resource: bool = T
             utr_max_end[str(g_sym).upper()] = int(max_ue or 0)
 
         # 3) Within-site-type context_score vs predicted_ln_kd regression parameters (`S3` true K_D orthogonalization)
+        #    plus per-gene structural accessibility residuals for `L8` (`R-02`)
         st_pts: dict[str, list[tuple[float, float]]] = {}
-        for st_raw, cs_v, lkd_v in conn.execute(
-            "SELECT site_type, context_score, predicted_ln_kd FROM target_binding_site "
+        gene_site_pts: dict[str, list[tuple[str, float, float]]] = {}
+        for g_raw_s, st_raw, cs_v, lkd_v in conn.execute(
+            "SELECT gene_symbol, site_type, context_score, predicted_ln_kd FROM target_binding_site "
             "WHERE context_score IS NOT NULL AND predicted_ln_kd IS NOT NULL"
         ):
             st_k = str(st_raw or "").split(";", 1)[0].strip().lower()
             if st_k:
-                st_pts.setdefault(st_k, []).append((float(cs_v), float(lkd_v)))
+                cs_f, lkd_f = float(cs_v), float(lkd_v)
+                st_pts.setdefault(st_k, []).append((cs_f, lkd_f))
+                if g_raw_s:
+                    gene_site_pts.setdefault(str(g_raw_s).upper(), []).append((st_k, cs_f, lkd_f))
 
         gene_set: set[str] = set(CURATED_HUMAN_MRNA_HALFLIFE_HOURS.keys())
         for (g_sym,) in conn.execute("SELECT DISTINCT gene_symbol FROM mrna_expression"):
@@ -108,6 +113,7 @@ def build_sidecar(db_path: Path, out_dir: Path, *, sync_wheel_resource: bool = T
         st_mean_cs.append(float(cs_c.mean()))
         st_mean_lkd.append(float(lkd_c.mean()))
 
+    st_ols_lookup = {st_names[i]: (st_intercepts[i], st_slopes[i]) for i in range(len(st_names))}
     tf_upper = {str(t).upper() for t in A.HUMAN_TF_REGULATORS} | {"HIC2"}
     genes_sorted = sorted(g for g in gene_set if g)
     halflives: list[float] = []
@@ -115,11 +121,27 @@ def build_sidecar(db_path: Path, out_dir: Path, *, sync_wheel_resource: bool = T
     hl_tiers: list[int] = []
     hl_sources: list[str] = []
     gene_utr_lens: list[int] = []
+    gene_utr_open_priors: list[float] = []
     tier_counts = {0: 0, 1: 0, 2: 0}
 
     for g in genes_sorted:
-        ue_len = utr_max_end.get(g, 0)
-        gene_utr_lens.append(int(ue_len if ue_len > 0 else 1280))
+        ue_len = int(utr_max_end.get(g, 0))
+        eff_u_len = ue_len if ue_len > 0 else 1280
+        gene_utr_lens.append(eff_u_len)
+        g_pts = gene_site_pts.get(g)
+        if g_pts:
+            # More negative context residual than K_D expectation => higher local AU / lower secondary-structure DeltaG_open
+            res_vals = [
+                -(cs_p - (st_ols_lookup[sk_p][0] + st_ols_lookup[sk_p][1] * lkd_p))
+                for sk_p, cs_p, lkd_p in g_pts
+                if sk_p in st_ols_lookup
+            ]
+            mean_open_res = float(np.mean(res_vals)) if res_vals else 0.0
+        else:
+            mean_open_res = 0.0
+        len_struct_factor = 1.04 if eff_u_len <= 600 else (0.88 if eff_u_len >= 3200 else 1.04 - 0.16 * ((eff_u_len - 600.0) / 2600.0))
+        open_prior = float(np.clip(len_struct_factor * float(np.exp(np.clip(0.85 * mean_open_res, -0.22, 0.18))), 0.68, 1.18))
+        gene_utr_open_priors.append(round(open_prior, 5))
         if g in CURATED_HUMAN_MRNA_HALFLIFE_HOURS:
             hl = float(CURATED_HUMAN_MRNA_HALFLIFE_HOURS[g])
             tier = 0
@@ -177,6 +199,7 @@ def build_sidecar(db_path: Path, out_dir: Path, *, sync_wheel_resource: bool = T
         gene_halflife_tier=np.asarray(hl_tiers, dtype=np.int32),
         gene_halflife_source=np.asarray(hl_sources, dtype="<U44"),
         gene_utr_length_nt=np.asarray(gene_utr_lens, dtype=np.int32),
+        gene_utr_struct_open_prior=np.asarray(gene_utr_open_priors, dtype=np.float32),
         tf_regulon_src=np.asarray([k[0] for k, _ in sorted_edges], dtype="<U24"),
         tf_regulon_dst=np.asarray([k[1] for k, _ in sorted_edges], dtype="<U32"),
         tf_regulon_signed_weight=np.asarray([v for _, v in sorted_edges], dtype=np.float32),
@@ -259,8 +282,9 @@ def main() -> None:
         default_db = REPO_ROOT.parent / "data" / "reference.sqlite"
     ap.add_argument("--db", type=Path, default=default_db)
     ap.add_argument("--out-dir", type=Path, default=REPO_ROOT / "data" / "sidecars")
+    ap.add_argument("--sync-wheel-resource", action="store_true", help="Optionally mirror resources into mirage_core/_resources")
     args = ap.parse_args()
-    manifest = build_sidecar(args.db, args.out_dir)
+    manifest = build_sidecar(args.db, args.out_dir, sync_wheel_resource=bool(args.sync_wheel_resource))
     print(json.dumps(manifest, indent=2))
 
 

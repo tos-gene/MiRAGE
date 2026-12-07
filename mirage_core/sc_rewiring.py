@@ -15,13 +15,17 @@ spatial, or bulk cell states `A` and `B`:
 """
 from __future__ import annotations
 
+import contextlib
 import html
 import math
 from pathlib import Path
+import sqlite3
 from typing import Any
 
 from mirage_core import MODEL_VERSION
-from mirage_core.pipeline import estimate_effects, solve_equilibrium
+from mirage_core.atlas_sidecar import resolve_effective_stoichiometry_ratio
+from mirage_core.biophysics import calibrate_perturbation_log2fc, decompose_calibrated_channels
+from mirage_core.io_sqlite import open_readonly_sqlite
 from mirage_core.presets import DEFAULT_CANONICAL_PRESET_ID, resolve_preset_options
 
 
@@ -54,54 +58,249 @@ def compute_empirical_bayes_ago2_stoichiometry(
     return out
 
 
-def _eval_counterfactual_corner(
+def _resolve_profile_id_fast(conn: sqlite3.Connection, tissue: str, condition: str) -> int:
+    row = conn.execute(
+        "SELECT profile_id FROM expression_profile WHERE lower(tissue_code) = ? AND lower(condition) = ? LIMIT 1",
+        (str(tissue or "liver").strip().lower(), str(condition or "normal").strip().lower()),
+    ).fetchone()
+    if row is not None:
+        return int(row[0])
+    row_t = conn.execute(
+        "SELECT profile_id FROM expression_profile WHERE lower(tissue_code) = ? LIMIT 1",
+        (str(tissue or "liver").strip().lower(),),
+    ).fetchone()
+    if row_t is not None:
+        return int(row_t[0])
+    row_any = conn.execute("SELECT profile_id FROM expression_profile ORDER BY profile_id ASC LIMIT 1").fetchone()
+    if row_any is None:
+        return 0
+    return int(row_any[0])
+
+
+def _normalize_mirna_input_in_memory(
+    conn: sqlite3.Connection,
+    mirna_input: dict[str, float] | str,
+    loading_mode: str,
+) -> tuple[dict[str, float], dict[str, float]]:
+    from mirage_core import engine_core as A
+
+    alias_map = A.read_alias_map(conn)
+    if isinstance(mirna_input, str):
+        txt_m = mirna_input
+    else:
+        lines = ["miRNA,count"] + [f"{k},{float(v)}" for k, v in mirna_input.items() if float(v) > 0.0]
+        txt_m = "\n".join(lines) + "\n"
+    parsed_rows, _ = A.parse_mirna_table(txt_m, alias_map)
+    raw_w: dict[str, float] = {}
+    for r_m in parsed_rows:
+        raw_w[r_m.canonical_name] = raw_w.get(r_m.canonical_name, 0.0) + float(r_m.value)
+    cal_w = A.calibrate_mirna_weights_for_ago2(conn, raw_w, loading_mode)
+    return raw_w, cal_w
+
+
+def _eval_counterfactual_corner_in_memory(
+    conn: sqlite3.Connection,
     db_path: Path,
     *,
-    mirna_profile: dict[str, float],
+    profile_id: int,
+    raw_mirna_weights: dict[str, float],
+    cal_mirna_weights: dict[str, float],
     baseline_rna: dict[str, float],
+    precomp_mrna: tuple[dict[str, dict[str, Any]], dict[str, int]],
     stoichiometry_ratio: float,
     perturbed_mirna: str,
     effect: str,
     tissue: str,
-    condition: str,
-    preset: str,
+    preset_opts: dict[str, Any],
     tf_cascade_mode: str,
 ) -> dict[str, dict[str, float]]:
-    """Solve one vertex of the `2^3` counterfactual equilibrium cube completely in memory (`0` CSV bytes written)."""
-    with solve_equilibrium(
-        db_path,
-        mirna_profile,
-        baseline_rna=baseline_rna,
-        tissue=tissue,
-        condition=condition,
-        preset=preset,
-        extra_options={
-            "stoichiometryRatio": float(stoichiometry_ratio),
-            "_skipDiskCsv": True,
-        },
-    ) as ws:
-        eff = estimate_effects(
-            ws,
-            mirna=perturbed_mirna,
-            effect=effect,
-            tf_cascade_mode=tf_cascade_mode,
-            extra_options={"pointPredictionOnly": True, "_skipDiskCsv": True},
+    """Solve one vertex of the `2^3` counterfactual equilibrium cube completely in memory on a single SQLite connection (`R-14`: 0 tempdirs, 0 disk writes)."""
+    from mirage_core import engine_core as A
+
+    loading_mode = str(preset_opts.get("ago2LoadingMode") or "calibrated")
+    matching_mode = str(preset_opts.get("matchingMode") or "continuous_langmuir")
+    max_mrna = int(preset_opts.get("maxMrnaMolecules", 250_000))
+    eff_rho = max(1e-4, float(stoichiometry_ratio))
+    max_mirna = max(100, int(round(max_mrna * eff_rho)))
+    active_frac = float(preset_opts.get("activeMirnaFraction", 0.85))
+    rep_strength = float(preset_opts.get("repressionStrength", 0.8))
+    rep_mode = str(preset_opts.get("repressionMode", "cooperative"))
+    rank_beta = float(preset_opts.get("rankCouplingBeta", 1.5))
+    pool_mode = str(preset_opts.get("ago2PoolMode", "proportional"))
+    surv_formula = str(preset_opts.get("continuousSurvivalFormula", "coupled_steady_state_kinetic"))
+    close_mode = str(preset_opts.get("closeSiteInteractionMode", "boltzmann_cooperative_13nt"))
+    overlap_mode = str(preset_opts.get("siteOverlapMode", "competitive"))
+    gap_nt = int(preset_opts.get("stericExclusionGapNt", 13))
+    bg_sink = float(preset_opts.get("unindexedGuideBackgroundSinkCapacity", 0.35))
+    apo_turn = float(preset_opts.get("apoAgo2TurnoverRatio", 2.5))
+    cds_decoy = float(preset_opts.get("cdsDecoyDemandFraction", 0.30))
+    sponge_frac = float(preset_opts.get("nonconservedSeedSpongeFraction", 0.25))
+    post_eff_mode = str(preset_opts.get("postBindingEfficacyMode", "pure_context_orthogonal"))
+    loc_acc_mode = str(preset_opts.get("localAccessibilityMode", "off"))
+    amp_cal_mode = str(preset_opts.get("amplitudeCalibrationMode", "nested_cv_calibrated"))
+
+    base_w_sum = math.fsum(max(0.0, float(v)) for v in cal_mirna_weights.values())
+    common_kw: dict[str, Any] = {
+        "profile_id": profile_id,
+        "input_type": "ngs",
+        "matching_mode": matching_mode,
+        "max_mirna_molecules": max_mirna,
+        "max_mrna_molecules": max_mrna,
+        "active_mirna_fraction": active_frac,
+        "repression_strength": rep_strength,
+        "repression_mode": rep_mode,
+        "rank_coupling_beta": rank_beta,
+        "ago2_pool_mode": pool_mode,
+        "seed": 1,
+        "baseline_tpm": baseline_rna,
+        "raw_mirna_weights": raw_mirna_weights,
+        "continuous_survival_formula": surv_formula,
+        "close_site_interaction_mode": close_mode,
+        "steric_exclusion_gap_nt": gap_nt,
+        "unindexed_guide_background_sink": bg_sink,
+        "base_mirna_weight_sum": base_w_sum,
+        "site_overlap_mode": overlap_mode,
+        "post_binding_efficacy_mode": post_eff_mode,
+        "include_match_rows": False,
+        "point_prediction_only": True,
+        "apo_ago2_turnover_ratio": apo_turn,
+        "cds_decoy_demand_fraction": cds_decoy,
+        "nonconserved_seed_sponge_fraction": sponge_frac,
+        "precomputed_mrna_profile_and_ranks": precomp_mrna,
+        "tissue_code": tissue,
+        "local_accessibility_mode": loc_acc_mode,
+    }
+    sim_a = A.simulate_expression_profile(
+        conn,
+        mirna_weights=cal_mirna_weights,
+        is_baseline_state=True,
+        **common_kw,
+    )
+    _, corr_r, data_a_map, _ = A.compute_correction_and_data_a(sim_a["expression_rows"])
+    raw_sf = sim_a.get("survival_factor") or {}
+    surv_a_map = {
+        str(r["Gene_Symbol"]): float(
+            raw_sf.get(str(r["Gene_Symbol"]), 1.0 / max(1.0, float(corr_r.get(str(r["Gene_Symbol"]), 1.0))))
         )
+        for r in sim_a["expression_rows"]
+    }
+    ff_a = {
+        str(mk): float(vk.get("freeAgo2PerMrna", 0.0))
+        for mk, vk in (sim_a.get("per_guide_equilibrium") or {}).items()
+        if isinstance(vk, dict) and float(vk.get("freeAgo2PerMrna", 0.0)) > 0.0
+    }
+
+    preset_obj = A.PERTURBATION_PRESETS[effect]
+    plan = A.resolve_perturbation_plan_and_weights(
+        conn,
+        raw_mirna=perturbed_mirna,
+        preset=preset_obj,
+        perturb_family=False,
+        raw_locus_id=None,
+        parsed_locus_share=None,
+        base_weights=cal_mirna_weights,
+        raw_base_weights=raw_mirna_weights,
+        ago2_loading_mode=loading_mode,
+    )
+    var_weights = dict(plan["variant_weights"])
+    acc_fracs = plan.get("target_accessible_fractions")
+    pert_members = list(plan.get("perturbed_members") or [plan["canonical"]])
+    fam_members = list(plan.get("family_members") or pert_members)
+    direction = str(plan.get("direction") or preset_obj.get("direction") or "up")
+
+    direct_fams = {fk for pm in pert_members for fk in A.target_families_for_mirna(conn, pm)}
+    direct_genes: set[str] = set()
+    if direct_fams:
+        placeholders = ",".join("?" for _ in direct_fams)
+        for (gs_d,) in conn.execute(
+            f"SELECT DISTINCT gene_symbol FROM target_prediction WHERE targetscan_family IN ({placeholders})",
+            tuple(direct_fams),
+        ):
+            direct_genes.add(str(gs_d))
+
+    sim_b = A.simulate_expression_profile(
+        conn,
+        mirna_weights=var_weights,
+        target_accessible_fractions=acc_fracs,
+        is_baseline_state=False,
+        baseline_subpop_calibration_by_gene=sim_a.get("baseline_subpop_calibration_by_gene"),
+        initial_f_free_by_guide=ff_a,
+        **common_kw,
+    )
+    stage1_rows, _, _, _ = A.apply_correction_for_data_b(
+        sim_b["expression_rows"],
+        corr_r,
+        data_a_map,
+        matched_data_a=sim_a["matched_counts_by_gene"],
+        corrected_virtual_mrna_a=float(sim_a["summary"]["correctedVirtualMrnaMolecules"]),
+        repression_data_a=sim_a["repression_sums_by_gene"],
+    )
+    tf_mode_norm = str(tf_cascade_mode or "off").strip().lower()
+    tf_eta = 0.0 if tf_mode_norm in {"off", "none", "disabled"} else (0.35 if tf_mode_norm == "chronic" else 0.12)
+    rows_b, _, _, _, _, _ = A.enrich_perturbation_rows_and_recommendations(
+        db_path,
+        stage1_rows,
+        baseline_tpm=baseline_rna,
+        data_a=data_a_map,
+        correction_r=corr_r,
+        matched_data_a=sim_a["matched_counts_by_gene"],
+        direct_target_genes=direct_genes,
+        direction_of_perturbation=direction,
+        tf_cascade_eta=tf_eta,
+        repression_strength=rep_strength,
+        tf_control_mode="normal",
+        repression_by_gene_mirna_a=sim_a["repression_by_gene_mirna"],
+        repression_by_gene_mirna_b=sim_b["repression_by_gene_mirna"],
+        bound_ago2_by_mirna_a=sim_a.get("bound_ago2_by_gene_mirna"),
+        bound_ago2_by_mirna_b=sim_b.get("bound_ago2_by_gene_mirna"),
+        counterfactual_sites_a=sim_a.get("counterfactual_gene_state"),
+        counterfactual_sites_b=sim_b.get("counterfactual_gene_state"),
+        baseline_subpop_calibration_by_gene=sim_a.get("baseline_subpop_calibration_by_gene"),
+        continuous_survival_formula=surv_formula,
+        site_overlap_mode=overlap_mode,
+        steric_exclusion_gap_nt=gap_nt,
+        close_site_interaction_mode=close_mode,
+        perturbed_members_set=set(pert_members),
+        sibling_family_set=set(fam_members),
+        conn=conn,
+    )
     out: dict[str, dict[str, float]] = {}
-    for r in eff.get("inMemoryDataBRows") or []:
+    for r in rows_b:
         gs = str(r.get("Gene_Symbol") or "").strip().upper()
         tpm_a = float(r.get("dataA_tpm") or 0.0)
         if not gs or tpm_a <= 0.0:
             continue
-        y_cal = float(
-            r.get("calibrated_log2_fold_change")
-            if r.get("calibrated_log2_fold_change") not in (None, "")
-            else r.get("log2_fold_change", 0.0)
+        raw_lfc = float(r["log2_fold_change"]) if isinstance(r.get("log2_fold_change"), (int, float)) else 0.0
+        sa_v = max(1e-6, min(1.0, surv_a_map.get(gs, 1.0)))
+        hr_lfc = -math.log2(sa_v)
+        is_dir = gs in direct_genes
+        pert_ch = float(r.get("perturbed_mirna_log2fc") or 0.0)
+        disp_ch = float(r.get("endogenous_displacement_log2fc") or 0.0)
+        tf_ch = float(r.get("tf_cascade_log2fc") or 0.0)
+        y_cal = calibrate_perturbation_log2fc(
+            raw_lfc,
+            is_direct_target=is_dir,
+            baseline_occupancy=float(r.get("baseline_saturation_pct") or 0.0) / 100.0,
+            calibration_mode=amp_cal_mode,
+            perturbed_mirna_log2fc=pert_ch,
+            endogenous_displacement_log2fc=disp_ch,
+            tf_cascade_log2fc=tf_ch,
+            max_post_transcriptional_headroom_log2fc=hr_lfc,
         )
-        d_ch = float(r.get("calibrated_perturbed_mirna_log2fc") or r.get("perturbed_mirna_log2fc") or 0.0)
-        c_ch = float(r.get("calibrated_sibling_family_log2fc") or 0.0) + float(
-            r.get("calibrated_other_mirnas_log2fc") or 0.0
-        ) + float(r.get("calibrated_nonlinear_interaction_log2fc") or 0.0)
+        cal_chs = decompose_calibrated_channels(
+            calibrated_total_log2fc=y_cal,
+            perturbed_mirna_log2fc=pert_ch,
+            sibling_family_log2fc=float(r.get("sibling_family_log2fc") or 0.0),
+            other_mirnas_log2fc=float(r.get("other_mirnas_log2fc") or 0.0),
+            nonlinear_interaction_log2fc=float(r.get("nonlinear_interaction_log2fc") or 0.0),
+            tf_cascade_log2fc=tf_ch,
+        )
+        d_ch = float(cal_chs["calibrated_perturbed_mirna_log2fc"])
+        c_ch = (
+            float(cal_chs["calibrated_sibling_family_log2fc"])
+            + float(cal_chs["calibrated_other_mirnas_log2fc"])
+            + float(cal_chs["calibrated_nonlinear_interaction_log2fc"])
+        )
         out[gs] = {"total": y_cal, "direct": d_ch, "competition": c_ch, "tpm": tpm_a}
     return out
 
@@ -113,8 +312,8 @@ def compare_cell_states(
     state_b_name: str,
     rna_state_a: dict[str, float],
     rna_state_b: dict[str, float],
-    mirna_state_a: dict[str, float],
-    mirna_state_b: dict[str, float],
+    mirna_state_a: dict[str, float] | str,
+    mirna_state_b: dict[str, float] | str,
     perturbed_mirna: str,
     effect: str = "mimic_35pct",
     stoichiometry_ratio_a: float | None = None,
@@ -124,26 +323,49 @@ def compare_cell_states(
     preset: str = DEFAULT_CANONICAL_PRESET_ID,
     tissue: str = "liver",
     condition: str = "normal",
+    tissue_a: str | None = None,
+    tissue_b: str | None = None,
+    condition_a: str | None = None,
+    condition_b: str | None = None,
     tf_cascade_mode: str = "off",
     mirna_evidence_tier: str = "measured_matched_small_rna",
 ) -> dict[str, Any]:
-    """Run Exact `2^3 = 8` Shapley Competition Rewiring Decomposition between cell states `A` and `B`."""
+    """Run Exact `2^3 = 8` Shapley Competition Rewiring Decomposition between cell states `A` and `B` (`R-14`)."""
+    from mirage_core import engine_core as A
+
     db_p = Path(db_path).resolve()
     p_opts = resolve_preset_options(preset)
     base_rho = float(p_opts.get("stoichiometryRatio", 0.048))
+    eff_tis_a = str(tissue_a or tissue or "liver").strip()
+    eff_tis_b = str(tissue_b or tissue or "liver").strip()
+    eff_cond_a = str(condition_a or condition or "normal").strip()
+    eff_cond_b = str(condition_b or condition or "normal").strip()
+    stoich_mode = str(p_opts.get("stoichiometryMode") or "fixed_canonical").strip().lower()
+
+    norm_rna_a = {str(k).strip().upper(): float(v) for k, v in rna_state_a.items() if str(k).strip()}
+    norm_rna_b = {str(k).strip().upper(): float(v) for k, v in rna_state_b.items() if str(k).strip()}
+
     if stoichiometry_ratio_a is None or stoichiometry_ratio_b is None:
-        eb_rhos = compute_empirical_bayes_ago2_stoichiometry(
-            {state_a_name: rna_state_a, state_b_name: rna_state_b},
-            base_stoichiometry_ratio=base_rho,
-        )
-        rho_a = float(stoichiometry_ratio_a if stoichiometry_ratio_a is not None else eb_rhos[state_a_name])
-        rho_b = float(stoichiometry_ratio_b if stoichiometry_ratio_b is not None else eb_rhos[state_b_name])
+        if stoich_mode == "lineage_and_ago_mrna_calibrated":
+            rho_lin_a, _ = resolve_effective_stoichiometry_ratio(
+                base_rho, stoichiometry_mode=stoich_mode, tissue_code=eff_tis_a, baseline_tpm=norm_rna_a
+            )
+            rho_lin_b, _ = resolve_effective_stoichiometry_ratio(
+                base_rho, stoichiometry_mode=stoich_mode, tissue_code=eff_tis_b, baseline_tpm=norm_rna_b
+            )
+            rho_a = float(stoichiometry_ratio_a if stoichiometry_ratio_a is not None else rho_lin_a)
+            rho_b = float(stoichiometry_ratio_b if stoichiometry_ratio_b is not None else rho_lin_b)
+        else:
+            eb_rhos = compute_empirical_bayes_ago2_stoichiometry(
+                {state_a_name: norm_rna_a, state_b_name: norm_rna_b},
+                base_stoichiometry_ratio=base_rho,
+            )
+            rho_a = float(stoichiometry_ratio_a if stoichiometry_ratio_a is not None else eb_rhos[state_a_name])
+            rho_b = float(stoichiometry_ratio_b if stoichiometry_ratio_b is not None else eb_rhos[state_b_name])
     else:
         rho_a = float(stoichiometry_ratio_a)
         rho_b = float(stoichiometry_ratio_b)
 
-    norm_rna_a = {str(k).strip().upper(): float(v) for k, v in rna_state_a.items() if str(k).strip()}
-    norm_rna_b = {str(k).strip().upper(): float(v) for k, v in rna_state_b.items() if str(k).strip()}
     all_genes = sorted(set(norm_rna_a) | set(norm_rna_b))
     co_expressed: list[str] = []
     lineage_restricted: list[dict[str, Any]] = []
@@ -164,32 +386,45 @@ def compare_cell_states(
                 }
             )
 
-    # Evaluate the 8 vertices `mask in 0..7` where bit0 = M (miRNA), bit1 = T (mRNA pool), bit2 = R (rho)
-    # Deduplicate identical corners (e.g. if `rho_a == rho_b` or `mirna_a == mirna_b`) to save CPU!
+    max_mrna_p = int(p_opts.get("maxMrnaMolecules", 250_000))
+    loading_mode_p = str(p_opts.get("ago2LoadingMode") or "calibrated")
     cube_cache: dict[tuple[bool, bool, bool], dict[str, dict[str, float]]] = {}
-    same_m = mirna_state_a == mirna_state_b
-    same_t = norm_rna_a == norm_rna_b
-    same_r = abs(rho_a - rho_b) <= 1e-12
     corners: dict[int, dict[str, dict[str, float]]] = {}
-    for mask in range(8):
-        b_m = bool(mask & 1) and not same_m
-        b_t = bool(mask & 2) and not same_t
-        b_r = bool(mask & 4) and not same_r
-        ck = (b_m, b_t, b_r)
-        if ck not in cube_cache:
-            cube_cache[ck] = _eval_counterfactual_corner(
-                db_p,
-                mirna_profile=mirna_state_b if b_m else mirna_state_a,
-                baseline_rna=norm_rna_b if b_t else norm_rna_a,
-                stoichiometry_ratio=rho_b if b_r else rho_a,
-                perturbed_mirna=perturbed_mirna,
-                effect=effect,
-                tissue=tissue,
-                condition=condition,
-                preset=preset,
-                tf_cascade_mode=tf_cascade_mode,
-            )
-        corners[mask] = cube_cache[ck]
+
+    with contextlib.closing(open_readonly_sqlite(db_p)) as conn:
+        A._get_db_binding_site_bundle(conn)
+        pid_a = _resolve_profile_id_fast(conn, eff_tis_a, eff_cond_a)
+        pid_b = _resolve_profile_id_fast(conn, eff_tis_b, eff_cond_b)
+        raw_mir_a, cal_mir_a = _normalize_mirna_input_in_memory(conn, mirna_state_a, loading_mode_p)
+        raw_mir_b, cal_mir_b = _normalize_mirna_input_in_memory(conn, mirna_state_b, loading_mode_p)
+        precomp_a = A.build_mrna_profile_from_weights(norm_rna_a, max_mrna_p, seed=1, include_molecule_stream=False)
+        precomp_b = A.build_mrna_profile_from_weights(norm_rna_b, max_mrna_p, seed=1, include_molecule_stream=False)
+
+        same_m = raw_mir_a == raw_mir_b and cal_mir_a == cal_mir_b
+        same_t = norm_rna_a == norm_rna_b and eff_tis_a == eff_tis_b and eff_cond_a == eff_cond_b
+        same_r = abs(rho_a - rho_b) <= 1e-12
+        for mask in range(8):
+            b_m = bool(mask & 1) and not same_m
+            b_t = bool(mask & 2) and not same_t
+            b_r = bool(mask & 4) and not same_r
+            ck = (b_m, b_t, b_r)
+            if ck not in cube_cache:
+                cube_cache[ck] = _eval_counterfactual_corner_in_memory(
+                    conn,
+                    db_p,
+                    profile_id=(pid_b if b_t else pid_a),
+                    raw_mirna_weights=(raw_mir_b if b_m else raw_mir_a),
+                    cal_mirna_weights=(cal_mir_b if b_m else cal_mir_a),
+                    baseline_rna=(norm_rna_b if b_t else norm_rna_a),
+                    precomp_mrna=(precomp_b if b_t else precomp_a),
+                    stoichiometry_ratio=(rho_b if b_r else rho_a),
+                    perturbed_mirna=perturbed_mirna,
+                    effect=effect,
+                    tissue=(eff_tis_b if b_t else eff_tis_a),
+                    preset_opts=p_opts,
+                    tf_cascade_mode=tf_cascade_mode,
+                )
+            corners[mask] = cube_cache[ck]
 
     # Exact 3-player Shapley weights: `|S|!(2 - |S|)! / 6`: `|S|=0 -> 1/3`, `|S|=1 -> 1/6`, `|S|=2 -> 1/3`
     def _shapley_3(vals8: list[float]) -> tuple[float, float, float, float, float, float]:
@@ -293,13 +528,20 @@ def compare_cell_states(
     rewired_sig = [r for r in gene_decompositions if abs(float(r["deltaDeltaLog2FC"])) >= 0.25 or r["signInversion"]]
 
     return {
-        "schema": "mirage_shapley_cell_state_rewiring_v1_24_0",
+        "schema": "mirage_shapley_cell_state_rewiring_v1_24_1",
         "modelVersion": MODEL_VERSION,
         "stateA": state_a_name,
         "stateB": state_b_name,
+        "tissueA": eff_tis_a,
+        "tissueB": eff_tis_b,
+        "conditionA": eff_cond_a,
+        "conditionB": eff_cond_b,
+        "tissues": {state_a_name: eff_tis_a, state_b_name: eff_tis_b},
+        "conditions": {state_a_name: eff_cond_a, state_b_name: eff_cond_b},
         "perturbedMirna": perturbed_mirna,
         "effect": effect,
         "mirnaEvidenceTier": mirna_evidence_tier,
+        "executionBackend": "single_connection_zero_tempdir_in_memory",
         "effectiveStoichiometryRatio": {state_a_name: round(rho_a, 6), state_b_name: round(rho_b, 6)},
         "uniqueCubeVerticesSolved": len(cube_cache),
         "coExpressedGeneCount": len(gene_decompositions),

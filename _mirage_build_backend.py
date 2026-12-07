@@ -1,17 +1,24 @@
-"""Zero-dependency PEP 517 / PEP 427 build backend for MiRAGE (`Ext-10`).
+"""Zero-dependency PEP 517 / PEP 427 build backend for MiRAGE (`Ext-10`, `R-17`).
 
 Enables `python3 -m pip wheel --no-deps --no-build-isolation .` and `pip install`
-in air-gapped clean-room Python >= 3.11 environments even when `setuptools` is absent,
-while delegating to `setuptools.build_meta` only if explicitly requested via
-`MIRAGE_USE_SETUPTOOLS_BACKEND=1`.
+in air-gapped clean-room Python >= 3.10 environments without `setuptools`:
+  - Enforces exact `pyproject.toml` version parity with `mirage_core.MODEL_VERSION`.
+  - Packages `mirage_core/` directly, relocates `server/*.py` -> `mirage_core/_server/*.py`
+    and `scripts/*.py` -> `mirage_core/_scripts/*.py` (eliminating top-level `scripts` pollution).
+  - Emits a lightweight 3-file `server/{__init__,analysis,app}.py` compatibility alias shim inside
+    the wheel so legacy callers importing `from server import analysis` resolve the identical
+    `mirage_core._server.analysis` module instance without shipping duplicate source code.
+  - Dynamically bundles `public/*`, `sql/schema.sql`, `data/tissues.tsv`, and the canonical
+    `data/sidecars/mirage_biophysical_atlas_v1_24_*.{npz,manifest.json}` into
+    `mirage_core/_resources/` at build time (zero duplicate tracked copies in Git).
 """
 from __future__ import annotations
 
+import ast
 import base64
 import csv
 import hashlib
 import io
-import os
 from pathlib import Path
 import tarfile
 import tomllib
@@ -19,6 +26,24 @@ from typing import Any
 import zipfile
 
 PROJECT_ROOT = Path(__file__).resolve().parent
+
+
+def _read_mirage_core_version_and_sidecar() -> tuple[str, str]:
+    init_txt = (PROJECT_ROOT / "mirage_core" / "__init__.py").read_text(encoding="utf-8")
+    model_ver = ""
+    for node in ast.parse(init_txt).body:
+        if isinstance(node, ast.Assign):
+            for t in node.targets:
+                if isinstance(t, ast.Name) and t.id == "MODEL_VERSION" and isinstance(node.value, ast.Constant):
+                    model_ver = str(node.value.value)
+    sc_txt = (PROJECT_ROOT / "mirage_core" / "atlas_sidecar.py").read_text(encoding="utf-8")
+    sidecar_fn = ""
+    for node in ast.parse(sc_txt).body:
+        if isinstance(node, ast.Assign):
+            for t in node.targets:
+                if isinstance(t, ast.Name) and t.id == "SIDECAR_FILENAME" and isinstance(node.value, ast.Constant):
+                    sidecar_fn = str(node.value.value)
+    return model_ver, sidecar_fn
 
 
 def _load_project_meta() -> dict[str, Any]:
@@ -32,6 +57,11 @@ def _dist_name_and_version() -> tuple[str, str, str]:
     raw_name = str(proj["name"])
     norm_name = raw_name.replace("-", "_")
     version = str(proj["version"])
+    model_ver, _ = _read_mirage_core_version_and_sidecar()
+    if model_ver and version != model_ver:
+        raise RuntimeError(
+            f"Version mismatch between pyproject.toml ({version!r}) and mirage_core.MODEL_VERSION ({model_ver!r})."
+        )
     return raw_name, norm_name, version
 
 
@@ -43,11 +73,13 @@ def _build_dist_info_files() -> dict[str, bytes]:
         f"Name: {raw_name}",
         f"Version: {version}",
         f"Summary: {proj.get('description', '')}",
-        f"Requires-Python: {proj.get('requires-python', '>=3.11')}",
+        f"Requires-Python: {proj.get('requires-python', '>=3.10')}",
     ]
     lic = proj.get("license")
     if isinstance(lic, dict) and lic.get("text"):
         meta_lines.append(f"License: {lic['text']}")
+    for dep in proj.get("dependencies") or []:
+        meta_lines.append(f"Requires-Dist: {dep}")
     for opt_group, reqs in (proj.get("optional-dependencies") or {}).items():
         meta_lines.append(f"Provides-Extra: {opt_group}")
         for r in reqs:
@@ -81,19 +113,120 @@ def _record_digest(data: bytes) -> tuple[str, str]:
     return f"sha256={b64}", str(len(data))
 
 
-def _iter_package_files() -> list[tuple[str, Path]]:
+_SERVER_ALIAS_SHIMS: dict[str, bytes] = {
+    "server/__init__.py": (
+        '"""Compatibility alias package forwarding `server.*` to `mirage_core._server.*` (`R-17`)."""\n'
+        "from __future__ import annotations\n"
+        "import importlib\n"
+        "from typing import Any\n\n"
+        "def __getattr__(name: str) -> Any:\n"
+        "    if name in {'analysis', 'app'}:\n"
+        "        return importlib.import_module(f'server.{name}')\n"
+        "    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')\n"
+    ).encode("utf-8"),
+    "server/analysis.py": (
+        '"""Compatibility alias shim aliasing `sys.modules["server.analysis"]` to `mirage_core._server.analysis`."""\n'
+        "from __future__ import annotations\n"
+        "import importlib, sys\n"
+        "_mod = importlib.import_module('mirage_core._server.analysis')\n"
+        "sys.modules[__name__] = _mod\n"
+    ).encode("utf-8"),
+    "server/app.py": (
+        '"""Compatibility alias shim aliasing `sys.modules["server.app"]` to `mirage_core._server.app`."""\n'
+        "from __future__ import annotations\n"
+        "import importlib, sys\n"
+        "_mod = importlib.import_module('mirage_core._server.app')\n"
+        "sys.modules[__name__] = _mod\n"
+    ).encode("utf-8"),
+}
+
+
+def _iter_wheel_entries() -> list[tuple[str, bytes]]:
+    """Collect `(arc_rel_path, raw_bytes)` for the clean wheel layout (`R-17`)."""
+    entries: dict[str, bytes] = {}
+    _model_ver, sidecar_fn = _read_mirage_core_version_and_sidecar()
+
+    # 1) Core `mirage_core/` Python modules (excluding any stale on-disk `_resources` duplicates)
+    mc_base = PROJECT_ROOT / "mirage_core"
+    for p in sorted(mc_base.rglob("*")):
+        if not p.is_file():
+            continue
+        rel_parts = p.relative_to(mc_base).parts
+        if "__pycache__" in rel_parts or "_resources" in rel_parts:
+            continue
+        if p.name.endswith((".pyc", ".pyo")) or p.name.startswith("."):
+            continue
+        entries[p.relative_to(PROJECT_ROOT).as_posix()] = p.read_bytes()
+
+    # 2) Relocate `server/*.py` -> `mirage_core/_server/*.py` & `scripts/*.py` -> `mirage_core/_scripts/*.py`
+    for src_pkg, dst_sub in (("server", "mirage_core/_server"), ("scripts", "mirage_core/_scripts")):
+        src_dir = PROJECT_ROOT / src_pkg
+        if not src_dir.is_dir():
+            continue
+        entries[f"{dst_sub}/__init__.py"] = f'"""Wheel-packaged `{src_pkg}` modules."""\n'.encode("utf-8")
+        for p in sorted(src_dir.rglob("*.py")):
+            if "__pycache__" in p.parts or p.name.startswith("."):
+                continue
+            sub_rel = p.relative_to(src_dir).as_posix()
+            entries[f"{dst_sub}/{sub_rel}"] = p.read_bytes()
+
+    # 3) Top-level `server/` compatibility alias shim (`R-17`)
+    for shim_rel, shim_bytes in sorted(_SERVER_ALIAS_SHIMS.items()):
+        entries[shim_rel] = shim_bytes
+
+    # 4) Dynamically bundle runtime resources from single-source canonical paths into `mirage_core/_resources/`
+    res_init = b'"""Packaged MiRAGE runtime resource directory."""\n'
+    entries["mirage_core/_resources/__init__.py"] = res_init
+    for sub_r in ("public", "sql", "data", "sidecars"):
+        entries[f"mirage_core/_resources/{sub_r}/__init__.py"] = res_init
+
+    pub_dir = PROJECT_ROOT / "public"
+    if pub_dir.is_dir():
+        for p in sorted(pub_dir.iterdir()):
+            if p.is_file() and not p.name.startswith("."):
+                entries[f"mirage_core/_resources/public/{p.name}"] = p.read_bytes()
+
+    schema_p = PROJECT_ROOT / "sql" / "schema.sql"
+    if schema_p.is_file():
+        entries["mirage_core/_resources/sql/schema.sql"] = schema_p.read_bytes()
+
+    tissues_p = PROJECT_ROOT / "data" / "tissues.tsv"
+    if tissues_p.is_file():
+        entries["mirage_core/_resources/data/tissues.tsv"] = tissues_p.read_bytes()
+
+    sc_dir = PROJECT_ROOT / "data" / "sidecars"
+    if sidecar_fn:
+        sc_npz = sc_dir / sidecar_fn
+        sc_man = sc_dir / sidecar_fn.replace(".npz", ".manifest.json")
+        if sc_npz.is_file():
+            entries[f"mirage_core/_resources/sidecars/{sc_npz.name}"] = sc_npz.read_bytes()
+        if sc_man.is_file():
+            entries[f"mirage_core/_resources/sidecars/{sc_man.name}"] = sc_man.read_bytes()
+
+    return sorted(entries.items())
+
+
+def _iter_sdist_source_files() -> list[tuple[str, Path]]:
     items: list[tuple[str, Path]] = []
-    for pkg_dir in ("mirage_core", "server", "scripts"):
+    _mv, sidecar_fn = _read_mirage_core_version_and_sidecar()
+    for pkg_dir in ("mirage_core", "server", "scripts", "public", "sql"):
         base = PROJECT_ROOT / pkg_dir
         if not base.is_dir():
             continue
         for p in sorted(base.rglob("*")):
             if not p.is_file():
                 continue
-            if "__pycache__" in p.parts or p.name.endswith((".pyc", ".pyo")) or p.name.startswith("."):
+            if "__pycache__" in p.parts or "_resources" in p.parts or p.name.endswith((".pyc", ".pyo")) or p.name.startswith("."):
                 continue
-            rel = p.relative_to(PROJECT_ROOT).as_posix()
-            items.append((rel, p))
+            items.append((p.relative_to(PROJECT_ROOT).as_posix(), p))
+    for extra_rel in (
+        "data/tissues.tsv",
+        "data/demo_mirna_input.csv",
+        f"data/sidecars/{sidecar_fn}" if sidecar_fn else "",
+        f"data/sidecars/{sidecar_fn.replace('.npz', '.manifest.json')}" if sidecar_fn else "",
+    ):
+        if extra_rel and (PROJECT_ROOT / extra_rel).is_file():
+            items.append((extra_rel, PROJECT_ROOT / extra_rel))
     return items
 
 
@@ -143,8 +276,7 @@ def build_wheel(
 
     rec_rows: list[tuple[str, str, str]] = []
     with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for arc_rel, src_p in _iter_package_files():
-            raw = src_p.read_bytes()
+        for arc_rel, raw in _iter_wheel_entries():
             zf.writestr(arc_rel, raw)
             dg, sz = _record_digest(raw)
             rec_rows.append((arc_rel, dg, sz))
@@ -192,6 +324,6 @@ def build_sdist(
             tp = PROJECT_ROOT / top_fn
             if tp.is_file():
                 tf.add(tp, arcname=f"{base_dir}/{top_fn}")
-        for arc_rel, src_p in _iter_package_files():
+        for arc_rel, src_p in _iter_sdist_source_files():
             tf.add(src_p, arcname=f"{base_dir}/{arc_rel}")
     return sdist_name

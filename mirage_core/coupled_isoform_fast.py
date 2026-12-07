@@ -19,6 +19,14 @@ from __future__ import annotations
 import math
 from typing import Any
 
+try:
+    import numpy as np  # type: ignore
+
+    HAS_NUMPY = True
+except ImportError:  # pragma: no cover
+    np = None  # type: ignore
+    HAS_NUMPY = False
+
 from mirage_core.biophysics import (
     COOPERATIVE_CLOSE_SITE_MODES,
     COOP_CATALYTIC_BURST_BOLTZMANN,
@@ -89,30 +97,44 @@ def _solve_record_free_guide_1d_newton(
     bound_target_g: float,
     other_langmuir_sites: list[tuple[float, float]],
     coupled_other_bound_f0: float,
+    *,
+    other_mol_np: Any = None,
+    other_ka_np: Any = None,
 ) -> tuple[float, float]:
     """Solve `f + bound_target_g + sum_{i not in g} mol_i * (ka_i * f / (1 + ka_i * f)) + coupled_other == f_tot`
     for `f in [0, f_tot]` via safeguarded Newton-Raphson, returning `(f_sol, abs_mass_residual)`.
     """
     if f_tot <= 0.0:
         return 0.0, 0.0
+    use_np = HAS_NUMPY and np is not None and other_mol_np is not None and other_ka_np is not None and len(other_mol_np) > 0
     rem_budget = f_tot - bound_target_g - coupled_other_bound_f0
     if rem_budget <= 0.0:
         # Target + coupled demand exceeds f_tot; clamp and report true mass residual so caller can iterate/delegate
         f_zero = 1e-30
-        b_oth = math.fsum(m_i * (k_i * f_zero / (1.0 + k_i * f_zero)) for m_i, k_i in other_langmuir_sites)
+        if use_np:
+            kf0 = other_ka_np * f_zero
+            b_oth = float(np.sum(other_mol_np * (kf0 / (1.0 + kf0))))
+        else:
+            b_oth = math.fsum(m_i * (k_i * f_zero / (1.0 + k_i * f_zero)) for m_i, k_i in other_langmuir_sites)
         return f_zero, abs(f_zero + bound_target_g + coupled_other_bound_f0 + b_oth - f_tot)
 
     lo = 0.0
     hi = min(f_tot, rem_budget)
     f = max(lo, min(hi, f_init))
     for _ in range(16):
-        b_oth = 0.0
-        db_oth = 0.0
-        for m_i, k_i in other_langmuir_sites:
-            kf = k_i * f
-            denom = 1.0 + kf
-            b_oth += m_i * (kf / denom)
-            db_oth += (m_i * k_i) / (denom * denom)
+        if use_np:
+            kf_arr = other_ka_np * f
+            denom_arr = 1.0 + kf_arr
+            b_oth = float(np.sum(other_mol_np * (kf_arr / denom_arr)))
+            db_oth = float(np.sum((other_mol_np * other_ka_np) / (denom_arr * denom_arr)))
+        else:
+            b_oth = 0.0
+            db_oth = 0.0
+            for m_i, k_i in other_langmuir_sites:
+                kf = k_i * f
+                denom = 1.0 + kf
+                b_oth += m_i * (kf / denom)
+                db_oth += (m_i * k_i) / (denom * denom)
         res = f + b_oth - rem_budget
         if abs(res) <= 1e-15 * max(1.0, f_tot):
             return max(0.0, f), abs(res)
@@ -129,7 +151,11 @@ def _solve_record_free_guide_1d_newton(
             break
         f = f_next
 
-    b_fin = math.fsum(m_i * (k_i * f / (1.0 + k_i * f)) for m_i, k_i in other_langmuir_sites)
+    if use_np:
+        kf_fin = other_ka_np * f
+        b_fin = float(np.sum(other_mol_np * (kf_fin / (1.0 + kf_fin))))
+    else:
+        b_fin = math.fsum(m_i * (k_i * f / (1.0 + k_i * f)) for m_i, k_i in other_langmuir_sites)
     return max(0.0, f), abs(f + bound_target_g + coupled_other_bound_f0 + b_fin - f_tot)
 
 
@@ -224,6 +250,8 @@ def solve_single_gene_coupled_isoform_fast(
                 "f_tot": f_tot,
                 "f0": f0,
                 "other_langmuir": other_langmuir,
+                "other_mol_np": (np.asarray([x[0] for x in other_langmuir], dtype=np.float64) if (HAS_NUMPY and np is not None and other_langmuir) else None),
+                "other_ka_np": (np.asarray([x[1] for x in other_langmuir], dtype=np.float64) if (HAS_NUMPY and np is not None and other_langmuir) else None),
                 "coupled_other_bnd": coupled_other_bnd,
                 "coupled_other_max_ka_mol": coupled_other_max_ka_mol,
                 "other_mrna_ka_mol": other_mrna_ka_mol,
@@ -280,6 +308,8 @@ def solve_single_gene_coupled_isoform_fast(
                 tot_bnd_a.get(rid, 0.0),
                 meta["other_langmuir"],
                 float(meta["coupled_other_bnd"]),
+                other_mol_np=meta.get("other_mol_np"),
+                other_ka_np=meta.get("other_ka_np"),
             )
             max_df_a = max(max_df_a, abs(f_new - f_a[rid]))
             max_res_a = max(max_res_a, r_mass)
@@ -367,6 +397,8 @@ def solve_single_gene_coupled_isoform_fast(
                 tot_bnd_b.get(rid, 0.0),
                 meta["other_langmuir"],
                 float(meta["coupled_other_bnd"]),
+                other_mol_np=meta.get("other_mol_np"),
+                other_ka_np=meta.get("other_ka_np"),
             )
             max_df_b = max(max_df_b, abs(f_new - f_b[rid]))
             max_res_b = max(max_res_b, r_mass)

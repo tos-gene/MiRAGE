@@ -2,63 +2,15 @@
 from __future__ import annotations
 
 import base64
-from collections import Counter, deque
-from collections.abc import Iterator
-import contextlib
-import csv
-from dataclasses import dataclass
-from datetime import datetime, timezone
+from collections import Counter
 import gzip
-import hashlib
-import heapq
-import inspect
-import io
 import itertools
-import json
 import math
-import os
 from pathlib import Path
 import random
-import re
 import sqlite3
-import sys
-import threading
 from typing import Any
 import uuid
-from zipfile import BadZipFile, ZipFile
-import zlib
-
-
-_BOOT_DEFAULTS: dict[str, Any] = {
-    "DEFAULT_ACTIVE_MIRNA_FRACTION": 0.5,
-    "DEFAULT_AGO2_IP_REPLICATE_AGGREGATION_MODE": "biological_replicates",
-    "DEFAULT_CLOSE_SITE_INTERACTION_MODE": "none",
-    "DEFAULT_CONTINUOUS_SURVIVAL_FORMULA": "additive_log_efficacy",
-    "DEFAULT_COUPLED_KINETIC_CALIBRATION_MODE": "baseline_calibrated",
-    "MAX_EXACT_ISOFORM_LFP_AMBIGUOUS_SITES": 8,
-}
-
-
-class _ServerAnalysisLazyProxy:
-    __slots__ = ()
-
-    def __getattr__(self, name: str) -> Any:
-        mod = sys.modules.get("server.analysis")
-        if mod is not None and hasattr(mod, name):
-            return getattr(mod, name)
-        if name in _BOOT_DEFAULTS:
-            return _BOOT_DEFAULTS[name]
-        if mod is None:
-            import server.analysis as mod  # type: ignore
-        return getattr(mod, name)
-
-
-_sa: Any = _ServerAnalysisLazyProxy()
-
-
-def _bind_server_analysis_module(mod: Any) -> None:
-    global _sa
-    _sa = mod
 
 __all__ = [
     '_run_option_reverse_mirage_impl',
@@ -71,7 +23,7 @@ def run_option_reverse_mirage(db_path: Path, payload: dict[str, Any], results_ro
     job_id = str(payload.get("jobId") or "").strip()
     if not job_id:
         raise ValueError("jobId is required.")
-    with _sa._open_pinned_reference_snapshot(db_path) as (conn, site_bundle, pinned_db_hash):
+    with _ec._open_pinned_reference_snapshot(db_path) as (conn, site_bundle, pinned_db_hash):
         return _run_option_reverse_mirage_impl(
             db_path,
             payload,
@@ -101,8 +53,8 @@ def _run_option_reverse_mirage_impl(
             "targetScoreScope must be 'auto', 'sample_isoform_weighted', or 'reference_db_unadjusted'."
         )
 
-    state = _sa.load_analysis_state(results_root, job_id)
-    _sa._check_state_with_pinned_conn(state, db_path, conn, pinned_db_hash)
+    state = _ec.load_analysis_state(results_root, job_id)
+    _ec._check_state_with_pinned_conn(state, db_path, conn, pinned_db_hash)
     data_a = {str(k): float(v) for k, v in (state.get("dataA") or {}).items()}
     zero_ctrl = {
         str(g): 0.0
@@ -119,38 +71,38 @@ def _run_option_reverse_mirage_impl(
     if not data_a:
         raise ValueError("Data A was not found in base analysis state.")
 
-    state_iso_ratios = _sa._parse_isoform_ratio_dict(state.get("geneIsoformRatios"))
-    payload_iso_ratios = _sa._parse_isoform_ratio_dict(payload.get("geneIsoformRatios"))
+    state_iso_ratios = _ec._parse_isoform_ratio_dict(state.get("geneIsoformRatios"))
+    payload_iso_ratios = _ec._parse_isoform_ratio_dict(payload.get("geneIsoformRatios"))
     merged_iso_ratios: dict[str, float] | None = (
         {**(state_iso_ratios or {}), **(payload_iso_ratios or {})}
         if (state_iso_ratios or payload_iso_ratios)
         else None
     )
 
-    state_utr_profiles = _sa.parse_utr_isoform_profiles(state.get("utrIsoformProfiles"))
-    payload_utr_profiles = _sa.parse_utr_isoform_profiles(payload.get("utrIsoformProfiles"))
+    state_utr_profiles = _ec.parse_utr_isoform_profiles(state.get("utrIsoformProfiles"))
+    payload_utr_profiles = _ec.parse_utr_isoform_profiles(payload.get("utrIsoformProfiles"))
     state_utr_seq_entries = list(state.get("utrSequenceEntries") or [])
     raw_rev_utr_in = (
         payload.get("utrSequences")
         if payload.get("utrSequences") is not None
         else payload.get("utrSequencesText")
     )
-    payload_utr_seq_entries = _sa.parse_utr_sequences_payload(raw_rev_utr_in) if raw_rev_utr_in is not None else []
+    payload_utr_seq_entries = _ec.parse_utr_sequences_payload(raw_rev_utr_in) if raw_rev_utr_in is not None else []
     active_utr_seq_entries = payload_utr_seq_entries if payload_utr_seq_entries else state_utr_seq_entries
     seq_utr_profiles = (
-        _sa.consolidate_gene_utr_sequence_isoforms(
+        _ec.consolidate_gene_utr_sequence_isoforms(
             [dict(x) for x in active_utr_seq_entries],
             gene_isoform_ratios=merged_iso_ratios,
         )[1]
         if active_utr_seq_entries
         else None
     )
-    merged_utr_profiles = _sa._merge_utr_isoform_profiles_preserving_sequences(
-        _sa._merge_utr_isoform_profiles_preserving_sequences(seq_utr_profiles, state_utr_profiles),
+    merged_utr_profiles = _ec._merge_utr_isoform_profiles_preserving_sequences(
+        _ec._merge_utr_isoform_profiles_preserving_sequences(seq_utr_profiles, state_utr_profiles),
         payload_utr_profiles,
     )
-    rev_masked_sites = (_sa._parse_masked_site_keys(state.get("maskedSiteKeys")) or set()) | (
-        _sa._parse_masked_site_keys(payload.get("maskedSiteKeys")) or set()
+    rev_masked_sites = (_ec._parse_masked_site_keys(state.get("maskedSiteKeys")) or set()) | (
+        _ec._parse_masked_site_keys(payload.get("maskedSiteKeys")) or set()
     )
     rev_masked_sites_opt = rev_masked_sites if rev_masked_sites else None
     rev_aff_overrides: dict[Any, Any] | None = None
@@ -158,14 +110,14 @@ def _run_option_reverse_mirage_impl(
         state.get("physicalSiteAffinityOverrides") or state.get("siteAffinityOverrides"),
         payload.get("physicalSiteAffinityOverrides") or payload.get("siteAffinityOverrides"),
     ):
-        parsed_ov = _sa.parse_site_affinity_overrides(ov_src) if ov_src is not None else None
+        parsed_ov = _ec.parse_site_affinity_overrides(ov_src) if ov_src is not None else None
         if parsed_ov:
             if rev_aff_overrides is None:
                 rev_aff_overrides = {}
             rev_aff_overrides.update(parsed_ov)
 
-    state_site_ratios = _sa.parse_site_isoform_ratios(state.get("siteIsoformRatios"))
-    payload_site_ratios = _sa.parse_site_isoform_ratios(payload.get("siteIsoformRatios"))
+    state_site_ratios = _ec.parse_site_isoform_ratios(state.get("siteIsoformRatios"))
+    payload_site_ratios = _ec.parse_site_isoform_ratios(payload.get("siteIsoformRatios"))
     merged_site_ratios: dict[str, dict[str, float]] | None = None
     if state_site_ratios or payload_site_ratios:
         merged_site_ratios = {g: dict(m) for g, m in (state_site_ratios or {}).items()}
@@ -300,7 +252,7 @@ def _run_option_reverse_mirage_impl(
             parsed_cu,
             parsed_tu,
             parsed_rep_prov,
-        ) = _sa._parse_replicate_matrix_and_design(rep_matrix_text, rep_design_text)
+        ) = _ec._parse_replicate_matrix_and_design(rep_matrix_text, rep_design_text)
         ctrl_blocks = parsed_cb
         trt_blocks = parsed_tb
         ctrl_units = parsed_cu
@@ -323,7 +275,7 @@ def _run_option_reverse_mirage_impl(
                 raise ValueError(
                     "sparseZeroFill=True requires an explicit non-empty measuredGeneUniverse list declaring the common assayed gene set."
                 )
-            universe_genes = {_sa.normalize_gene_symbol(str(g)) for g in raw_universe if _sa.normalize_gene_symbol(str(g))}
+            universe_genes = {_ec.normalize_gene_symbol(str(g)) for g in raw_universe if _ec.normalize_gene_symbol(str(g))}
             if len(universe_genes) < 5:
                 raise ValueError("measuredGeneUniverse must contain at least 5 valid gene identifiers.")
 
@@ -340,7 +292,7 @@ def _run_option_reverse_mirage_impl(
                 ks = str(raw_k).strip()
                 if not ks:
                     continue
-                gnorm = _sa.normalize_gene_symbol(ks)
+                gnorm = _ec.normalize_gene_symbol(ks)
                 if not gnorm:
                     unmapped_identifiers_excluded += 1
                     continue
@@ -378,11 +330,11 @@ def _run_option_reverse_mirage_impl(
             )
 
         norm_ctrl_reps = [
-            _sa.normalize_weights_to_tpm({g: r[g] for g in genes_measured_all_reps}, _sa.TPM_TOTAL, preserve_zeros=True)
+            _ec.normalize_weights_to_tpm({g: r[g] for g in genes_measured_all_reps}, _ec.TPM_TOTAL, preserve_zeros=True)
             for r in raw_clean_ctrl
         ]
         norm_trt_reps = [
-            _sa.normalize_weights_to_tpm({g: r[g] for g in genes_measured_all_reps}, _sa.TPM_TOTAL, preserve_zeros=True)
+            _ec.normalize_weights_to_tpm({g: r[g] for g in genes_measured_all_reps}, _ec.TPM_TOTAL, preserve_zeros=True)
             for r in raw_clean_trt
         ]
 
@@ -502,19 +454,19 @@ def _run_option_reverse_mirage_impl(
     elif (isinstance(custom_lfc_raw, dict) and custom_lfc_raw) or effect_text_raw:
         statistical_input_mode = "effect_size_and_se"
         if effect_text_raw:
-            parsed_lfc, parsed_se, obs_input_provenance = _sa._parse_observed_effect_table(effect_text_raw)
+            parsed_lfc, parsed_se, obs_input_provenance = _ec._parse_observed_effect_table(effect_text_raw)
             source_label = "observedEffectText (log2FC + SE)"
         else:
             parsed_lfc = {
-                _sa.normalize_gene_symbol(str(k)): float(v)
+                _ec.normalize_gene_symbol(str(k)): float(v)
                 for k, v in custom_lfc_raw.items()
-                if _sa.normalize_gene_symbol(str(k)) and math.isfinite(float(v))
+                if _ec.normalize_gene_symbol(str(k)) and math.isfinite(float(v))
             }
             raw_se_dict = payload.get("customObservedSe")
             parsed_se = {}
             if isinstance(raw_se_dict, dict):
                 for k, v in raw_se_dict.items():
-                    gn = _sa.normalize_gene_symbol(str(k))
+                    gn = _ec.normalize_gene_symbol(str(k))
                     if gn and float(v) > 0.0 and math.isfinite(float(v)):
                         parsed_se[gn] = float(v)
             source_label = "inline log2FC + SE dictionary"
@@ -537,7 +489,7 @@ def _run_option_reverse_mirage_impl(
         direct_lfc_override = None
         raw_obs: dict[str, float] = {}
         for k, v in custom_obs.items():
-            gene = _sa.normalize_gene_symbol(str(k))
+            gene = _ec.normalize_gene_symbol(str(k))
             if not gene:
                 continue
             fval = float(v)
@@ -547,12 +499,12 @@ def _run_option_reverse_mirage_impl(
                     "Provide non-negative abundances (explicit 0 is preserved)."
                 )
             raw_obs[gene] = raw_obs.get(gene, 0.0) + fval
-        obs_tpm = _sa.normalize_weights_to_tpm(raw_obs, _sa.TPM_TOTAL, preserve_zeros=True)
+        obs_tpm = _ec.normalize_weights_to_tpm(raw_obs, _ec.TPM_TOTAL, preserve_zeros=True)
         raw_se_opt = payload.get("customObservedSe")
         if isinstance(raw_se_opt, dict) and raw_se_opt:
             statistical_input_mode = "tpm_with_se"
             for k, v in raw_se_opt.items():
-                gn = _sa.normalize_gene_symbol(str(k))
+                gn = _ec.normalize_gene_symbol(str(k))
                 if gn and float(v) > 0.0 and math.isfinite(float(v)):
                     obs_se_by_gene[gn] = float(v)
         source_label = "inline dictionary"
@@ -578,12 +530,12 @@ def _run_option_reverse_mirage_impl(
                 raise ValueError("Invalid base64 encoding in observedRnaBase64.") from exc
             if raw_name.lower().endswith(".gz") or raw_bytes[:2] == b"\x1f\x8b":
                 try:
-                    decoded_text = _sa.gzip_decompress_limited(raw_bytes).decode("utf-8", errors="replace")
+                    decoded_text = _ec.gzip_decompress_limited(raw_bytes).decode("utf-8", errors="replace")
                 except (gzip.BadGzipFile, EOFError) as exc:
                     raise ValueError("Uploaded gzip observed RNA-seq file is invalid or truncated.") from exc
             else:
                 decoded_text = raw_bytes.decode("utf-8", errors="replace")
-            obs_tpm, _obs_zeros, obs_warnings, obs_input_provenance = _sa.parse_rna_table_with_provenance(
+            obs_tpm, _obs_zeros, obs_warnings, obs_input_provenance = _ec.parse_rna_table_with_provenance(
                 decoded_text,
                 raw_name,
                 preserve_zeros=True,
@@ -594,7 +546,7 @@ def _run_option_reverse_mirage_impl(
             )
             source_label = raw_name
         elif raw_text:
-            obs_tpm, _obs_zeros, obs_warnings, obs_input_provenance = _sa.parse_rna_table_with_provenance(
+            obs_tpm, _obs_zeros, obs_warnings, obs_input_provenance = _ec.parse_rna_table_with_provenance(
                 raw_text,
                 "pasted observed RNA-seq",
                 preserve_zeros=True,
@@ -812,7 +764,7 @@ def _run_option_reverse_mirage_impl(
             replicate_std_residuals[g] = [v / sd_u for v in u_proj]
         _chi2_med_factors = {1: 0.45493642, 2: 0.69314718, 3: 0.78868826, 4: 0.83917349, 5: 0.86985312}
         chi2_med_div = _chi2_med_factors.get(int(df_res_eff), (1.0 - 2.0 / (9.0 * max(1.0, float(df_res_eff)))) ** 3)
-        s0_sq = max(1e-4, _sa._median_float(list(raw_s2_eff.values())) / max(0.25, chi2_med_div))
+        s0_sq = max(1e-4, _ec._median_float(list(raw_s2_eff.values())) / max(0.25, chi2_med_div))
         d0_eb = 4.0
         df_eb = float(df_res_eff)
         inv_w = 1.0 / w_tot
@@ -895,7 +847,7 @@ def _run_option_reverse_mirage_impl(
                 "nestedWithinTreatment": len(shared_u) == 0,
                 "repeatedMeasuresDetected": (len(c_u_unique) < n_c) or (len(t_u_unique) < n_t) or (n_obs > n_bio_specimens),
             }
-        resolved_estimand_mode = _sa.parse_reverse_estimand_mode(
+        resolved_estimand_mode = _ec.parse_reverse_estimand_mode(
             payload.get("estimandMode"),
             has_donors=bool(explicit_donor_units_supplied and len(shared_u) > 0),
         )
@@ -1027,7 +979,7 @@ def _run_option_reverse_mirage_impl(
                 y_all_p = [r[g] for r in replicate_log_ctrl] + [r[g] for r in replicate_log_trt]
                 if xb_p_cols:
                     rhs_p = [math.fsum(xb_p_tilde[a][k] * y_all_p[k] for k in range(n_obs)) for a in range(len(xb_p_cols))]
-                    gamma_p = _sa._solve_spd_linear_system_cholesky(xtx_p_b, rhs_p)
+                    gamma_p = _ec._solve_spd_linear_system_cholesky(xtx_p_b, rhs_p)
                     y_adj_p = [
                         y_all_p[k] - math.fsum(xb_p_cols[a][k] * gamma_p[a] for a in range(len(xb_p_cols)))
                         for k in range(n_obs)
@@ -1103,7 +1055,7 @@ def _run_option_reverse_mirage_impl(
                 yb_all = [eff_profiles_p[i][g] for i in range(n_eff_p)]
                 if xb_da_cols:
                     rhs_da = [math.fsum(xb_da_tilde[a][k] * yb_all[k] for k in range(n_eff_p)) for a in range(len(xb_da_cols))]
-                    gam_da = _sa._solve_spd_linear_system_cholesky(xtx_da_b, rhs_da)
+                    gam_da = _ec._solve_spd_linear_system_cholesky(xtx_da_b, rhs_da)
                     yb_adj = [
                         yb_all[k] - math.fsum(xb_da_cols[a][k] * gam_da[a] for a in range(len(xb_da_cols)))
                         for k in range(n_eff_p)
@@ -1472,7 +1424,7 @@ def _run_option_reverse_mirage_impl(
                     y_all_s = [r[g] for r in replicate_log_ctrl] + [r[g] for r in replicate_log_trt]
                     if xb_cols:
                         rhs_b = [math.fsum(xb_tilde_cols[a][k] * y_all_s[k] for k in range(n_obs)) for a in range(len(xb_cols))]
-                        gamma_hat = _sa._solve_spd_linear_system_cholesky(xtx_b, rhs_b)
+                        gamma_hat = _ec._solve_spd_linear_system_cholesky(xtx_b, rhs_b)
                         y_adj_s = [
                             y_all_s[k] - math.fsum(xb_cols[a][k] * gamma_hat[a] for a in range(len(xb_cols)))
                             for k in range(n_obs)
@@ -1653,7 +1605,7 @@ def _run_option_reverse_mirage_impl(
     enrich_tau: dict[str, float] = {}
     if valid_obs_se_by_gene:
         pos_ses = list(valid_obs_se_by_gene.values())
-        med_se = max(1e-6, _sa._median_float(pos_ses))
+        med_se = max(1e-6, _ec._median_float(pos_ses))
         se_lfc_vals = [obs_lfc[g] for g in common_genes if g in valid_obs_se_by_gene]
         mu_tmp = math.fsum(se_lfc_vals) / max(1, len(se_lfc_vals))
         emp_var_tmp = (
@@ -1674,20 +1626,20 @@ def _run_option_reverse_mirage_impl(
             enrich_tau[g] = 1.0
 
     total_base = sum(v for v in base_weights.values() if v > 0) or 1.0
-    has_prov = _sa._target_prediction_has_provenance(conn)
-    utr_usage_mode = _sa.determine_utr_usage_mode(
+    has_prov = _ec._target_prediction_has_provenance(conn)
+    utr_usage_mode = _ec.determine_utr_usage_mode(
         conn,
         gene_isoform_ratios=merged_iso_ratios,
         utr_isoform_profiles=merged_utr_profiles,
         site_isoform_ratios=merged_site_ratios,
     )
-    _sa.check_cooperative_cancel()
+    _ec.check_cooperative_cancel()
     rev_db_hash = str(site_bundle.get("dbContentHash") or "")
     rev_cache_key = (rev_db_hash, bool(has_prov)) if rev_db_hash else None
     cached_rev_tables = None
     if rev_cache_key is not None:
-        with _sa._REVERSE_PRED_CACHE_LOCK:
-            cached_rev_tables = _sa._REVERSE_PRED_CACHE.get(rev_cache_key)
+        with _ec._REVERSE_PRED_CACHE_LOCK:
+            cached_rev_tables = _ec._REVERSE_PRED_CACHE.get(rev_cache_key)
     if cached_rev_tables is not None:
         family_to_members = {k_fm: list(v_fm) for k_fm, v_fm in cached_rev_tables[0].items()}
         pred_rows: list[Any] = cached_rev_tables[1]
@@ -1731,10 +1683,10 @@ def _run_option_reverse_mirage_impl(
             for r in raw_pred_rows
         ]
         if rev_cache_key is not None:
-            with _sa._REVERSE_PRED_CACHE_LOCK:
-                if len(_sa._REVERSE_PRED_CACHE) >= 4:
-                    _sa._REVERSE_PRED_CACHE.clear()
-                _sa._REVERSE_PRED_CACHE[rev_cache_key] = (
+            with _ec._REVERSE_PRED_CACHE_LOCK:
+                if len(_ec._REVERSE_PRED_CACHE) >= 4:
+                    _ec._REVERSE_PRED_CACHE.clear()
+                _ec._REVERSE_PRED_CACHE[rev_cache_key] = (
                     {k_fm: list(v_fm) for k_fm, v_fm in family_to_members.items()},
                     pred_rows,
                 )
@@ -1758,7 +1710,7 @@ def _run_option_reverse_mirage_impl(
             cls_objs_u = [dict(e_u, classIndex=i_u) for i_u, e_u in enumerate(el_u)]
             if any(str(e_u.get("sequence") or "").strip() for e_u in cls_objs_u):
                 rev_utr_meta[gk_u] = {"classObjects": cls_objs_u}
-        _sa._annotate_verified_db_sites_on_utr_profiles(conn, site_bundle, merged_utr_profiles, rev_utr_meta)
+        _ec._annotate_verified_db_sites_on_utr_profiles(conn, site_bundle, merged_utr_profiles, rev_utr_meta)
         # S-03 / P2-02: Scan custom FASTA UTR profiles across ALL candidate guides in multi-member families when unexpressed at baseline,
         # and merge de novo FASTA sites with existing DB sites (never discarding de novo sites on DB-annotated genes like PTEN!).
         if rev_utr_meta:
@@ -1770,7 +1722,7 @@ def _run_option_reverse_mirage_impl(
                 for g_scan in guides_to_scan:
                     if not g_scan:
                         continue
-                    _sc_cands, sc_site_tuples = _sa._auto_scan_utr_profiles_for_guide(
+                    _sc_cands, sc_site_tuples = _ec._auto_scan_utr_profiles_for_guide(
                         conn,
                         site_bundle,
                         g_scan,
@@ -1784,7 +1736,7 @@ def _run_option_reverse_mirage_impl(
                         if gn_sc not in common_set or int(us_sc) <= 0 or int(ue_sc) < int(us_sc):
                             continue
                         ka_f = max(1e-6, float(ka_sc))
-                        wcs_f = _sa.compute_weighted_cs_from_air(float(ucs_sc), float(dair_sc))
+                        wcs_f = _ec.compute_weighted_cs_from_air(float(ucs_sc), float(dair_sc))
                         ln_kd_f = -math.log(ka_f)
                         rec_tup = (
                             gn_sc,
@@ -1882,9 +1834,9 @@ def _run_option_reverse_mirage_impl(
     effective_req_perms = raw_req_perms if raw_req_perms > 0 else 255
     raw_perm_seed = payload.get("permutationSeed")
     if raw_perm_seed is not None and str(raw_perm_seed).strip() != "":
-        perm_seed_int = int(raw_perm_seed) % (_sa.MAX_RANDOM_SEED + 1)
+        perm_seed_int = int(raw_perm_seed) % (_ec.MAX_RANDOM_SEED + 1)
     else:
-        perm_seed_int = _sa.stable_seed(
+        perm_seed_int = _ec.stable_seed(
             "reverse_mirage_perm_v17",
             int(state.get("randomSeed", 42)),
             len(replicate_log_ctrl) if replicate_log_ctrl is not None else 0,
@@ -1918,7 +1870,7 @@ def _run_option_reverse_mirage_impl(
         and exchangeable_allocations_allowed
         and equivariant_rep_design is not None
     ):
-        max_non_id = min(_sa.MAX_REVERSE_PERMUTATIONS, effective_req_perms)
+        max_non_id = min(_ec.MAX_REVERSE_PERMUTATIONS, effective_req_perms)
         rng_perm = random.Random(perm_seed_int)
         rep_kind = str(equivariant_rep_design["kind"])
 
@@ -2215,12 +2167,12 @@ def _run_option_reverse_mirage_impl(
             dom_g_scope = fam_dominant_guide.get(fam_key)
             if site_bundle["has_sites"]:
                 if dom_g_scope:
-                    s_recs_res, _ = _sa._resolve_canonical_guide_gene_db_site_records(
+                    s_recs_res, _ = _ec._resolve_canonical_guide_gene_db_site_records(
                         site_bundle, dom_g_scope, (fam_key,), gene
                     )
                 elif raw_fam_recs:
                     s_recs_res = [
-                        r_f for r_f in raw_fam_recs if not _sa._is_guide_specific_3prime_compensatory_site(r_f[4])
+                        r_f for r_f in raw_fam_recs if not _ec._is_guide_specific_3prime_compensatory_site(r_f[4])
                     ]
                 else:
                     s_recs_res = []
@@ -2296,7 +2248,7 @@ def _run_option_reverse_mirage_impl(
                 )
             )
             rev_canon_name = dom_g_scope or (rev_guides_scope[0] if rev_guides_scope else None)
-            _, _ref_w, ref_aff, _ref_air, _, _, _, _, _ = _sa.evaluate_family_gene_with_site_usage(
+            _, _ref_w, ref_aff, _ref_air, _, _, _, _, _ = _ec.evaluate_family_gene_with_site_usage(
                 prow,
                 s_recs,
                 has_prov=has_prov,
@@ -2316,7 +2268,7 @@ def _run_option_reverse_mirage_impl(
                 _eff_span,
                 ratio_applied,
                 _umode,
-            ) = _sa.evaluate_family_gene_with_site_usage(
+            ) = _ec.evaluate_family_gene_with_site_usage(
                 prow,
                 s_recs,
                 has_prov=has_prov,
@@ -2350,7 +2302,7 @@ def _run_option_reverse_mirage_impl(
                                             prof_al_r.append(s_al.split(".", 1)[0])
                     tx_al_rev = list(dict.fromkeys(([tx_b_r] if tx_b_r and tx_b_r != tx_f_r else []) + prof_al_r)) or None
                     if rev_masked_sites_opt and any(
-                        _sa._is_site_masked(
+                        _ec._is_site_masked(
                             rev_masked_sites_opt,
                             g_rv,
                             gene,
@@ -2365,7 +2317,7 @@ def _run_option_reverse_mirage_impl(
                     ov_rec_r = None
                     if rev_aff_overrides:
                         for g_rv in (rev_guides_scope or (fam_key,)):
-                            ov_rec_r = _sa._lookup_site_affinity_override(
+                            ov_rec_r = _ec._lookup_site_affinity_override(
                                 rev_aff_overrides,
                                 gene,
                                 tx_f_r or tx_b_r,
@@ -2387,7 +2339,7 @@ def _run_option_reverse_mirage_impl(
                             else float(ka_rel)
                         )
                     )
-                    u_gs, _ = _sa.resolve_site_availability_for_gene(
+                    u_gs, _ = _ec.resolve_site_availability_for_gene(
                         gene,
                         us,
                         ue,
@@ -2398,7 +2350,7 @@ def _run_option_reverse_mirage_impl(
                         site_isoform_ratios=site_ratios_for_scope,
                         site_owner_keys=rev_owner_keys,
                     )
-                    if u_gs > _sa.ACTIVE_SITE_AVAILABILITY_MIN:
+                    if u_gs > _ec.ACTIVE_SITE_AVAILABILITY_MIN:
                         bio_kd_sum += u_gs * min(1.2, math.log1p(ka_eff_r) / 5.0) * 0.35
                 comb_aff = 0.65 * eff_aff + 0.35 * bio_kd_sum
             else:
@@ -2467,8 +2419,8 @@ def _run_option_reverse_mirage_impl(
             """Apply identical label-invariant covariate regression + Huber MAD winsorization to any LFC vector."""
             r_list, _u_sum = _deconfound_unclipped_lfc(raw_y_list)
             if n_g >= 100:
-                r_med = _sa._median_float(r_list)
-                r_mad = max(1.4826 * _sa._median_float([abs(v - r_med) for v in r_list]), 0.12)
+                r_med = _ec._median_float(r_list)
+                r_mad = max(1.4826 * _ec._median_float([abs(v - r_med) for v in r_list]), 0.12)
                 hb = 3.2 * r_mad
                 r_list = [max(-hb, min(hb, v - r_med)) for v in r_list]
             r_sum = math.fsum(r_list)
@@ -2515,29 +2467,29 @@ def _run_option_reverse_mirage_impl(
             dl_vw_by_gene: dict[str, list[float]] = equivariant_rep_design.get("within_donor_var_by_gene") or {}
             n_pd_dl = len(dl_donor_order)
 
-            if _sa.HAS_NUMPY and getattr(_sa.np, "asarray", None) is not None:
-                y_mat_np = _sa.np.asarray(
+            if _ec.HAS_NUMPY and getattr(_ec.np, "asarray", None) is not None:
+                y_mat_np = _ec.np.asarray(
                     [[eff_p_mat_src[j][g] for j in range(n_eff_r)] for g in common_genes],
-                    dtype=_sa.np.float64,
+                    dtype=_ec.np.float64,
                 )
                 if q0_rep:
-                    q0_np = _sa.np.asarray(q0_rep, dtype=_sa.np.float64).T  # shape: (n_eff_r, r0)
+                    q0_np = _ec.np.asarray(q0_rep, dtype=_ec.np.float64).T  # shape: (n_eff_r, r0)
                     y_perp_np = y_mat_np - (y_mat_np @ q0_np) @ q0_np.T
                 else:
-                    q0_np = _sa.np.zeros((n_eff_r, 0), dtype=_sa.np.float64)
+                    q0_np = _ec.np.zeros((n_eff_r, 0), dtype=_ec.np.float64)
                     y_perp_np = y_mat_np.copy()
-                tss_np = _sa.np.sum(y_perp_np * y_perp_np, axis=1)
-                cov_d_np = _sa.np.asarray(cov_d_centered, dtype=_sa.np.float64) if cov_adj else None
-                cov_e_np = _sa.np.asarray(cov_e_centered, dtype=_sa.np.float64) if cov_adj else None
+                tss_np = _ec.np.sum(y_perp_np * y_perp_np, axis=1)
+                cov_d_np = _ec.np.asarray(cov_d_centered, dtype=_ec.np.float64) if cov_adj else None
+                cov_e_np = _ec.np.asarray(cov_e_centered, dtype=_ec.np.float64) if cov_adj else None
                 if perm_is_dl and n_pd_dl >= 4:
-                    dl_d_raw_np = _sa.np.asarray(
+                    dl_d_raw_np = _ec.np.asarray(
                         [[dl_raw_by_donor[uk][g] for uk in dl_donor_order] for g in common_genes],
-                        dtype=_sa.np.float64,
+                        dtype=_ec.np.float64,
                     )
-                    dl_v_ws_np = _sa.np.asarray([dl_vw_by_gene[g] for g in common_genes], dtype=_sa.np.float64)
-                    dl_w_fe_np = 1.0 / _sa.np.maximum(1e-6, dl_v_ws_np)
-                    dl_sum_w_fe_np = _sa.np.maximum(1e-12, _sa.np.sum(dl_w_fe_np, axis=1))
-                    dl_c_np = _sa.np.maximum(1e-9, dl_sum_w_fe_np - _sa.np.sum(dl_w_fe_np * dl_w_fe_np, axis=1) / dl_sum_w_fe_np)
+                    dl_v_ws_np = _ec.np.asarray([dl_vw_by_gene[g] for g in common_genes], dtype=_ec.np.float64)
+                    dl_w_fe_np = 1.0 / _ec.np.maximum(1e-6, dl_v_ws_np)
+                    dl_sum_w_fe_np = _ec.np.maximum(1e-12, _ec.np.sum(dl_w_fe_np, axis=1))
+                    dl_c_np = _ec.np.maximum(1e-9, dl_sum_w_fe_np - _ec.np.sum(dl_w_fe_np * dl_w_fe_np, axis=1) / dl_sum_w_fe_np)
                 else:
                     dl_d_raw_np = None
                     dl_v_ws_np = None
@@ -2546,9 +2498,9 @@ def _run_option_reverse_mirage_impl(
                     dl_c_np = None
                 fam_np_specs = [
                     (
-                        _sa.np.asarray(fg_i, dtype=_sa.np.int64),
-                        _sa.np.asarray(fak_i, dtype=_sa.np.float64),
-                        _sa.np.asarray(fsr_i, dtype=_sa.np.float64),
+                        _ec.np.asarray(fg_i, dtype=_ec.np.int64),
+                        _ec.np.asarray(fak_i, dtype=_ec.np.float64),
+                        _ec.np.asarray(fsr_i, dtype=_ec.np.float64),
                         nbg_i,
                         ubg_i,
                     )
@@ -2556,10 +2508,10 @@ def _run_option_reverse_mirage_impl(
                 ]
 
                 for trt_tup in perm_trt_index_tuples:
-                    t_np = _sa.np.zeros(n_eff_r, dtype=_sa.np.float64)
+                    t_np = _ec.np.zeros(n_eff_r, dtype=_ec.np.float64)
                     t_np[list(trt_tup)] = 1.0
                     t_tilde_np = t_np - q0_np @ (q0_np.T @ t_np) if q0_np.shape[1] > 0 else t_np
-                    w_tot_a = float(_sa.np.sum(t_tilde_np * t_tilde_np))
+                    w_tot_a = float(_ec.np.sum(t_tilde_np * t_tilde_np))
                     if w_tot_a <= 1e-9:
                         continue
                     sqrt_w_a = math.sqrt(w_tot_a)
@@ -2568,62 +2520,62 @@ def _run_option_reverse_mirage_impl(
                     lfc_np = pg_np / sqrt_w_a
 
                     if df_rep >= 1:
-                        rss_np = _sa.np.maximum(0.0, tss_np - pg_np * pg_np)
+                        rss_np = _ec.np.maximum(0.0, tss_np - pg_np * pg_np)
                         s2_np = rss_np / float(df_rep)
                         if perm_is_dl and dl_d_raw_np is not None and dl_v_ws_np is not None and dl_w_fe_np is not None and dl_sum_w_fe_np is not None and dl_c_np is not None:
                             t_set_dl = set(trt_tup)
-                            signs_dl = _sa.np.asarray(
+                            signs_dl = _ec.np.asarray(
                                 [1.0 if (n_pd_dl + d_i) in t_set_dl else -1.0 for d_i in range(n_pd_dl)],
-                                dtype=_sa.np.float64,
+                                dtype=_ec.np.float64,
                             )
                             d_perm_np = dl_d_raw_np * signs_dl[None, :]
-                            mu_fe_np = _sa.np.sum(dl_w_fe_np * d_perm_np, axis=1) / dl_sum_w_fe_np
-                            q_het_np = _sa.np.sum(dl_w_fe_np * ((d_perm_np - mu_fe_np[:, None]) ** 2), axis=1)
-                            tau_sq_dl_np = _sa.np.maximum(0.0, (q_het_np - float(n_pd_dl - 1)) / dl_c_np)
-                            w_re_np = 1.0 / _sa.np.maximum(1e-6, dl_v_ws_np + tau_sq_dl_np[:, None])
-                            sum_w_re_np = _sa.np.maximum(1e-12, _sa.np.sum(w_re_np, axis=1))
-                            lfc_np = _sa.np.sum(w_re_np * d_perm_np, axis=1) / sum_w_re_np
-                            se_sq_np = _sa.np.maximum(1e-6, 1.0 / sum_w_re_np)
+                            mu_fe_np = _ec.np.sum(dl_w_fe_np * d_perm_np, axis=1) / dl_sum_w_fe_np
+                            q_het_np = _ec.np.sum(dl_w_fe_np * ((d_perm_np - mu_fe_np[:, None]) ** 2), axis=1)
+                            tau_sq_dl_np = _ec.np.maximum(0.0, (q_het_np - float(n_pd_dl - 1)) / dl_c_np)
+                            w_re_np = 1.0 / _ec.np.maximum(1e-6, dl_v_ws_np + tau_sq_dl_np[:, None])
+                            sum_w_re_np = _ec.np.maximum(1e-12, _ec.np.sum(w_re_np, axis=1))
+                            lfc_np = _ec.np.sum(w_re_np * d_perm_np, axis=1) / sum_w_re_np
+                            se_sq_np = _ec.np.maximum(1e-6, 1.0 / sum_w_re_np)
                         else:
-                            s0_sq_a = max(1e-4, float(_sa.np.median(s2_np)) / max(0.25, chi2_med_div_rep))
+                            s0_sq_a = max(1e-4, float(_ec.np.median(s2_np)) / max(0.25, chi2_med_div_rep))
                             mod_s2_np = (4.0 * s0_sq_a + float(df_rep) * s2_np) / (4.0 + float(df_rep))
-                            se_sq_np = _sa.np.maximum(1e-6, mod_s2_np / w_tot_a)
-                        my_a = float(_sa.np.mean(lfc_np))
+                            se_sq_np = _ec.np.maximum(1e-6, mod_s2_np / w_tot_a)
+                        my_a = float(_ec.np.mean(lfc_np))
                         yc_np = lfc_np - my_a
-                        se_np = _sa.np.sqrt(se_sq_np)
-                        med_se_a = max(1e-6, float(_sa.np.median(se_np)))
-                        emp_var_a = float(_sa.np.sum(yc_np * yc_np)) / max(1, n_g - 1)
+                        se_np = _ec.np.sqrt(se_sq_np)
+                        med_se_a = max(1e-6, float(_ec.np.median(se_np)))
+                        emp_var_a = float(_ec.np.sum(yc_np * yc_np)) / max(1, n_g - 1)
                         prior_bio_a = max(0.04, emp_var_a - med_se_a * med_se_a)
                         ref_sc_a = math.sqrt(prior_bio_a + med_se_a * med_se_a)
-                        tau_np = _sa.np.clip(ref_sc_a / _sa.np.sqrt(prior_bio_a + se_sq_np), 0.25, 2.5)
-                        tot_se_sq_a = float(_sa.np.sum(se_sq_np))
+                        tau_np = _ec.np.clip(ref_sc_a / _ec.np.sqrt(prior_bio_a + se_sq_np), 0.25, 2.5)
+                        tot_se_sq_a = float(_ec.np.sum(se_sq_np))
                         med_se_sq_a = med_se_a * med_se_a
-                        res_mat_np = (y_perp_np - _sa.np.outer(pg_np, ut_np)) / _sa.np.sqrt(_sa.np.maximum(1e-12, s2_np))[:, None]
+                        res_mat_np = (y_perp_np - _ec.np.outer(pg_np, ut_np)) / _ec.np.sqrt(_ec.np.maximum(1e-12, s2_np))[:, None]
                     else:
-                        my_a = float(_sa.np.mean(lfc_np))
+                        my_a = float(_ec.np.mean(lfc_np))
                         yc_np = lfc_np - my_a
-                        se_sq_np = _sa.np.zeros(n_g, dtype=_sa.np.float64)
-                        se_np = _sa.np.zeros(n_g, dtype=_sa.np.float64)
-                        tau_np = _sa.np.ones(n_g, dtype=_sa.np.float64)
+                        se_sq_np = _ec.np.zeros(n_g, dtype=_ec.np.float64)
+                        se_np = _ec.np.zeros(n_g, dtype=_ec.np.float64)
+                        tau_np = _ec.np.ones(n_g, dtype=_ec.np.float64)
                         tot_se_sq_a = 0.0
                         med_se_sq_a = 0.0
                         res_mat_np = None
 
                     if cov_adj and det > 1e-9 and cov_d_np is not None and cov_e_np is not None:
-                        s1y_a = float(_sa.np.dot(cov_d_np, yc_np))
-                        s2y_a = float(_sa.np.dot(cov_e_np, yc_np))
+                        s1y_a = float(_ec.np.dot(cov_d_np, yc_np))
+                        s2y_a = float(_ec.np.dot(cov_e_np, yc_np))
                         b1_a = (s22 * s1y_a - s12 * s2y_a) / det
                         b2_a = (s11 * s2y_a - s12 * s1y_a) / det
                         r_np = yc_np - b1_a * cov_d_np - b2_a * cov_e_np
                     else:
                         r_np = yc_np
                     if n_g >= 100:
-                        rmed_a = float(_sa.np.median(r_np))
-                        rmad_a = max(1.4826 * float(_sa.np.median(_sa.np.abs(r_np - rmed_a))), 0.12)
+                        rmed_a = float(_ec.np.median(r_np))
+                        rmad_a = max(1.4826 * float(_ec.np.median(_ec.np.abs(r_np - rmed_a))), 0.12)
                         hb_a = 3.2 * rmad_a
-                        r_np = _sa.np.clip(r_np - rmed_a, -hb_a, hb_a)
-                    r_sum_a = float(_sa.np.sum(r_np))
-                    raw_r_var_a = float(_sa.np.sum(r_np * r_np)) / max(1, n_g - 1)
+                        r_np = _ec.np.clip(r_np - rmed_a, -hb_a, hb_a)
+                    r_sum_a = float(_ec.np.sum(r_np))
+                    raw_r_var_a = float(_ec.np.sum(r_np * r_np)) / max(1, n_g - 1)
                     sigma_bio_sq_a = max(0.0, raw_r_var_a - med_se_sq_a) if df_rep >= 1 else max(0.0144, raw_r_var_a)
                     sig_tot_perm_a = math.sqrt(max(1e-6, sigma_bio_sq_a + med_se_sq_a))
                     perm_r_vecs.append((r_np, sig_tot_perm_a))
@@ -2631,18 +2583,18 @@ def _run_option_reverse_mirage_impl(
 
                     for f_i, (fg_np, fak_np, fsr_np, nbg_i, ubg_i) in enumerate(fam_np_specs):
                         rf_np = r_np[fg_np]
-                        tsum_a = float(_sa.np.sum(rf_np))
+                        tsum_a = float(_ec.np.sum(rf_np))
                         bg_a = (r_sum_a - tsum_a) / float(nbg_i) if ubg_i else 0.0
                         yf_np = rf_np - bg_a
                         tau_f = tau_np[fg_np]
                         wg_np = (fak_np * tau_f) / fsr_np
                         wl_np = (fak_np * tau_f) * fsr_np
-                        w_up_l1_a = float(_sa.np.sum(wg_np))
-                        w_up_l2_a = float(_sa.np.sum(wg_np * wg_np))
-                        w_dn_l1_a = float(_sa.np.sum(wl_np))
-                        w_dn_l2_a = float(_sa.np.sum(wl_np * wl_np))
-                        dot_up_a = float(_sa.np.dot(wg_np, -yf_np))
-                        dot_dn_a = float(_sa.np.dot(wl_np, yf_np))
+                        w_up_l1_a = float(_ec.np.sum(wg_np))
+                        w_up_l2_a = float(_ec.np.sum(wg_np * wg_np))
+                        w_dn_l1_a = float(_ec.np.sum(wl_np))
+                        w_dn_l2_a = float(_ec.np.sum(wl_np * wl_np))
+                        dot_up_a = float(_ec.np.dot(wg_np, -yf_np))
+                        dot_dn_a = float(_ec.np.dot(wl_np, yf_np))
 
                         gw_u = (w_up_l2_a / (w_up_l1_a * w_up_l1_a)) if w_up_l1_a > 1e-12 else 1.0
                         gw_d = (w_dn_l2_a / (w_dn_l1_a * w_dn_l1_a)) if w_dn_l1_a > 1e-12 else 1.0
@@ -2654,12 +2606,12 @@ def _run_option_reverse_mirage_impl(
                             rmat_f = res_mat_np[fg_np]
                             if w_up_l1_a > 1e-12 and gw_u < 0.999:
                                 uvec_u = (wg_np / w_up_l1_a) @ rmat_f
-                                var_u_a = float(_sa.np.sum(uvec_u * uvec_u)) / float(df_rep)
+                                var_u_a = float(_ec.np.sum(uvec_u * uvec_u)) / float(df_rep)
                                 rho_u = max(0.0, min(0.99, (var_u_a - gw_u) / max(1e-6, 1.0 - gw_u)))
                                 vif_up_a = max(1.0, 1.0 + ((1.0 / max(1e-6, gw_u)) - 1.0) * rho_u)
                             if w_dn_l1_a > 1e-12 and gw_d < 0.999:
                                 uvec_d = (wl_np / w_dn_l1_a) @ rmat_f
-                                var_d_a = float(_sa.np.sum(uvec_d * uvec_d)) / float(df_rep)
+                                var_d_a = float(_ec.np.sum(uvec_d * uvec_d)) / float(df_rep)
                                 rho_d = max(0.0, min(0.99, (var_d_a - gw_d) / max(1e-6, 1.0 - gw_d)))
                                 vif_dn_a = max(1.0, 1.0 + ((1.0 / max(1e-6, gw_d)) - 1.0) * rho_d)
 
@@ -2667,11 +2619,11 @@ def _run_option_reverse_mirage_impl(
                         if df_rep >= 1 and w_up_l1_a > 1e-12 and w_dn_l1_a > 1e-12:
                             se_f = se_np[fg_np]
                             se_sq_f = se_sq_np[fg_np]
-                            bg_se_sq = max(0.0, tot_se_sq_a - float(_sa.np.sum(se_sq_f))) / float(nbg_i * nbg_i) if ubg_i else 0.0
+                            bg_se_sq = max(0.0, tot_se_sq_a - float(_ec.np.sum(se_sq_f))) / float(nbg_i * nbg_i) if ubg_i else 0.0
                             wn_u = wg_np / w_up_l1_a
                             wn_d = wl_np / w_dn_l1_a
-                            mv_u = (1.0 - rho_u) * float(_sa.np.sum(wn_u * wn_u * se_sq_f)) + rho_u * (float(_sa.np.dot(wn_u, se_f)) ** 2) + bg_se_sq
-                            mv_d = (1.0 - rho_d) * float(_sa.np.sum(wn_d * wn_d * se_sq_f)) + rho_d * (float(_sa.np.dot(wn_d, se_f)) ** 2) + bg_se_sq
+                            mv_u = (1.0 - rho_u) * float(_ec.np.sum(wn_u * wn_u * se_sq_f)) + rho_u * (float(_ec.np.dot(wn_u, se_f)) ** 2) + bg_se_sq
+                            mv_d = (1.0 - rho_d) * float(_ec.np.sum(wn_d * wn_d * se_sq_f)) + rho_d * (float(_ec.np.dot(wn_d, se_f)) ** 2) + bg_se_sq
                             sd_u_tot = math.sqrt(max(1e-12, sigma_bio_sq_a * (gw_u * vif_up_a + bg_inv) + mv_u))
                             sd_d_tot = math.sqrt(max(1e-12, sigma_bio_sq_a * (gw_d * vif_dn_a + bg_inv) + mv_d))
                             perm_z_gain_by_fam[f_i].append((dot_up_a / w_up_l1_a) / sd_u_tot)
@@ -2720,14 +2672,14 @@ def _run_option_reverse_mirage_impl(
                                 lfc_py[i_g] = math.fsum(w_re_g[d_i] * d_vals_p[d_i] for d_i in range(n_pd_dl)) / sw_re_g
                                 se_sq_py.append(max(1e-6, 1.0 / sw_re_g))
                         else:
-                            s0_sq_a = max(1e-4, _sa._median_float(s2_py) / max(0.25, chi2_med_div_rep))
+                            s0_sq_a = max(1e-4, _ec._median_float(s2_py) / max(0.25, chi2_med_div_rep))
                             se_sq_py = [
                                 max(1e-6, ((4.0 * s0_sq_a + float(df_rep) * s2_py[i_g]) / (4.0 + float(df_rep))) / w_tot_a)
                                 for i_g in range(n_g)
                             ]
                         my_py = math.fsum(lfc_py) / n_g
                         se_py = [math.sqrt(v) for v in se_sq_py]
-                        med_se_a = max(1e-6, _sa._median_float(se_py))
+                        med_se_a = max(1e-6, _ec._median_float(se_py))
                         emp_var_a = math.fsum((v - my_py) ** 2 for v in lfc_py) / max(1, n_g - 1)
                         prior_bio_a = max(0.04, emp_var_a - med_se_a * med_se_a)
                         ref_sc_a = math.sqrt(prior_bio_a + med_se_a * med_se_a)
@@ -2872,7 +2824,7 @@ def _run_option_reverse_mirage_impl(
         pop_lodo_res_by_dropped_donor: dict[str, tuple[dict[str, float], float]] = lodo_res_by_dropped_donor
         if has_obs_se:
             pos_obs_ses = [obs_se_vec[g] for g in se_observed_genes]
-            med_obs_se = max(1e-6, _sa._median_float(pos_obs_ses))
+            med_obs_se = max(1e-6, _ec._median_float(pos_obs_ses))
             obs_se_sq_vec = {g: obs_se_vec[g] * obs_se_vec[g] for g in se_observed_genes}
             tot_obs_se_sq = math.fsum(obs_se_sq_vec.values())
             med_obs_se_sq = med_obs_se * med_obs_se
@@ -2924,8 +2876,8 @@ def _run_option_reverse_mirage_impl(
                 def _preprocess_se_lfc_list(raw_se_y: list[float]) -> tuple[list[float], float, float]:
                     r_s, _ = _deconfound_unclipped_se_lfc(raw_se_y)
                     if n_se_obs >= 100:
-                        r_med_s = _sa._median_float(r_s)
-                        r_mad_s = max(1.4826 * _sa._median_float([abs(v - r_med_s) for v in r_s]), 0.12)
+                        r_med_s = _ec._median_float(r_s)
+                        r_mad_s = max(1.4826 * _ec._median_float([abs(v - r_med_s) for v in r_s]), 0.12)
                         hb_s = 3.2 * r_mad_s
                         r_s = [max(-hb_s, min(hb_s, v - r_med_s)) for v in r_s]
                     r_sum_s = math.fsum(r_s)
@@ -3379,8 +3331,8 @@ def _run_option_reverse_mirage_impl(
             gain_sorted = sorted(float(c["enrich_z_gain_raw"]) for c in raw_cands)
             loss_sorted = sorted(float(c["enrich_z_loss_raw"]) for c in raw_cands)
             n_pool = len(gain_sorted)
-            med_gain = _sa._median_float(gain_sorted)
-            med_loss = _sa._median_float(loss_sorted)
+            med_gain = _ec._median_float(gain_sorted)
+            med_loss = _ec._median_float(loss_sorted)
             q25_g = gain_sorted[int(0.25 * (n_pool - 1))]
             q75_g = gain_sorted[int(0.75 * (n_pool - 1))]
             q25_l = loss_sorted[int(0.25 * (n_pool - 1))]
@@ -3390,10 +3342,10 @@ def _run_option_reverse_mirage_impl(
         elif len(raw_cands) >= 15:
             gain_pool = [float(c["enrich_z_gain_raw"]) for c in raw_cands]
             loss_pool = [float(c["enrich_z_loss_raw"]) for c in raw_cands]
-            med_gain = _sa._median_float(gain_pool)
-            med_loss = _sa._median_float(loss_pool)
-            mad_gain = _sa._median_float([abs(z - med_gain) for z in gain_pool])
-            mad_loss = _sa._median_float([abs(z - med_loss) for z in loss_pool])
+            med_gain = _ec._median_float(gain_pool)
+            med_loss = _ec._median_float(loss_pool)
+            mad_gain = _ec._median_float([abs(z - med_gain) for z in gain_pool])
+            mad_loss = _ec._median_float([abs(z - med_loss) for z in loss_pool])
             ns_gain = max(1.0, 1.4826 * mad_gain)
             ns_loss = max(1.0, 1.4826 * mad_loss)
         else:
@@ -3674,7 +3626,7 @@ def _run_option_reverse_mirage_impl(
             #      directions in `g0_tilde`, preventing FWL leakage into overlapping neighbors AND detecting opposite-sign
             #      (`beta_1 = -0.8, beta_2 = +0.8`) multi-family activity via an `r_g`-df quadratic Wald statistic!
             d_norm_0 = [math.sqrt(max(0.0, gram_0[i_f][i_f])) for i_f in range(n_fams_eval)]
-            eq_groups_members_idx, multi_collinear_member_set = _sa.cluster_collinear_eigen_subspaces(
+            eq_groups_members_idx, multi_collinear_member_set = _ec.cluster_collinear_eigen_subspaces(
                 gram_0,
                 [str(c["fam"]) for c in raw_cands],
                 subspace_eig_tol=0.035,
@@ -3688,7 +3640,7 @@ def _run_option_reverse_mirage_impl(
                     eq_group_id_by_idx[idx_m] = gid_str
                     eq_group_members_by_idx[idx_m] = f_names_sorted
 
-            grp_proj_weights, group_col_slices, _group_ranks = _sa.build_group_orthonormal_subspace_bases(
+            grp_proj_weights, group_col_slices, _group_ranks = _ec.build_group_orthonormal_subspace_bases(
                 gram_0,
                 eq_groups_members_idx,
             )
@@ -3700,15 +3652,15 @@ def _run_option_reverse_mirage_impl(
             post_reg_var_ratio = 1.0
             if use_pop_deconv and sigma_bio_sq_obs > 5e-4 and n_dg > n_basis + 5:
                 y_u = list(neg_y_cent)
-                if _sa.HAS_NUMPY and getattr(_sa.np, "linalg", None) is not None:
-                    x_u_np = _sa.np.zeros((n_dg, n_fams_eval), dtype=_sa.np.float64)
+                if _ec.HAS_NUMPY and getattr(_ec.np, "linalg", None) is not None:
+                    x_u_np = _ec.np.zeros((n_dg, n_fams_eval), dtype=_ec.np.float64)
                     for i_f, sp_f in enumerate(col_sparse):
                         for idx_dg, v_n in sp_f:
                             x_u_np[idx_dg, i_f] = v_n
-                    y_u_np = _sa.np.asarray(y_u, dtype=_sa.np.float64)
+                    y_u_np = _ec.np.asarray(y_u, dtype=_ec.np.float64)
                     xtx_u_np = x_u_np.T @ x_u_np
                     xty_u_np = x_u_np.T @ y_u_np
-                    ev_u_np, vc_u_np = _sa.np.linalg.eigh(xtx_u_np)
+                    ev_u_np, vc_u_np = _ec.np.linalg.eigh(xtx_u_np)
                     max_ev_u = float(ev_u_np[-1]) if ev_u_np.size else 0.0
                     keep_u = ev_u_np > 1e-6 * max(1.0, max_ev_u)
                     rk_u = int(keep_u.sum())
@@ -3717,7 +3669,7 @@ def _run_option_reverse_mirage_impl(
                         ss_reg_u = float((proj_u_np * proj_u_np / ev_u_np[keep_u]).sum())
                     else:
                         ss_reg_u = 0.0
-                    ss_tot_u = float(_sa.np.dot(y_u_np, y_u_np))
+                    ss_tot_u = float(_ec.np.dot(y_u_np, y_u_np))
                 else:
                     xtx_u = [[0.0] * n_fams_eval for _ in range(n_fams_eval)]
                     xty_u = [math.fsum(v_n * y_u[idx_dg] for idx_dg, v_n in col_sparse[i_f]) for i_f in range(n_fams_eval)]
@@ -3729,7 +3681,7 @@ def _run_option_reverse_mirage_impl(
                                 fj, vj = fw_l[b_i]
                                 xtx_u[fi][fj] += vi * vj
                                 xtx_u[fj][fi] += vi * vj
-                    ev_u, vc_u = _sa.eigh_symmetric_dense(xtx_u)
+                    ev_u, vc_u = _ec.eigh_symmetric_dense(xtx_u)
                     max_ev_u = max(ev_u, default=0.0)
                     ss_reg_u = 0.0
                     rk_u = 0
@@ -3748,29 +3700,29 @@ def _run_option_reverse_mirage_impl(
                     post_reg_var_ratio = max(1e-3, new_tot_scale / old_tot_scale)
 
             rank_tol_c0 = 1e-6
-            if _sa.HAS_NUMPY and getattr(_sa.np, "linalg", None) is not None and n_basis > 0:
-                p_b_np = _sa.np.zeros((n_basis, n_fams_eval), dtype=_sa.np.float64)
+            if _ec.HAS_NUMPY and getattr(_ec.np, "linalg", None) is not None and n_basis > 0:
+                p_b_np = _ec.np.zeros((n_basis, n_fams_eval), dtype=_ec.np.float64)
                 for c_a, pwa in enumerate(grp_proj_weights):
                     for i_a, w_a in pwa:
                         p_b_np[c_a, i_a] = w_a
-                g0_np = _sa.np.asarray(gram_0, dtype=_sa.np.float64)
+                g0_np = _ec.np.asarray(gram_0, dtype=_ec.np.float64)
                 g0_t_np = p_b_np @ g0_np @ p_b_np.T
                 g0_t_np = 0.5 * (g0_t_np + g0_t_np.T)
-                rhs_t_np = p_b_np @ _sa.np.asarray(rhs_deconv, dtype=_sa.np.float64)
+                rhs_t_np = p_b_np @ _ec.np.asarray(rhs_deconv, dtype=_ec.np.float64)
                 rhs_tilde = [float(x) for x in rhs_t_np]
                 if omega_b is not None:
-                    om_t_np = p_b_np @ _sa.np.asarray(omega_b, dtype=_sa.np.float64) @ p_b_np.T
+                    om_t_np = p_b_np @ _ec.np.asarray(omega_b, dtype=_ec.np.float64) @ p_b_np.T
                     om_t_np = 0.5 * (om_t_np + om_t_np.T)
                     om_tilde = om_t_np.tolist()
                 else:
                     om_tilde = None
-                d_t_np = _sa.np.sqrt(_sa.np.maximum(0.0, _sa.np.diag(g0_t_np)))
+                d_t_np = _ec.np.sqrt(_ec.np.maximum(0.0, _ec.np.diag(g0_t_np)))
                 d_tilde = [float(x) for x in d_t_np]
                 pos_d_mask = d_t_np > 1e-6
-                inv_d_np = _sa.np.where(pos_d_mask, 1.0 / _sa.np.maximum(1e-12, d_t_np), 0.0)
-                c0_t_np = _sa.np.clip((g0_t_np * inv_d_np[:, None]) * inv_d_np[None, :], -1.0, 1.0)
-                _sa.np.fill_diagonal(c0_t_np, _sa.np.where(pos_d_mask, 1.0, 0.0))
-                ev_c0_np, vc_c0_np = _sa.np.linalg.eigh(0.5 * (c0_t_np + c0_t_np.T))
+                inv_d_np = _ec.np.where(pos_d_mask, 1.0 / _ec.np.maximum(1e-12, d_t_np), 0.0)
+                c0_t_np = _ec.np.clip((g0_t_np * inv_d_np[:, None]) * inv_d_np[None, :], -1.0, 1.0)
+                _ec.np.fill_diagonal(c0_t_np, _ec.np.where(pos_d_mask, 1.0, 0.0))
+                ev_c0_np, vc_c0_np = _ec.np.linalg.eigh(0.5 * (c0_t_np + c0_t_np.T))
                 evals_c0 = [float(x) for x in ev_c0_np]
                 evecs_c0 = vc_c0_np.tolist()
                 pre_reg_rank = int((ev_c0_np > rank_tol_c0).sum())
@@ -3780,7 +3732,7 @@ def _run_option_reverse_mirage_impl(
                     v_pos_c0 = vc_c0_np[:, keep_c0]
                     c0_pinv_np = (v_pos_c0 * (1.0 / ev_c0_np[keep_c0])[None, :]) @ v_pos_c0.T
                 else:
-                    c0_pinv_np = _sa.np.zeros((n_basis, n_basis), dtype=_sa.np.float64)
+                    c0_pinv_np = _ec.np.zeros((n_basis, n_basis), dtype=_ec.np.float64)
                 g0_pinv_np = (c0_pinv_np * inv_d_np[:, None]) * inv_d_np[None, :]
                 c0_tilde_pinv = c0_pinv_np.tolist()
                 g0_tilde_pinv = g0_pinv_np.tolist()
@@ -3821,7 +3773,7 @@ def _run_option_reverse_mirage_impl(
                         c0_tilde[c_a][c_b] = c_ab
                         c0_tilde[c_b][c_a] = c_ab
 
-                evals_c0, evecs_c0 = _sa.eigh_symmetric_dense(c0_tilde)
+                evals_c0, evecs_c0 = _ec.eigh_symmetric_dense(c0_tilde)
                 pre_reg_rank = sum(1 for lam in evals_c0 if lam > rank_tol_c0)
                 pre_reg_rank_deficient = bool(pre_reg_rank < n_fams_eval)
 
@@ -3901,7 +3853,7 @@ def _run_option_reverse_mirage_impl(
                         ]
                         for ck_r in c_slice
                     ]
-                    ev_cs, vc_cs = _sa.eigh_symmetric_dense(cov_sub)
+                    ev_cs, vc_cs = _ec.eigh_symmetric_dense(cov_sub)
                     max_ev_cs = max(ev_cs, default=0.0)
                     q_wald = 0.0
                     eff_df_w = 0
@@ -3912,7 +3864,7 @@ def _run_option_reverse_mirage_impl(
                             q_wald += (proj_w * proj_w) / lam_w
                     eq_group_wald_q_by_grp[g_a] = q_wald
                     eq_group_wald_df_by_grp[g_a] = eff_df_w
-                    eq_group_wald_abs_z_by_grp[g_a] = _sa.chi2_to_equiv_abs_z(q_wald, max(1, eff_df_w))
+                    eq_group_wald_abs_z_by_grp[g_a] = _ec.chi2_to_equiv_abs_z(q_wald, max(1, eff_df_w))
                 eq_group_beta_by_grp.append(b_grp)
                 eq_group_dcov_by_grp.append(d_grp)
                 eq_group_scov_by_grp.append(s_grp)
@@ -3935,7 +3887,7 @@ def _run_option_reverse_mirage_impl(
             # evaluated in the EXACT same `[1, cov_e]` Frisch-Waugh-Lovell space via pivotal WLS BLAS (`S-04`, `E-04`, `P2-01`)!
             if exchangeable_allocations_allowed and perm_neg_y_vecs and len(deconv_genes) == n_g:
                 obs_sig_tot = math.sqrt(max(1e-6, sigma_bio_sq_obs + med_obs_se_sq))
-                obs_perm_grp_z, perm_grp_z_mat = _sa.eval_fwl_consistent_permutation_z_matrix(
+                obs_perm_grp_z, perm_grp_z_mat = _ec.eval_fwl_consistent_permutation_z_matrix(
                     neg_y_dg,
                     perm_neg_y_vecs,
                     w_dg,
@@ -3950,7 +3902,7 @@ def _run_option_reverse_mirage_impl(
                     obs_sig_tot,
                     group_col_slices=group_col_slices,
                     g0_tilde_rank=pre_reg_rank,
-                    use_numpy=_sa.HAS_NUMPY,
+                    use_numpy=_ec.HAS_NUMPY,
                 )
                 n_dist_cond = len(perm_grp_z_mat) + 1
                 for group, identifiable in enumerate(eq_group_identifiable_by_grp):
@@ -4035,13 +3987,13 @@ def _run_option_reverse_mirage_impl(
                     float(raw_cands[im].get("pop_mean_shift_loss", raw_cands[im]["mean_shift_loss"])) >= 0.08 for im in m_list
                 )
                 if has_gain_shift and has_loss_shift:
-                    lp_bonf_up = min(0.0, _sa.log_chi2_upper_tail_p(wald_q_g / vif_scale_up, wald_df_g) + math.log(2.0))
-                    lp_bonf_dn = min(0.0, _sa.log_chi2_upper_tail_p(wald_q_g / vif_scale_dn, wald_df_g) + math.log(2.0))
-                    gz_g = _sa.norm_isf_one_sided_from_log_p(lp_bonf_up)
-                    gz_l = _sa.norm_isf_one_sided_from_log_p(lp_bonf_dn)
+                    lp_bonf_up = min(0.0, _ec.log_chi2_upper_tail_p(wald_q_g / vif_scale_up, wald_df_g) + math.log(2.0))
+                    lp_bonf_dn = min(0.0, _ec.log_chi2_upper_tail_p(wald_q_g / vif_scale_dn, wald_df_g) + math.log(2.0))
+                    gz_g = _ec.norm_isf_one_sided_from_log_p(lp_bonf_up)
+                    gz_l = _ec.norm_isf_one_sided_from_log_p(lp_bonf_dn)
                 else:
-                    zw_up = _sa.chi2_to_equiv_abs_z(wald_q_g / vif_scale_up, wald_df_g)
-                    zw_dn = _sa.chi2_to_equiv_abs_z(wald_q_g / vif_scale_dn, wald_df_g)
+                    zw_up = _ec.chi2_to_equiv_abs_z(wald_q_g / vif_scale_up, wald_df_g)
+                    zw_dn = _ec.chi2_to_equiv_abs_z(wald_q_g / vif_scale_dn, wald_df_g)
                     sgn_b = 1.0 if float(b_grp_v) >= 0.0 else -1.0
                     gz_g = sgn_b * zw_up
                     gz_l = -sgn_b * zw_dn
@@ -4612,7 +4564,7 @@ def _run_option_reverse_mirage_impl(
                     sig_basis_label = "非有意"
 
             top_genes = [g for g, _, _ in explained[:5]]
-            top_tfs = [g for g, _, _ in explained if g in _sa.HUMAN_TF_REGULATORS][:4]
+            top_tfs = [g for g, _, _ in explained if g in _ec.HUMAN_TF_REGULATORS][:4]
             cam_t_out = round(float(cam_t), 4) if cam_t is not None else None
             cam_p_out = round(float(cam_p), 8) if cam_p is not None else None
             cam_q_out = round(float(cam_q), 6) if cam_q is not None else None
@@ -4877,7 +4829,7 @@ def _run_option_reverse_mirage_impl(
         if has_camera_ref and rows_out:
             mir_z_vec = [float(r["concordance_z_score"]) for r in rows_out if r.get("internal_camera_t_stat") is not None]
             cam_t_vec = [float(r["internal_camera_t_stat"]) for r in rows_out if r.get("internal_camera_t_stat") is not None]
-            sp_cam = _sa._spearman_corr_pure(mir_z_vec, cam_t_vec) if len(mir_z_vec) >= 2 else None
+            sp_cam = _ec._spearman_corr_pure(mir_z_vec, cam_t_vec) if len(mir_z_vec) >= 2 else None
             mir_sig_set = {str(r["seed_family"]) for r in rows_out if r["is_significant"]}
             cam_sig_set = {
                 str(r["seed_family"])
@@ -4913,7 +4865,7 @@ def _run_option_reverse_mirage_impl(
                 if ext_matched >= 1:
                     ext_limma_verified = True
                     sp_ext = (
-                        _sa._spearman_corr_pure([x[0] for x in ext_t_pairs], [x[1] for x in ext_t_pairs])
+                        _ec._spearman_corr_pure([x[0] for x in ext_t_pairs], [x[1] for x in ext_t_pairs])
                         if len(ext_t_pairs) >= 2
                         else 1.0
                     )
@@ -5005,7 +4957,7 @@ def _run_option_reverse_mirage_impl(
             for fk_w, t_entries_w in family_targets.items()
         }
         collinear_disambig_plans = (
-            _sa.design_collinear_subspace_disambiguation(
+            _ec.design_collinear_subspace_disambiguation(
                 collinear_clusters_d6[:8],
                 fam_tgt_w_d6,
                 control_measured_tpm,
@@ -5244,7 +5196,7 @@ def _run_option_reverse_mirage_impl(
 
     filename = f"reverse_mirage_drivers_{option_run_id}.csv"
     all_hyp_filename = f"reverse_mirage_all_hypotheses_{option_run_id}.csv"
-    provenance_obj, prov_filename = _sa.build_option_provenance(
+    provenance_obj, prov_filename = _ec.build_option_provenance(
         db_path,
         results_root,
         state,
@@ -5410,8 +5362,8 @@ def _run_option_reverse_mirage_impl(
         "top_explained_targets",
         "explained_tf_regulators",
     ]
-    _sa.write_csv(results_root / job_id / filename, csv_cols_reverse, driver_rows)
-    _sa.write_csv(results_root / job_id / all_hyp_filename, csv_cols_reverse, all_hypothesis_rows)
+    _ec.write_csv(results_root / job_id / filename, csv_cols_reverse, driver_rows)
+    _ec.write_csv(results_root / job_id / all_hyp_filename, csv_cols_reverse, all_hypothesis_rows)
     return {
         "jobId": job_id,
         "optionRunId": option_run_id,
@@ -5520,4 +5472,7 @@ def _run_option_reverse_mirage_impl(
 
 # Backward-compatible alias (lazy-delegated to avoid circular import at module load)
 def run_option_mirna_amplification(*args: Any, **kwargs: Any) -> dict[str, Any]:
-    return _sa.run_option_mirna_perturbation(*args, **kwargs)
+    return _ec.run_option_mirna_perturbation(*args, **kwargs)
+
+
+from mirage_core import engine_core as _ec  # noqa: E402

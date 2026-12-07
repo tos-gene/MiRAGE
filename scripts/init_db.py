@@ -13,12 +13,20 @@ DEFAULT_DB = ROOT / "data" / "reference.sqlite"
 SCHEMA = (
     (ROOT / "sql" / "schema.sql")
     if (ROOT / "sql" / "schema.sql").is_file()
-    else (ROOT / "mirage_core" / "_resources" / "sql" / "schema.sql")
+    else (
+        (ROOT / "_resources" / "sql" / "schema.sql")
+        if (ROOT / "_resources" / "sql" / "schema.sql").is_file()
+        else (ROOT / "mirage_core" / "_resources" / "sql" / "schema.sql")
+    )
 )
 TISSUES = (
     (ROOT / "data" / "tissues.tsv")
     if (ROOT / "data" / "tissues.tsv").is_file()
-    else (ROOT / "mirage_core" / "_resources" / "data" / "tissues.tsv")
+    else (
+        (ROOT / "_resources" / "data" / "tissues.tsv")
+        if (ROOT / "_resources" / "data" / "tissues.tsv").is_file()
+        else (ROOT / "mirage_core" / "_resources" / "data" / "tissues.tsv")
+    )
 )
 
 

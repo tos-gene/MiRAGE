@@ -6,7 +6,7 @@
     <title>MiRAGE:MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</title>
     <meta
       name="description"
-      content="MiRAGE v1.23.5 — Stoichiometric AGO2-RISC Competition, Immutable-DB Biophysical Sidecar Atlas (S1/S3/S4/S5), Time-Continuous Kinetics, SVD-Certified Reverse Deconvolution, and Prospective Protocol Designer."
+      content="MiRAGE v1.24.1 — Stoichiometric AGO2-RISC Competition, Immutable-DB Biophysical Sidecar Atlas (S1/S2/S3/S4/S5), AQ-seq &amp; AGO2-IP Native Support, Sub-Second CSR Solver, SVD-Certified Reverse Deconvolution, and Prospective Protocol Designer."
     />
     <link rel="stylesheet" href="/styles.css" />
   </head>
@@ -26,7 +26,7 @@
         <div>
           <div class="brand-title-row">
             <h1>MiRAGE</h1>
-            <span class="version-pill" id="versionPill">v1.23.5</span>
+            <span class="version-pill" id="versionPill">v1.24.1</span>
           </div>
           <p class="tool-expansion">MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</p>
         </div>
@@ -129,6 +129,7 @@
               <span>miRNA測定プラットフォーム</span>
               <select id="inputType" name="inputType">
                 <option value="ngs">NGS counts (Small RNA-seq / FASTQ)</option>
+                <option value="aqseq">AQ-seq (4Nランダムアダプター絶対定量・5′-nt線形MID装填)</option>
                 <option value="microarray">Microarray signal</option>
                 <option value="ago2_ip">AGO2-IP / RIP-seq (ガイド間AGO2装填組成を測定・細胞内絶対装填率は別途指定可)</option>
               </select>
@@ -243,10 +244,12 @@
             <label class="preset-select-label">
               <span>計算条件プリセット（課題別選択・1クリック再現）</span>
               <select id="presetProfileSelect" name="presetProfile">
-                <optgroup label="推奨課題別プリセット (v1.24.0)">
+                <optgroup label="推奨課題別プリセット (v1.24.1)">
                   <option value="upregulation_top20_loading_only" selected>急性上昇候補を20件選ぶ（装填競合のみ）</option>
                   <option value="direct_repression_depletion_only">直接抑制候補を順位づける（標的結合減衰のみ）</option>
-                  <option value="paper_benchmark_v1_24_0">機構を統合解析する（v1.24.0 完全検証標準：2段階占有/効率監査＋創発的CVaR治療窓＋厳密APA ΔCt*証人）</option>
+                  <option value="paper_benchmark_v1_24_1">機構を統合解析する（v1.24.1 完全検証標準：S1+CDS統合シンク＋LOO再較正＋2層脱抑制指標）</option>
+                  <option value="paper_benchmark_v1_24_1_lineage_stoich">細胞系譜×内因性AGO/TNRC6量から化学量論を自動較正する（v1.24.1 L9系譜較正）</option>
+                  <option value="paper_benchmark_v1_24_0">機構互換比較（v1.24.0 2段階占有/効率監査＋創発的CVaR治療窓）</option>
                   <option value="paper_benchmark_v1_23_5">機構互換比較（v1.23.5 標準統合：正規化S1スポンジ＋部位型内KD直交S3＋出典階層S4＋S5 TF）</option>
                   <option value="paper_benchmark_v1_23_4">機構互換比較（v1.23.4 サイドカー統合設定）</option>
                   <option value="paper_benchmark_v1_23">機構互換比較（v1.23.3 単一ハミルトニアン35nt協同＋連成動力学＋低親和性CDSシンク）</option>
@@ -1054,7 +1057,7 @@
     <footer class="app-footer">
       <p>
         If you use MiRAGE in your research, please cite: Hara, T. (2026).
-        <em>MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</em> (Version 1.23.5).
+        <em>MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</em> (Version 1.24.1).
         <a href="https://doi.org/10.5281/zenodo.21832889" target="_blank" rel="noopener noreferrer">MiRAGE プロジェクトの DOI</a>
       </p>
       <p>

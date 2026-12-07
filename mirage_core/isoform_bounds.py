@@ -1,64 +1,15 @@
 """Interval LP, 1D coupled Krawczyk bounds, shared 3'UTR isoform enclosures & counterfactual channel attribution."""
 from __future__ import annotations
 
-import base64
-from collections import Counter, deque
-from collections.abc import Iterator
-import contextlib
-import csv
-from dataclasses import dataclass
-from datetime import datetime, timezone
-import gzip
-import hashlib
-import heapq
-import inspect
-import io
-import itertools
-import json
+from collections import Counter
 import math
-import os
-from pathlib import Path
-import random
-import re
-import sqlite3
-import sys
-import threading
 from typing import Any
-import uuid
-from zipfile import BadZipFile, ZipFile
-import zlib
-
-
-_BOOT_DEFAULTS: dict[str, Any] = {
-    "DEFAULT_ACTIVE_MIRNA_FRACTION": 0.5,
-    "DEFAULT_AGO2_IP_REPLICATE_AGGREGATION_MODE": "biological_replicates",
-    "DEFAULT_CLOSE_SITE_INTERACTION_MODE": "none",
-    "DEFAULT_CONTINUOUS_SURVIVAL_FORMULA": "additive_log_efficacy",
-    "DEFAULT_COUPLED_KINETIC_CALIBRATION_MODE": "baseline_calibrated",
-    "MAX_EXACT_ISOFORM_LFP_AMBIGUOUS_SITES": 8,
-}
-
-
-class _ServerAnalysisLazyProxy:
-    __slots__ = ()
-
-    def __getattr__(self, name: str) -> Any:
-        mod = sys.modules.get("server.analysis")
-        if mod is not None and hasattr(mod, name):
-            return getattr(mod, name)
-        if name in _BOOT_DEFAULTS:
-            return _BOOT_DEFAULTS[name]
-        if mod is None:
-            import server.analysis as mod  # type: ignore
-        return getattr(mod, name)
-
-
-_sa: Any = _ServerAnalysisLazyProxy()
-
-
-def _bind_server_analysis_module(mod: Any) -> None:
-    global _sa
-    _sa = mod
+from mirage_core.types_and_constants import (
+    DEFAULT_CLOSE_SITE_INTERACTION_MODE,
+    DEFAULT_CONTINUOUS_SURVIVAL_FORMULA,
+    DEFAULT_COUPLED_KINETIC_CALIBRATION_MODE,
+    MAX_EXACT_ISOFORM_LFP_AMBIGUOUS_SITES,
+)
 
 __all__ = [
     '_build_component_isoform_subpopulations',
@@ -87,8 +38,8 @@ def _eval_subpop_survival_and_thetas_from_activities(
     *,
     overlap_mode: str = "competitive",
     steric_gap_nt: int = 0,
-    survival_formula: str = _sa.DEFAULT_CONTINUOUS_SURVIVAL_FORMULA,
-    close_site_mode: str = _sa.DEFAULT_CLOSE_SITE_INTERACTION_MODE,
+    survival_formula: str = DEFAULT_CONTINUOUS_SURVIVAL_FORMULA,
+    close_site_mode: str = DEFAULT_CLOSE_SITE_INTERACTION_MODE,
     collapse_tx_bucket: bool = False,
 ) -> tuple[float, list[float]]:
     """Evaluate exact Boltzmann occupancies & transcript-subpopulation survival from non-negative binding activities `z_i`.
@@ -237,7 +188,7 @@ def _eval_subpop_survival_and_thetas_from_activities(
                     if use_boltzmann_coop_z:
                         # Single-Hamiltonian detailed-balance Boltzmann cooperativity inside `ln Z` (`P1-01`)
                         spans_c = [(int(activity_items[ii][1]), int(activity_items[ii][2])) for ii in s_end]
-                        ln_zc, th_vec_c, cov_c, adj_pairs_c = _sa.eval_cooperative_transfer_matrix_with_adjacent_pairs(
+                        ln_zc, th_vec_c, cov_c, adj_pairs_c = _ec.eval_cooperative_transfer_matrix_with_adjacent_pairs(
                             spans_c,
                             z_vec_c,
                             steric_gap_nt=steric_gap_nt,
@@ -254,7 +205,7 @@ def _eval_subpop_survival_and_thetas_from_activities(
                             joint_occ_override[(min(ia, ib), max(ia, ib))] = p_adj_ab
                         if need_mult:
                             z_surv_c = [z_vec_c[loc_k] * max(0.0, 1.0 - alphas[s_end[loc_k]]) for loc_k in range(m_c)]
-                            ln_z_surv, _, _ = _sa.eval_cooperative_transfer_matrix(
+                            ln_z_surv, _, _ = _ec.eval_cooperative_transfer_matrix(
                                 spans_c,
                                 z_surv_c,
                                 steric_gap_nt=steric_gap_nt,
@@ -264,7 +215,7 @@ def _eval_subpop_survival_and_thetas_from_activities(
                             mult_comp_prod *= max(0.0, min(1.0, math.exp(min(0.0, ln_z_surv - ln_zc))))
                     else:
                         if need_cov:
-                            ln_zc, th_vec_c, cov_c = _sa._eval_interval_dp_lnz_occupancies_and_cov(pred_c, z_vec_c)
+                            ln_zc, th_vec_c, cov_c = _ec._eval_interval_dp_lnz_occupancies_and_cov(pred_c, z_vec_c)
                             for loc_a in range(m_c):
                                 ia = s_end[loc_a]
                                 thetas_out[ia] = th_vec_c[loc_a]
@@ -273,22 +224,22 @@ def _eval_subpop_survival_and_thetas_from_activities(
                                     th_ab = max(0.0, th_vec_c[loc_a] * th_vec_c[loc_b] + cov_c[loc_a][loc_b])
                                     joint_occ_override[(min(ia, ib), max(ia, ib))] = th_ab
                         else:
-                            ln_zc, th_vec_c = _sa._eval_interval_dp_lnz_and_occupancies(pred_c, z_vec_c)
+                            ln_zc, th_vec_c = _ec._eval_interval_dp_lnz_and_occupancies(pred_c, z_vec_c)
                             for loc_a, ia in enumerate(s_end):
                                 thetas_out[ia] = th_vec_c[loc_a]
                         if need_mult:
                             z_surv_c = [z_vec_c[loc_k] * max(0.0, 1.0 - alphas[s_end[loc_k]]) for loc_k in range(m_c)]
-                            ln_z_surv = _sa._eval_interval_dp_lnz_only(pred_c, z_surv_c)
+                            ln_z_surv = _ec._eval_interval_dp_lnz_only(pred_c, z_surv_c)
                             mult_comp_prod *= max(0.0, min(1.0, math.exp(min(0.0, ln_z_surv - ln_zc))))
 
     # Single-Hamiltonian empty-interior catalytic TNRC6-CCR4-NOT burst across all cooperative modes (`B-02`).
     coop_log_synergy = 0.0
     coop_kinetic_rate_synergy = 0.0
-    if close_site_mode in _sa.COOPERATIVE_CLOSE_SITE_MODES and joint_occ_override:
+    if close_site_mode in _ec.COOPERATIVE_CLOSE_SITE_MODES and joint_occ_override:
         coop_fac = (
-            _sa.COOP_CATALYTIC_BURST_PROXIMATE
+            _ec.COOP_CATALYTIC_BURST_PROXIMATE
             if close_site_mode == "proximate_cooperative"
-            else _sa.COOP_CATALYTIC_BURST_BOLTZMANN
+            else _ec.COOP_CATALYTIC_BURST_BOLTZMANN
         )
         for (ia, ib), p_adj_ab in joint_occ_override.items():
             if p_adj_ab <= 0.0:
@@ -384,8 +335,8 @@ def _solve_lp_equalities_nonneg_simplex(
         tab.append(row_t)
     basis = [n_vars + i for i in range(m_rows)]
 
-    if _sa.HAS_NUMPY:
-        tab_np = _sa.np.asarray(tab, dtype=_sa.np.float64)
+    if _ec.HAS_NUMPY:
+        tab_np = _ec.np.asarray(tab, dtype=_ec.np.float64)
 
         def _pivot_np(piv_r: int, enter_c: int, active_cols: int) -> None:
             pv = float(tab_np[piv_r, enter_c])
@@ -395,8 +346,8 @@ def _solve_lp_equalities_nonneg_simplex(
             tab_np[piv_r, enter_c] = 1.0
             col_vec = tab_np[:, enter_c].copy()
             col_vec[piv_r] = 0.0
-            nz_mask = _sa.np.abs(col_vec) > 1e-16
-            if _sa.np.any(nz_mask):
+            nz_mask = _ec.np.abs(col_vec) > 1e-16
+            if _ec.np.any(nz_mask):
                 tab_np[nz_mask, :active_cols] -= col_vec[nz_mask, None] * tab_np[piv_r, :active_cols]
                 tab_np[nz_mask, rhs_col] -= col_vec[nz_mask] * tab_np[piv_r, rhs_col]
             tab_np[:, enter_c] = 0.0
@@ -404,16 +355,16 @@ def _solve_lp_equalities_nonneg_simplex(
             basis[piv_r] = enter_c
 
         def _run_phase_np(obj_costs: list[float], active_cols: int, max_pivots: int) -> bool:
-            obj_arr = _sa.np.asarray(obj_costs, dtype=_sa.np.float64)
+            obj_arr = _ec.np.asarray(obj_costs, dtype=_ec.np.float64)
             dantzig_cutoff = max(24, 4 * m_rows)
             for _it in range(max_pivots):
                 cb_arr = obj_arr[basis]
                 rc_arr = obj_arr[:active_cols] - cb_arr @ tab_np[:, :active_cols]
                 if _it < dantzig_cutoff:
-                    j_min = int(_sa.np.argmin(rc_arr))
+                    j_min = int(_ec.np.argmin(rc_arr))
                     enter_col = j_min if float(rc_arr[j_min]) < -1e-11 else -1
                 else:
-                    neg_idx = _sa.np.flatnonzero(rc_arr < -1e-11)
+                    neg_idx = _ec.np.flatnonzero(rc_arr < -1e-11)
                     enter_col = int(neg_idx[0]) if neg_idx.size > 0 else -1
                 if enter_col < 0:
                     return True
@@ -440,7 +391,7 @@ def _solve_lp_equalities_nonneg_simplex(
         active_row_mask = [True] * m_rows
         for r_i in range(m_rows):
             if basis[r_i] >= n_vars:
-                nz_j = _sa.np.flatnonzero(_sa.np.abs(tab_np[r_i, :n_vars]) > 1e-9)
+                nz_j = _ec.np.flatnonzero(_ec.np.abs(tab_np[r_i, :n_vars]) > 1e-9)
                 if nz_j.size > 0:
                     _pivot_np(r_i, int(nz_j[0]), n_tot)
                 else:
@@ -729,10 +680,10 @@ def evaluate_tandem_apa_threshold_sweep_bounds(
     *,
     mid_lfc: float,
     tf_lfc_offset: float = 0.0,
-    survival_formula: str = _sa.DEFAULT_CONTINUOUS_SURVIVAL_FORMULA,
+    survival_formula: str = DEFAULT_CONTINUOUS_SURVIVAL_FORMULA,
     overlap_mode: str = "competitive",
     steric_gap_nt: int = 0,
-    close_site_mode: str = _sa.DEFAULT_CLOSE_SITE_INTERACTION_MODE,
+    close_site_mode: str = DEFAULT_CLOSE_SITE_INTERACTION_MODE,
 ) -> tuple[float, float]:
     """Exact Tandem-APA Threshold Sweep (`P1-02`) over nested polyadenylation cleavage states `tau in {1.0} U {u_r} U {0+}`.
 
@@ -872,13 +823,13 @@ def _refine_isoform_bounds_via_woodbury_snap(
                 s_gi = rec.get("s_gi") or []
                 if not s_gi:
                     continue
-                if _sa.HAS_NUMPY and "ka_arr" in rec and "mol_site" in rec:
+                if _ec.HAS_NUMPY and "ka_arr" in rec and "mol_site" in rec:
                     ka_np = rec["ka_arr"]
                     mol_np = rec["mol_site"]
                     pos_m = ka_np > 0.0
-                    if _sa.np.any(pos_m):
+                    if _ec.np.any(pos_m):
                         dn_np = 1.0 + ka_np[pos_m] * f0
-                        j_diag = 1.0 + float(_sa.np.sum(mol_np[pos_m] * ka_np[pos_m] / (dn_np * dn_np)))
+                        j_diag = 1.0 + float(_ec.np.sum(mol_np[pos_m] * ka_np[pos_m] / (dn_np * dn_np)))
                     else:
                         j_diag = 1.0
                 else:
@@ -919,7 +870,7 @@ def _refine_isoform_bounds_via_woodbury_snap(
             )
             eff_mult = max(0.5, min(3.2, 1.442695 * max(0.35, sens_g * len(g_idxs))))
             delta_m = min(mol_g_tot, fw_max * m_gc * len(g_idxs))
-            f_hi = _sa.woodbury_rank1_free_guide_shift(
+            f_hi = _ec.woodbury_rank1_free_guide_shift(
                 f0, j_diag, ka_old=ka_rep, ka_new=ka_rep, mol_old=mol_g_tot, mol_new=max(0.0, mol_g_tot - delta_m)
             )
             rel_shift = abs(f_hi - f0) / max(1e-30, f0)
@@ -938,12 +889,12 @@ def evaluate_shared_isoform_lfc_bounds(
     *,
     mid_lfc: float,
     tf_lfc_offset: float = 0.0,
-    survival_formula: str = _sa.DEFAULT_CONTINUOUS_SURVIVAL_FORMULA,
-    coupled_kinetic_calibration_mode: str = _sa.DEFAULT_COUPLED_KINETIC_CALIBRATION_MODE,
+    survival_formula: str = DEFAULT_CONTINUOUS_SURVIVAL_FORMULA,
+    coupled_kinetic_calibration_mode: str = DEFAULT_COUPLED_KINETIC_CALIBRATION_MODE,
     overlap_mode: str = "competitive",
     steric_gap_nt: int = 0,
-    close_site_mode: str = _sa.DEFAULT_CLOSE_SITE_INTERACTION_MODE,
-    max_exact_ambiguous_sites: int = _sa.MAX_EXACT_ISOFORM_LFP_AMBIGUOUS_SITES,
+    close_site_mode: str = DEFAULT_CLOSE_SITE_INTERACTION_MODE,
+    max_exact_ambiguous_sites: int = MAX_EXACT_ISOFORM_LFP_AMBIGUOUS_SITES,
 ) -> dict[str, Any]:
     """Optimize `log2(S_B(p) / S_A(p))` over a SINGLE shared transcript subpopulation mixture `p` satisfying site marginals `u_j`.
 
@@ -1043,7 +994,7 @@ def evaluate_shared_isoform_lfc_bounds(
                     continue
                 if txb_a and txb_b and txb_a != txb_b:
                     continue
-                eff_iso_horizon_nt = _sa.resolve_interaction_horizon_nt(steric_gap_nt, close_site_mode)
+                eff_iso_horizon_nt = _ec.resolve_interaction_horizon_nt(steric_gap_nt, close_site_mode)
                 ov_ab = (
                     (us_a == us_b and ue_a == ue_b)
                     if overlap_mode == "exact_coordinate_only"
@@ -1092,7 +1043,7 @@ def evaluate_shared_isoform_lfc_bounds(
     # Decompose `ordered_pks` into connected interaction components ONLY when `close_site_mode` is non-cooperative
     # (`B-02`: cooperative modes interact out to `35 nt` and have non-additive catalytic pair synergy)
     use_comp_additive_decomp = (
-        close_site_mode not in _sa.COOPERATIVE_CLOSE_SITE_MODES
+        close_site_mode not in _ec.COOPERATIVE_CLOSE_SITE_MODES
         and survival_formula == "additive_log_efficacy"
         and len(ordered_pks) >= 2
     )
@@ -1193,7 +1144,7 @@ def evaluate_shared_isoform_lfc_bounds(
 
     is_baseline_calibrated_kinetic = (
         survival_formula == "coupled_steady_state_kinetic"
-        and _sa.parse_coupled_kinetic_calibration_mode(coupled_kinetic_calibration_mode) == "baseline_calibrated"
+        and _ec.parse_coupled_kinetic_calibration_mode(coupled_kinetic_calibration_mode) == "baseline_calibrated"
     )
     exact_lp_guarantee_code = (
         "exact_calibrated_survival_ratio_lp" if is_baseline_calibrated_kinetic else "exact_charnes_cooper_lfp"
@@ -1566,7 +1517,7 @@ def _eval_subpop_survival_interval_from_activity_box(
                 cur_c = [s_start[0]]
                 cur_end = items_box[s_start[0]][2]
                 raw_cs: list[list[int]] = []
-                eff_box_horizon_nt = _sa.resolve_interaction_horizon_nt(steric_gap_nt, close_site_mode)
+                eff_box_horizon_nt = _ec.resolve_interaction_horizon_nt(steric_gap_nt, close_site_mode)
                 for ii in s_start[1:]:
                     if items_box[ii][1] <= cur_end + eff_box_horizon_nt:
                         cur_c.append(ii)
@@ -1628,12 +1579,12 @@ def _eval_subpop_survival_interval_from_activity_box(
                 l_max += e_hi
         else:
             # Positive-polynomial monotonicity of 1D transfer matrix (`omega >= 0` => `Z(z_lo) <= Z(z) <= Z(z_hi)`, `B-02`)
-            if close_site_mode in _sa.COOPERATIVE_CLOSE_SITE_MODES:
+            if close_site_mode in _ec.COOPERATIVE_CLOSE_SITE_MODES:
                 spans_b = [(int(items_box[ii][1]), int(items_box[ii][2])) for ii in c_idxs]
-                lnz_lo, th_v_lo, _, _ = _sa.eval_cooperative_transfer_matrix_with_adjacent_pairs(
+                lnz_lo, th_v_lo, _, _ = _ec.eval_cooperative_transfer_matrix_with_adjacent_pairs(
                     spans_b, zlo_c, steric_gap_nt=steric_gap_nt, close_site_mode=close_site_mode, compute_cov=False
                 )
-                lnz_hi, th_v_hi, _, _ = _sa.eval_cooperative_transfer_matrix_with_adjacent_pairs(
+                lnz_hi, th_v_hi, _, _ = _ec.eval_cooperative_transfer_matrix_with_adjacent_pairs(
                     spans_b, zhi_c, steric_gap_nt=steric_gap_nt, close_site_mode=close_site_mode, compute_cov=False
                 )
                 scale_lo_over_hi = math.exp(min(0.0, lnz_lo - lnz_hi))
@@ -1655,11 +1606,11 @@ def _eval_subpop_survival_interval_from_activity_box(
                         l_min += re_c[k] * th_lo[ii]
                         l_max += re_c[k] * th_hi[ii]
             else:
-                lnz_lo, _ = _sa._eval_interval_dp_lnz_and_occupancies(p_idx, zlo_c)
-                lnz_hi, _ = _sa._eval_interval_dp_lnz_and_occupancies(p_idx, zhi_c)
+                lnz_lo, _ = _ec._eval_interval_dp_lnz_and_occupancies(p_idx, zlo_c)
+                lnz_hi, _ = _ec._eval_interval_dp_lnz_and_occupancies(p_idx, zhi_c)
                 for k, ii in enumerate(c_idxs):
-                    ba_lo = _sa._interval_dp_marginal_ratio_ba(p_idx, zlo_c, k)
-                    ba_hi = _sa._interval_dp_marginal_ratio_ba(p_idx, zhi_c, k)
+                    ba_lo = _ec._interval_dp_marginal_ratio_ba(p_idx, zlo_c, k)
+                    ba_hi = _ec._interval_dp_marginal_ratio_ba(p_idx, zhi_c, k)
                     t_min_k = zlo_c[k] * ba_lo * math.exp(min(0.0, lnz_lo - lnz_hi)) if zlo_c[k] > 0.0 else 0.0
                     t_max_k = min(1.0, zhi_c[k] * ba_hi * math.exp(min(50.0, lnz_hi - lnz_lo))) if zhi_c[k] > 0.0 else 0.0
                     th_lo[ii] = max(0.0, min(1.0, t_min_k))
@@ -1678,8 +1629,8 @@ def _eval_subpop_survival_interval_from_activity_box(
 
     coop_lo = 0.0
     coop_hi = 0.0
-    if close_site_mode in _sa.COOPERATIVE_CLOSE_SITE_MODES and n_it >= 2:
-        coop_fac_b = _sa.COOP_CATALYTIC_BURST_PROXIMATE if close_site_mode == "proximate_cooperative" else _sa.COOP_CATALYTIC_BURST_BOLTZMANN
+    if close_site_mode in _ec.COOPERATIVE_CLOSE_SITE_MODES and n_it >= 2:
+        coop_fac_b = _ec.COOP_CATALYTIC_BURST_PROXIMATE if close_site_mode == "proximate_cooperative" else _ec.COOP_CATALYTIC_BURST_BOLTZMANN
         for ia in range(n_it):
             if items_box[ia][2] <= 0 or th_hi[ia] <= 0.0:
                 continue
@@ -1711,9 +1662,9 @@ def _solve_general_linear_system(mat: list[list[float]], rhs: list[float]) -> li
     n = len(rhs)
     if n == 0:
         return []
-    if _sa.HAS_NUMPY:
+    if _ec.HAS_NUMPY:
         try:
-            sol = _sa.np.linalg.solve(_sa.np.asarray(mat, dtype=_sa.np.float64), _sa.np.asarray(rhs, dtype=_sa.np.float64))
+            sol = _ec.np.linalg.solve(_ec.np.asarray(mat, dtype=_ec.np.float64), _ec.np.asarray(rhs, dtype=_ec.np.float64))
             out = sol.tolist()
             return out if all(math.isfinite(v) for v in out) else None
         except Exception:  # pragma: no cover
@@ -1748,9 +1699,9 @@ def _invert_small_dense_matrix(mat: list[list[float]]) -> list[list[float]] | No
     n = len(mat)
     if n == 0:
         return []
-    if _sa.HAS_NUMPY:
+    if _ec.HAS_NUMPY:
         try:
-            inv_np = _sa.np.linalg.inv(_sa.np.asarray(mat, dtype=_sa.np.float64))
+            inv_np = _ec.np.linalg.inv(_ec.np.asarray(mat, dtype=_ec.np.float64))
             inv_l = inv_np.tolist()
             if all(all(math.isfinite(v) for v in row) for row in inv_l):
                 return inv_l
@@ -1813,8 +1764,8 @@ def _evaluate_1d_coupled_kinetic_2site_krawczyk_bounds(
     ov_mode = str(snap_b["eff_overlap_mode"])
     st_gap = int(snap_b["eff_steric_gap_nt"])
     cs_mode = str(snap_b["eff_close_site_mode"])
-    horizon_gap = _sa.resolve_interaction_horizon_nt(st_gap, cs_mode)
-    cal_mode = str(snap_b.get("eff_cal_mode") or _sa.DEFAULT_COUPLED_KINETIC_CALIBRATION_MODE)
+    horizon_gap = _ec.resolve_interaction_horizon_nt(st_gap, cs_mode)
+    cal_mode = str(snap_b.get("eff_cal_mode") or DEFAULT_COUPLED_KINETIC_CALIBRATION_MODE)
     floor_s = math.pow(2.0, -4.5)
     inv_floor_s = math.pow(2.0, 4.5)
 
@@ -2079,9 +2030,9 @@ def _evaluate_1d_coupled_kinetic_2site_krawczyk_bounds(
                     cov_loc[(ki0, ki0)] = cov_loc.get((ki0, ki0), 0.0) + var0
                     if dr_loc is not None:
                         dr_loc[ki0] = dr_loc.get(ki0, 0.0) + kap0 * var0
-            elif cs_mode in _sa.COOPERATIVE_CLOSE_SITE_MODES and m_c > 1 and all(ue > 0 for _us, ue in spans_c):
+            elif cs_mode in _ec.COOPERATIVE_CLOSE_SITE_MODES and m_c > 1 and all(ue > 0 for _us, ue in spans_c):
                 zs = [ka_e * f_v[ki_e] for ki_e, ka_e, _kap_e in entries_c]
-                _lnz, ths, cov_m, adj_pairs = _sa.eval_cooperative_transfer_matrix_with_adjacent_pairs(
+                _lnz, ths, cov_m, adj_pairs = _ec.eval_cooperative_transfer_matrix_with_adjacent_pairs(
                     spans_c,
                     zs,
                     steric_gap_nt=st_gap,
@@ -2089,9 +2040,9 @@ def _evaluate_1d_coupled_kinetic_2site_krawczyk_bounds(
                     compute_cov=(cov_loc is not None),
                 )
                 coop_fac = (
-                    _sa.COOP_CATALYTIC_BURST_PROXIMATE
+                    _ec.COOP_CATALYTIC_BURST_PROXIMATE
                     if cs_mode == "proximate_cooperative"
-                    else _sa.COOP_CATALYTIC_BURST_BOLTZMANN
+                    else _ec.COOP_CATALYTIC_BURST_BOLTZMANN
                 )
                 for a_i, (ki_a, _ka_a, kap_a) in enumerate(entries_c):
                     tha = ths[a_i]
@@ -2124,7 +2075,7 @@ def _evaluate_1d_coupled_kinetic_2site_krawczyk_bounds(
             else:
                 zs = [ka_e * f_v[ki_e] for ki_e, ka_e, _kap_e in entries_c]
                 if cov_loc is not None:
-                    _lnz, ths, cov_m = _sa._eval_interval_dp_lnz_occupancies_and_cov(p_idx, zs)
+                    _lnz, ths, cov_m = _ec._eval_interval_dp_lnz_occupancies_and_cov(p_idx, zs)
                     for a_i, (ki_a, _ka_a, kap_a) in enumerate(entries_c):
                         tha = ths[a_i]
                         r_sum += kap_a * tha
@@ -2135,7 +2086,7 @@ def _evaluate_1d_coupled_kinetic_2site_krawczyk_bounds(
                             if dr_loc is not None:
                                 dr_loc[ki_b] = dr_loc.get(ki_b, 0.0) + kap_a * cab
                 else:
-                    _lnz, ths = _sa._eval_interval_dp_lnz_and_occupancies(p_idx, zs)
+                    _lnz, ths = _ec._eval_interval_dp_lnz_and_occupancies(p_idx, zs)
                     for a_i, (ki_a, _ka_a, kap_a) in enumerate(entries_c):
                         tha = ths[a_i]
                         r_sum += kap_a * tha
@@ -2465,11 +2416,11 @@ def _evaluate_1d_coupled_kinetic_2site_krawczyk_bounds(
                 r_lo += rc_lo
                 r_hi += rc_hi
             else:
-                lnz_lo, _ = _sa._eval_interval_dp_lnz_and_occupancies(p_idx, zlo)
-                lnz_hi, _ = _sa._eval_interval_dp_lnz_and_occupancies(p_idx, zhi)
+                lnz_lo, _ = _ec._eval_interval_dp_lnz_and_occupancies(p_idx, zlo)
+                lnz_hi, _ = _ec._eval_interval_dp_lnz_and_occupancies(p_idx, zhi)
                 for a_i in range(m_c):
-                    ba_lo = _sa._interval_dp_marginal_ratio_ba(p_idx, zlo, a_i)
-                    ba_hi = _sa._interval_dp_marginal_ratio_ba(p_idx, zhi, a_i)
+                    ba_lo = _ec._interval_dp_marginal_ratio_ba(p_idx, zlo, a_i)
+                    ba_hi = _ec._interval_dp_marginal_ratio_ba(p_idx, zhi, a_i)
                     tl = zlo[a_i] * ba_lo * math.exp(min(0.0, lnz_lo - lnz_hi)) if zlo[a_i] > 0.0 else 0.0
                     th = min(1.0, zhi[a_i] * ba_hi * math.exp(min(50.0, lnz_hi - lnz_lo))) if zhi[a_i] > 0.0 else 0.0
                     tlo_c[a_i] = max(0.0, min(1.0, tl))
@@ -2880,7 +2831,7 @@ def _evaluate_1d_coupled_2site_isoform_bounds(
             snap_b,
             tf_lfc_offset=tf_lfc_offset,
         )
-    if str(snap_b.get("eff_close_site_mode") or "none") in _sa.COOPERATIVE_CLOSE_SITE_MODES:
+    if str(snap_b.get("eff_close_site_mode") or "none") in _ec.COOPERATIVE_CLOSE_SITE_MODES:
         # Delegate non-kinetic cooperative formulas cleanly to exact single-Hamiltonian `evaluate_shared_isoform_lfc_bounds` (`B-02`)
         return {
             "certifiedGlobalBounds": False,
@@ -3040,12 +2991,12 @@ def _evaluate_1d_coupled_2site_isoform_bounds(
                     ums_a = [r_a["s_mol"][si] for si in range(len(r_a["s_ka"])) if si not in cr_a]
                     r_a["unc_ka_list"] = uks_a
                     r_a["unc_mol_list"] = ums_a
-                if _sa.HAS_NUMPY and "_unc_ka_np" not in r_a:
-                    r_a["_unc_ka_np"] = _sa.np.asarray(uks_a, dtype=_sa.np.float64)
-                    r_a["_unc_mol_np"] = _sa.np.asarray(ums_a, dtype=_sa.np.float64)
-                if _sa.HAS_NUMPY and len(uks_a) > 0:
+                if _ec.HAS_NUMPY and "_unc_ka_np" not in r_a:
+                    r_a["_unc_ka_np"] = _ec.np.asarray(uks_a, dtype=_ec.np.float64)
+                    r_a["_unc_mol_np"] = _ec.np.asarray(ums_a, dtype=_ec.np.float64)
+                if _ec.HAS_NUMPY and len(uks_a) > 0:
                     kf_np = r_a["_unc_ka_np"] * fc_a
-                    bnd_a = float(_sa.np.sum(r_a["_unc_mol_np"] * (kf_np / (1.0 + kf_np))))
+                    bnd_a = float(_ec.np.sum(r_a["_unc_mol_np"] * (kf_np / (1.0 + kf_np))))
                 else:
                     bnd_a = math.fsum(ums_a[ui] * ((uks_a[ui] * fc_a) / (1.0 + uks_a[ui] * fc_a)) for ui in range(len(uks_a)))
                 full_g_ubase_all[rid_a] = fc_a + bnd_a - ft_a
@@ -3056,7 +3007,7 @@ def _evaluate_1d_coupled_2site_isoform_bounds(
                 for sp_a in comp_a["subpops"]:
                     wk_a = float(sp_a["weight"])
                     idxs_a = sp_a["indices"]
-                    _, th_a = _sa._eval_interval_dp_lnz_and_occupancies(sp_a["pred_idx"], [zf_a[ri] for ri in idxs_a])
+                    _, th_a = _ec._eval_interval_dp_lnz_and_occupancies(sp_a["pred_idx"], [zf_a[ri] for ri in idxs_a])
                     mw_a = mg_a * wk_a
                     for al_a, ra_a in enumerate(idxs_a):
                         full_g_ubase_all[ents_a[ra_a][2]] += mw_a * th_a[al_a]
@@ -3076,7 +3027,7 @@ def _evaluate_1d_coupled_2site_isoform_bounds(
             for sp_def in comp["subpops"]:
                 wk_d = float(sp_def["weight"])
                 idxs_d = sp_def["indices"]
-                _, th_d = _sa._eval_interval_dp_lnz_and_occupancies(sp_def["pred_idx"], [zf_ub[ri] for ri in idxs_d])
+                _, th_d = _ec._eval_interval_dp_lnz_and_occupancies(sp_def["pred_idx"], [zf_ub[ri] for ri in idxs_d])
                 mw_d = mg_c * wk_d
                 for al_d, ra_d in enumerate(idxs_d):
                     ca_d = rid_to_kidx.get(ents[ra_d][2])
@@ -3086,7 +3037,7 @@ def _evaluate_1d_coupled_2site_isoform_bounds(
                 idxs_m, pred_m = target_comp_masks[cid][m_mask]
                 if not idxs_m:
                     continue
-                _, th_m = _sa._eval_interval_dp_lnz_and_occupancies(pred_m, [zf_ub[ri] for ri in idxs_m])
+                _, th_m = _ec._eval_interval_dp_lnz_and_occupancies(pred_m, [zf_ub[ri] for ri in idxs_m])
                 gm_map = target_g_ubase_m4[m_mask]
                 for al_m, ra_m in enumerate(idxs_m):
                     ca_m = rid_to_kidx.get(ents[ra_m][2])
@@ -3278,15 +3229,15 @@ def _evaluate_1d_coupled_2site_isoform_bounds(
                 ftc = f_tots[ik]
                 uks = rec["unc_ka_list"]
                 ums = rec["unc_mol_list"]
-                if _sa.HAS_NUMPY and len(uks) > 0:
+                if _ec.HAS_NUMPY and len(uks) > 0:
                     kf_np = rec["_unc_ka_np"] * fc
                     dn_np = 1.0 + kf_np
                     th_np = kf_np / dn_np
                     ms_np = rec["_unc_mol_np"]
-                    bnd_u = float(_sa.np.sum(ms_np * th_np))
-                    phi_u = (fc - ftc * u_v[ik]) + float(_sa.np.sum(ms_np * _sa.np.log1p(kf_np)))
+                    bnd_u = float(_ec.np.sum(ms_np * th_np))
+                    phi_u = (fc - ftc * u_v[ik]) + float(_ec.np.sum(ms_np * _ec.np.log1p(kf_np)))
                     if need_hess:
-                        h_m[ik][ik] = fc + float(_sa.np.sum(ms_np * (th_np / dn_np)))
+                        h_m[ik][ik] = fc + float(_ec.np.sum(ms_np * (th_np / dn_np)))
                 else:
                     bnd_u = 0.0
                     diag_u = fc
@@ -3318,7 +3269,7 @@ def _evaluate_1d_coupled_2site_isoform_bounds(
                     idxs_o = sp_o["indices"]
                     mw = mg_c * wk
                     if need_hess:
-                        lnz_o, th_o, cov_o = _sa._eval_interval_dp_lnz_occupancies_and_cov(
+                        lnz_o, th_o, cov_o = _ec._eval_interval_dp_lnz_occupancies_and_cov(
                             sp_o["pred_idx"], [zf[ri] for ri in idxs_o]
                         )
                         phi_v += mw * lnz_o
@@ -3332,7 +3283,7 @@ def _evaluate_1d_coupled_2site_isoform_bounds(
                                 if cb is not None:
                                     h_m[ca][cb] += mw * cov_o[al][bl]
                     else:
-                        lnz_o, th_o = _sa._eval_interval_dp_lnz_and_occupancies(
+                        lnz_o, th_o = _ec._eval_interval_dp_lnz_and_occupancies(
                             sp_o["pred_idx"], [zf[ri] for ri in idxs_o]
                         )
                         phi_v += mw * lnz_o
@@ -3358,7 +3309,7 @@ def _evaluate_1d_coupled_2site_isoform_bounds(
                     mw = mg_c * wm
                     d_mw = mg_c * dp_dx[m_mask]
                     if need_hess and wm > 0.0:
-                        lnz_m, th_m, cov_m = _sa._eval_interval_dp_lnz_occupancies_and_cov(
+                        lnz_m, th_m, cov_m = _ec._eval_interval_dp_lnz_occupancies_and_cov(
                             pred_m, [zf[ri] for ri in idxs_m]
                         )
                         phi_v += mw * lnz_m
@@ -3373,7 +3324,7 @@ def _evaluate_1d_coupled_2site_isoform_bounds(
                                 if cb is not None:
                                     h_m[ca][cb] += mw * cov_m[al][bl]
                     else:
-                        lnz_m, th_m = _sa._eval_interval_dp_lnz_and_occupancies(
+                        lnz_m, th_m = _ec._eval_interval_dp_lnz_and_occupancies(
                             pred_m, [zf[ri] for ri in idxs_m]
                         )
                         phi_v += mw * lnz_m
@@ -3397,7 +3348,7 @@ def _evaluate_1d_coupled_2site_isoform_bounds(
                 gnorm = max((abs(v) for v in g_c), default=0.0)
                 if gnorm <= 1e-13:
                     break
-                du = _sa._solve_spd_linear_system_cholesky(h_c, [-v for v in g_c])
+                du = _ec._solve_spd_linear_system_cholesky(h_c, [-v for v in g_c])
                 mdu = max((abs(v) for v in du), default=0.0)
                 alp = min(1.0, 10.0 / mdu) if mdu > 10.0 else 1.0
                 acc_u: list[float] | None = None
@@ -3634,10 +3585,10 @@ def evaluate_gene_counterfactual_channels(
     utr_isoform_profiles_gene: list[dict[str, Any]] | None = None,
     mirna_families_by_guide: dict[str, tuple[str, ...]] | None = None,
     baseline_subpop_calibration_gene: dict[str, Any] | None = None,
-    survival_formula: str = _sa.DEFAULT_CONTINUOUS_SURVIVAL_FORMULA,
+    survival_formula: str = DEFAULT_CONTINUOUS_SURVIVAL_FORMULA,
     overlap_mode: str = "competitive",
     steric_gap_nt: int = 0,
-    close_site_mode: str = _sa.DEFAULT_CLOSE_SITE_INTERACTION_MODE,
+    close_site_mode: str = DEFAULT_CLOSE_SITE_INTERACTION_MODE,
     return_recon_error: bool = False,
 ) -> tuple[float, float, float, float] | tuple[float, float, float, float, float]:
     """Compute potential-outcomes survival attribution `(perturbed_lfc, sibling_lfc, other_lfc, nonlinear_interaction_lfc[, recon_err_lfc])`.
@@ -3708,7 +3659,7 @@ def evaluate_gene_counterfactual_channels(
             ret_u = [
                 k_i
                 for k_i, (_mn, tx_m, us_c, ue_c, _ug, _re) in enumerate(meta_union)
-                if _sa._isoform_entry_retains_site(
+                if _ec._isoform_entry_retains_site(
                     iso_e,
                     us_c,
                     ue_c,
@@ -3928,7 +3879,7 @@ def _build_component_isoform_subpopulations(
             for r_i, (_us_e, _ue_e, rid_e, spos_e) in enumerate(entries):
                 rec_e = active_group_records[rid_e]
                 _gn_m, tx_m, us_clean_m, ue_m, _st_m, _ug_m = rec_e["s_meta"][spos_e]
-                if _sa._isoform_entry_retains_site(
+                if _ec._isoform_entry_retains_site(
                     iso_e,
                     us_clean_m,
                     ue_m,
@@ -4001,3 +3952,6 @@ def _build_component_isoform_subpopulations(
             }
         )
     return subpops_nested, "nested_tandem_apa_monotonic"
+
+
+from mirage_core import engine_core as _ec  # noqa: E402

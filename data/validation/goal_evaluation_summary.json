@@ -1,18 +1,18 @@
 {
   "scientificReadinessPct": 95,
-  "modelVersion": "1.24.0",
+  "modelVersion": "1.24.1",
   "analysisStateSchemaVersion": 31,
-  "elapsedSeconds": 92.99,
-  "passedItems": 329,
-  "totalItems": 330,
+  "elapsedSeconds": 95.83,
+  "passedItems": 333,
+  "totalItems": 334,
   "achievementPct": 99.7,
-  "softwareAndDbPassedItems": 327,
-  "softwareAndDbTotalItems": 327,
+  "softwareAndDbPassedItems": 331,
+  "softwareAndDbTotalItems": 331,
   "softwareAndDbAchievementPct": 100.0,
   "breakdown": {
     "unitTests": {
-      "passed": 239,
-      "total": 239,
+      "passed": 243,
+      "total": 243,
       "skipped": 0,
       "failedIds": []
     },
@@ -332,7 +332,7 @@
         "theta_coop": 0.4088669950738916,
         "cov_coop": 0.044650440437768446,
         "clash_sum": 0.8,
-        "calibrated_lfc": -0.8190000000000001
+        "calibrated_lfc": -0.8280000000000001
       }
     },
     {
@@ -443,7 +443,7 @@
       "detail": {
         "w_clash6": 0.0,
         "w_grim10": 1.575,
-        "headroom_capped": 0.07972,
+        "headroom_capped": 0.08,
         "woodbury_free": 81.1636
       }
     },
@@ -467,7 +467,7 @@
       "detail": {
         "cli_rc": 0,
         "showcases_ok": true,
-        "hmga2_sc1_lfc": 0.6194,
+        "hmga2_sc1_lfc": 0.607,
         "db_mtime_unchanged": true
       }
     },
@@ -526,7 +526,7 @@
       "detail": {
         "async_endpoint_routing": true,
         "strict_csp_clean": true,
-        "modelVersion": "1.24.0",
+        "modelVersion": "1.24.1",
         "schemaVersion": 31
       }
     },
@@ -547,10 +547,10 @@
       "detail": {
         "sidecar_seeds": 2064,
         "sidecar_genes": 20835,
-        "curated_tf_edges": 220,
+        "curated_tf_edges": 1658,
         "myc_vs_gapdh_4h_lfc": [
           0.7883,
-          0.1608
+          0.1591
         ]
       }
     },
@@ -640,7 +640,7 @@
       "detail": {
         "stage2MeanFwlSpearman": 1.0,
         "clusterSignFlipP": 0.007812,
-        "curatedHalfLifeGenes": 150
+        "curatedHalfLifeGenes": 166
       }
     },
     {
@@ -685,7 +685,7 @@
       "category": "round24_scientific_gate",
       "passed": true,
       "detail": {
-        "serverAnalysisLines": 20078,
+        "serverAnalysisLines": 65,
         "monkeypatchPropagated": true
       }
     },
@@ -694,8 +694,8 @@
       "category": "round24_scientific_gate",
       "passed": true,
       "detail": {
-        "defaultCanonicalPresetId": "paper_benchmark_v1_24_0",
-        "ablationLadderCount": 11
+        "defaultCanonicalPresetId": "paper_benchmark_v1_24_1",
+        "ablationLadderCount": 12
       }
     },
     {

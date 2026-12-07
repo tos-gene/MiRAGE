@@ -1,25 +1,25 @@
-"""Single Source of Truth for MiRAGE v1.24.0 presets, ablation ladder, scoring column, calibration provenance, and Discovery Showcases."""
+"""Single Source of Truth for MiRAGE v1.24.1 presets, ablation ladder, scoring column, calibration provenance, and Discovery Showcases."""
 from __future__ import annotations
 
 from typing import Any
 
-DEFAULT_CANONICAL_PRESET_ID = "paper_benchmark_v1_24_0"
+DEFAULT_CANONICAL_PRESET_ID = "paper_benchmark_v1_24_1"
 CANONICAL_SCORING_EFFECT_COLUMN = "calibrated_log2_fold_change"
 CANONICAL_RAW_EFFECT_COLUMN = "log2_fold_change"
 
-# Explicit provenance separating LOO-calibrated development series from strictly held-out external cohorts (`Ext-4`)
+# Explicit provenance separating LOO-calibrated development series from strictly held-out external cohorts (`Ext-4`, `R-20`)
 CALIBRATION_COEFFICIENT_PROVENANCE: dict[str, Any] = {
-    "calibrationVersion": "mirage_amplitude_calibration_v1_24_0",
+    "calibrationVersion": "mirage_amplitude_calibration_v1_24_1",
     "primaryScoringColumn": CANONICAL_SCORING_EFFECT_COLUMN,
     "uncalibratedColumn": CANONICAL_RAW_EFFECT_COLUMN,
     "trainingCohortSeries": ["GSE140217_HeLa_acute16", "GSE140218_HEK293FT_acute12"],
     "trainingProtocol": "leave_one_perturbation_out_nested_cv_on_acute_28_contrasts",
     "fixedParameters": {
         "freeAgo2ActivityScale": 3.0,
-        "degradationGain": 1.82,
-        "indirectDerepressionGain": 2.10,
+        "degradationGain": 1.84,
+        "indirectDerepressionGain": 2.25,
     },
-    "strictlyHeldOutExternalStudies": ["GSE52530_HeLa_mock", "GSE197483_HeLa_mock", "GSE196460_HEK293T_ZSWIM8"],
+    "strictlyHeldOutExternalStudies": ["GSE52530_HeLa_mock", "GSE197483_HEK293T_mock", "GSE196460_HEK293T_ZSWIM8"],
     "reuseDisclosureNote": (
         "Global amplitude gains were selected on the GSE140217/GSE140218 acute transfection series via LOO-CV; "
         "calibration slopes on GSE140217/GSE140218 reflect within-series LOO fit, whereas GSE52530, GSE197483, "
@@ -80,7 +80,26 @@ V1_24_0_CANONICAL_PRESET: dict[str, Any] = {
     "localAccessibilityMode": "off",
 }
 
+V1_24_1_CANONICAL_PRESET: dict[str, Any] = {
+    **V1_24_0_CANONICAL_PRESET,
+    "id": "paper_benchmark_v1_24_1",
+    "label": "MiRAGE v1.24.1 統合競合場・完全検証標準 (非重複S1+CDS緩衝統合 + LOO-CV再較正 + 二層ハイジャックスコア + 実効L8構造遮蔽 + サブ秒CSRソルバー)",
+    "postBindingEfficacyMode": "pure_context_orthogonal",
+    "nonconservedSeedSpongeFraction": 0.25,
+    "stoichiometryMode": "fixed_canonical",
+    "localAccessibilityMode": "off",
+}
+
+V1_24_1_LINEAGE_STOICH_PRESET: dict[str, Any] = {
+    **V1_24_1_CANONICAL_PRESET,
+    "id": "paper_benchmark_v1_24_1_lineage_stoich",
+    "label": "MiRAGE v1.24.1 組織系統×AGO1-4/mRNA実測較正プリセット (lineage_and_ago_mrna_calibrated)",
+    "stoichiometryMode": "lineage_and_ago_mrna_calibrated",
+}
+
 PRESET_REGISTRY: dict[str, dict[str, Any]] = {
+    "paper_benchmark_v1_24_1": V1_24_1_CANONICAL_PRESET,
+    "paper_benchmark_v1_24_1_lineage_stoich": V1_24_1_LINEAGE_STOICH_PRESET,
     "paper_benchmark_v1_24_0": V1_24_0_CANONICAL_PRESET,
     "paper_benchmark_v1_23_5": V1_23_5_CANONICAL_PRESET,
     "paper_benchmark_v1_23_4": V1_23_4_UNIFIED_SIDECAR_PRESET,
@@ -88,7 +107,13 @@ PRESET_REGISTRY: dict[str, dict[str, Any]] = {
 }
 
 PAPER_SIDECAR_REQUIRED_PRESETS: frozenset[str] = frozenset(
-    {"paper_benchmark_v1_24_0", "paper_benchmark_v1_23_5", "paper_benchmark_v1_23_4"}
+    {
+        "paper_benchmark_v1_24_1",
+        "paper_benchmark_v1_24_1_lineage_stoich",
+        "paper_benchmark_v1_24_0",
+        "paper_benchmark_v1_23_5",
+        "paper_benchmark_v1_23_4",
+    }
 )
 
 # Controlled 8-Layer Sequential + 4-Layer Drop-One (LOLO) Ablation Ladder (`R2-P7`, `P0-2`)
@@ -161,66 +186,153 @@ ABLATION_LADDER_V1_24: tuple[dict[str, Any], ...] = (
     },
     {
         "layerId": "L7_Full_Canonical_v1_24_0",
+        "benchmarkModeKey": "continuous_langmuir_v1_24_0",
         "stageOrder": 7,
         "role": "sequential",
-        "label": "+ チャネル連続・合成天井拘束振幅校正 (paper_benchmark_v1_24_0)",
-        "options": {k: v for k, v in V1_24_0_CANONICAL_PRESET.items() if k not in {"id", "label"}},
+        "label": "+ チャネル連続・合成天井拘束振幅校正 (paper_benchmark_v1_24_1)",
+        "options": {k: v for k, v in V1_24_1_CANONICAL_PRESET.items() if k not in {"id", "label"}},
     },
     {
         "layerId": "L7_minus_CDS",
+        "benchmarkModeKey": "L7_minus_CDS",
         "stageOrder": 101,
         "role": "drop_one_lolo",
         "droppedComponent": "cdsDecoyDemandFraction",
         "label": "Drop-One: フルモデルからCDSデコイのみ除去",
         "options": {
-            **{k: v for k, v in V1_24_0_CANONICAL_PRESET.items() if k not in {"id", "label"}},
+            **{k: v for k, v in V1_24_1_CANONICAL_PRESET.items() if k not in {"id", "label"}},
             "cdsDecoyDemandFraction": 0.0,
         },
     },
     {
         "layerId": "L7_minus_S3",
+        "benchmarkModeKey": "L7_minus_S3",
         "stageOrder": 102,
         "role": "drop_one_lolo",
         "droppedComponent": "postBindingEfficacyMode",
         "label": "Drop-One: フルモデルからS3直交文脈効率のみ除去",
         "options": {
-            **{k: v for k, v in V1_24_0_CANONICAL_PRESET.items() if k not in {"id", "label"}},
+            **{k: v for k, v in V1_24_1_CANONICAL_PRESET.items() if k not in {"id", "label"}},
             "postBindingEfficacyMode": "uniform_constant",
         },
     },
     {
         "layerId": "L7_minus_S1",
+        "benchmarkModeKey": "L7_minus_S1",
         "stageOrder": 103,
         "role": "drop_one_lolo",
         "droppedComponent": "nonconservedSeedSpongeFraction",
         "label": "Drop-One: フルモデルからS1非保存シードスポンジのみ除去",
         "options": {
-            **{k: v for k, v in V1_24_0_CANONICAL_PRESET.items() if k not in {"id", "label"}},
+            **{k: v for k, v in V1_24_1_CANONICAL_PRESET.items() if k not in {"id", "label"}},
             "nonconservedSeedSpongeFraction": 0.0,
         },
     },
     {
         "layerId": "L7_minus_Calibration",
+        "benchmarkModeKey": "L7_minus_Calibration",
         "stageOrder": 104,
         "role": "drop_one_lolo",
         "droppedComponent": "amplitudeCalibrationMode",
         "label": "Drop-One: フルモデルから振幅校正のみ除去 (=L6)",
         "options": {
-            **{k: v for k, v in V1_24_0_CANONICAL_PRESET.items() if k not in {"id", "label"}},
+            **{k: v for k, v in V1_24_1_CANONICAL_PRESET.items() if k not in {"id", "label"}},
             "amplitudeCalibrationMode": "off",
         },
     },
     {
         "layerId": "L8_Plus_Ribosome_Shielding_Probe",
+        "benchmarkModeKey": "L8_Plus_Ribosome_Shielding_Probe",
         "stageOrder": 201,
         "role": "sensitivity_probe",
-        "label": "感度プローブ: 終止コドン15ntリボソームシャドウ + 短鎖ハウスキーピングUTR遮蔽",
+        "label": "感度プローブ: 終止コドン80Sリボソームシャドウ + Grimson長鎖3'UTR中央構造遮蔽 + ΔΔG_open",
         "options": {
-            **{k: v for k, v in V1_24_0_CANONICAL_PRESET.items() if k not in {"id", "label"}},
+            **{k: v for k, v in V1_24_1_CANONICAL_PRESET.items() if k not in {"id", "label"}},
             "localAccessibilityMode": "ribosome_and_structure_shielded",
         },
     },
+    {
+        "layerId": "L9_Plus_Lineage_Stoichiometry_Probe",
+        "benchmarkModeKey": "L9_Plus_Lineage_Stoichiometry_Probe",
+        "stageOrder": 202,
+        "role": "sensitivity_probe",
+        "label": "感度プローブ: 組織系統×AGO1-4/mRNA発現量較正化学量論 (lineage_and_ago_mrna_calibrated)",
+        "options": {
+            **{k: v for k, v in V1_24_1_CANONICAL_PRESET.items() if k not in {"id", "label"}},
+            "stoichiometryMode": "lineage_and_ago_mrna_calibrated",
+        },
+    },
 )
+
+ABLATION_LADDER_V1_24_1 = ABLATION_LADDER_V1_24
+
+
+def build_ablation_solve_plan(_preset: dict[str, Any] | None = None) -> tuple[dict[str, Any], ...]:
+    """Compile deduplicated equilibrium solve groups directly from `ABLATION_LADDER_V1_24` (SSOT `R-04`).
+
+    Layers sharing identical physical equilibrium parameters (differing only in `amplitudeCalibrationMode`
+    `'off'` vs `'nested_cv_calibrated'`) share a single equilibrium solve and emit `rawTargets` vs `calTargets`.
+    """
+    _ = _preset
+    groups: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for entry in ABLATION_LADDER_V1_24:
+        lid = str(entry["layerId"])
+        if lid == "L2_Loading_Competition_Only":
+            continue
+        opts = dict(entry["options"])
+        mode_key = str(entry.get("benchmarkModeKey") or lid)
+        amp_raw = str(opts.get("amplitudeCalibrationMode", "nested_cv_calibrated")).strip().lower()
+        is_uncal = amp_raw in {"off", "none", "uncalibrated", "raw_biophysical"}
+        eq_sig = (
+            str(opts.get("matchingMode", "continuous_langmuir")),
+            str(opts.get("siteOverlapMode", "competitive")),
+            str(opts.get("closeSiteInteractionMode", "boltzmann_cooperative_13nt")),
+            int(opts.get("stericExclusionGapNt", 13)),
+            str(opts.get("continuousSurvivalFormula", "coupled_steady_state_kinetic")),
+            round(float(opts.get("activeMirnaFraction", 0.85)), 8),
+            round(float(opts.get("apoAgo2TurnoverRatio", 2.5)), 8),
+            round(float(opts.get("cdsDecoyDemandFraction", 0.0)), 8),
+            str(opts.get("postBindingEfficacyMode", "pure_context_orthogonal")),
+            round(float(opts.get("nonconservedSeedSpongeFraction", 0.0)), 8),
+            str(opts.get("localAccessibilityMode", "off")),
+            str(opts.get("stoichiometryMode", "fixed_canonical")),
+        )
+        grp = groups.get(eq_sig)
+        if grp is None:
+            solve_opts = dict(opts)
+            solve_opts["amplitudeCalibrationMode"] = "nested_cv_calibrated"
+            grp = {
+                "solveTag": f"ssot_{len(groups) + 1}_{lid}",
+                "options": solve_opts,
+                "rawTargets": [],
+                "calTargets": [],
+                "recordCanonicalOccupancy": False,
+            }
+            groups[eq_sig] = grp
+        if is_uncal:
+            grp["rawTargets"].append(mode_key)
+        else:
+            grp["calTargets"].append(mode_key)
+        if lid == "L7_Full_Canonical_v1_24_0":
+            grp["recordCanonicalOccupancy"] = True
+            if "continuous_langmuir_v1_24_1" not in grp["calTargets"]:
+                grp["calTargets"].append("continuous_langmuir_v1_24_1")
+    # Also retain historical `continuous_langmuir_v1_23` comparator (`CDS=0.30, context_scaled, S1=0, calibrated`)
+    v123_opts = {k: v for k, v in V1_23_CALIBRATED_PRESET.items() if k not in {"id", "label"}}
+    v123_opts.setdefault("postBindingEfficacyMode", "context_scaled")
+    v123_opts.setdefault("localAccessibilityMode", "off")
+    v123_opts.setdefault("stoichiometryMode", "fixed_canonical")
+    out_list = list(groups.values())
+    out_list.append(
+        {
+            "solveTag": "ssot_legacy_v1_23_calibrated",
+            "options": v123_opts,
+            "rawTargets": [],
+            "calTargets": ["continuous_langmuir_v1_23"],
+            "recordCanonicalOccupancy": False,
+        }
+    )
+    return tuple(out_list)
 
 
 def resolve_preset_options(preset_id: str | None) -> dict[str, Any]:
@@ -281,7 +393,7 @@ SIGNATURE_DISCOVERY_SHOWCASES: tuple[dict[str, Any], ...] = (
             ),
             "baselineRnaText": _build_sc1_baseline_rna_text(),
             "options": {
-                "presetProfile": "paper_benchmark_v1_23",
+                "presetProfile": "paper_benchmark_v1_24_1",
                 "matchingMode": "continuous_langmuir",
                 "maxMirnaMolecules": 5_760,
                 "maxMrnaMolecules": 120_000,
@@ -291,6 +403,7 @@ SIGNATURE_DISCOVERY_SHOWCASES: tuple[dict[str, Any], ...] = (
                 "ago2LoadingMode": "calibrated",
                 "continuousSurvivalFormula": "coupled_steady_state_kinetic",
                 "closeSiteInteractionMode": "boltzmann_cooperative_13nt",
+                "nonconservedSeedSpongeFraction": 0.0,
                 "apoAgo2TurnoverRatio": 2.5,
             },
         },
@@ -319,7 +432,7 @@ SIGNATURE_DISCOVERY_SHOWCASES: tuple[dict[str, Any], ...] = (
                 "hsa-miR-21-5p,12000\n"
             ),
             "options": {
-                "presetProfile": "paper_benchmark_v1_23",
+                "presetProfile": "paper_benchmark_v1_24_1",
                 "matchingMode": "continuous_langmuir",
                 "maxMirnaMolecules": 5_760,
                 "maxMrnaMolecules": 120_000,
@@ -328,6 +441,8 @@ SIGNATURE_DISCOVERY_SHOWCASES: tuple[dict[str, Any], ...] = (
                 "observedCellularAgo2OccupancyFraction": 0.90,
                 "ago2LoadingMode": "calibrated",
                 "cdsDecoyDemandFraction": 0.06,
+                "nonconservedSeedSpongeFraction": 0.0,
+                "postBindingEfficacyMode": "context_scaled",
             },
         },
         "step2Option": "isomir",
@@ -385,7 +500,7 @@ SIGNATURE_DISCOVERY_SHOWCASES: tuple[dict[str, Any], ...] = (
             ),
             "baselineRnaText": _build_sc1_baseline_rna_text(),
             "options": {
-                "presetProfile": "paper_benchmark_v1_23",
+                "presetProfile": "paper_benchmark_v1_24_1",
                 "matchingMode": "continuous_langmuir",
                 "maxMirnaMolecules": 5_760,
                 "maxMrnaMolecules": 120_000,
@@ -395,6 +510,7 @@ SIGNATURE_DISCOVERY_SHOWCASES: tuple[dict[str, Any], ...] = (
                 "ago2LoadingMode": "calibrated",
                 "continuousSurvivalFormula": "coupled_steady_state_kinetic",
                 "closeSiteInteractionMode": "boltzmann_cooperative_13nt",
+                "nonconservedSeedSpongeFraction": 0.0,
                 "apoAgo2TurnoverRatio": 2.5,
             },
         },

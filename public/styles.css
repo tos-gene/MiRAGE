@@ -1674,6 +1674,24 @@ td.empty {
   font-weight: 660;
 }
 
+.regime-scope-banner {
+  margin-top: 6px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel-soft);
+  color: var(--ink);
+  font-size: 0.73rem;
+  font-weight: 660;
+  line-height: 1.4;
+}
+
+.regime-scope-banner.warning {
+  border-color: var(--amber);
+  background: var(--amber-soft);
+  color: var(--ink);
+}
+
 .mediation-json-preview {
   white-space: pre-wrap;
   font-size: 0.76rem;

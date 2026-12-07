@@ -1,8 +1,8 @@
 {
   "sidecarFormatVersion": 3,
-  "sidecarFile": "mirage_biophysical_atlas_v1_24_0.npz",
-  "sidecarSha256": "4d20cbf2cd0017d504fdae0479bcaa6cfb06ae090eeed7daef5692489131d3e0",
-  "sidecarBytes": 174606,
+  "sidecarFile": "mirage_biophysical_atlas_v1_24_1.npz",
+  "sidecarSha256": "f6d64d08fd1687ee57e081f403253494155f01bfc8331db29d0c804a85f078c4",
+  "sidecarBytes": 230162,
   "allowPickle": false,
   "referenceDbContentHash": "sha256:39c7fc2661f1d31f9c32994beac611d7644768e95ddfce7849f0845314f76a51",
   "referenceDbFileSha256VerifiedUnchanged": "b8c7e6a49cbd2df2c6bacb4fd688c731c60d9184e3aa8bdcc0a2e234e0fb3318",
@@ -41,11 +41,11 @@
   "counts": {
     "seed7Count": 2064,
     "geneHalfLifeCount": 20835,
-    "geneHalfLifeMeasuredLiteratureCount": 150,
-    "geneHalfLifeFunctionalClassPriorCount": 1550,
-    "geneHalfLifeMedianFallbackCount": 19135,
-    "curatedSignedTfEdgeCount": 222,
-    "curatedDistinctTfCount": 37
+    "geneHalfLifeMeasuredLiteratureCount": 166,
+    "geneHalfLifeFunctionalClassPriorCount": 1546,
+    "geneHalfLifeMedianFallbackCount": 19123,
+    "curatedSignedTfEdgeCount": 1688,
+    "curatedDistinctTfCount": 261
   },
   "scientificSources": {
     "S1_seedSponge": "Row-normalized human 3'UTR dinucleotide Markov chain (row_sum == 1.0, stationary pi P = pi) + expressed 3'UTR span scaling + McGeary et al. Science 2019 seed-GC K_D scaling",

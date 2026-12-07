@@ -21,8 +21,8 @@
 | 組織対応表・小型入力例 | `data/tissues.tsv`, `data/demo_mirna_input.csv` | 公開してよい | **必須** | 起動と入力確認に必要。入力例は架空の`demo`識別子のみで、生物学的・個人・患者由来データを含まない。 |
 | miRBase/TargetScan取込 | `scripts/fetch_reference_data.py` | 公開してよい | 推奨 | miRBase表記への統一、MirGeneDB互換、TargetScan照合の再現性を示す。取得データ本体は含めない。 |
 | HPA取込・DB構築 | `scripts/import_hpa_expression.py`, `scripts/build_reference_db.py` | 公開してよい | 推奨 | 本番参照DBの再構築方法とデータ来歴を示す。取得元の引用・規約に従う。 |
-| テスト・反例検証・極小fixture | `tests/`, `scripts/generate_counterexample_verification.py`, `scripts/evaluate_goal_criteria.py`, `data/sidecars/`, `data/validation/` | 公開してよい | 推奨（信頼性には重要） | 合成ID・配列と集計指標のみでmiRBase正規化、TargetScan直結、双方向バックエンド（NumPy有無）の反例検証（v1.19.0〜v1.24.0）を再現できる。生のcontext++表やHPA/TCGAデータは含まない。 |
-| 変更履歴・完全改訂アーカイブ・リリースノート・引用情報 | `CHANGELOG.md`, `REVISION_ARCHIVE_v1_16_to_v1_24_0.md`, `RELEASE_NOTES_v1_16_0_to_v1_24_0.md`, `CITATION.cff` | 公開する | 推奨 | `v1.16.0` から `v1.24.0`（スキーマ 17→31；`v2.0.0` は外部ウェット検証完了まで保留）までの全科学的改善・修正履歴・項目別対応表・日英リリースノートと引用メタデータを明示する。 |
+| テスト・反例検証・極小fixture | `tests/`, `scripts/generate_counterexample_verification.py`, `scripts/evaluate_goal_criteria.py`, `data/sidecars/`, `data/validation/` | 公開してよい | 推奨（信頼性には重要） | 合成ID・配列と集計指標のみでmiRBase正規化、TargetScan直結、双方向バックエンド（NumPy有無）の反例検証（v1.19.0〜v1.24.1）を再現できる。生のcontext++表やHPA/TCGAデータは含まない。 |
+| 変更履歴・完全改訂アーカイブ・リリースノート・引用情報 | `CHANGELOG.md`, `REVISION_ARCHIVE_v1_16_to_v1_24_0.md`, `RELEASE_NOTES_v1_16_0_to_v1_24_0.md`, `CITATION.cff` | 公開する | 推奨 | `v1.16.0` から `v1.24.1`（スキーマ 17→31；`v2.0.0` は外部ウェット検証完了まで保留）までの全科学的改善・修正履歴・項目別対応表・日英リリースノートと引用メタデータを明示する。 |
 | 配備例 | `SERVER_CONFIG.md` | サニタイズ後のみ公開 | 任意 | このコピーはプレースホルダーのみ。実ドメイン、IP、利用者名、内部パス、連絡先を記入した版は公開前に再確認する。 |
 | 本番SQLite DB | `data/reference.sqlite` | **公開しない方がよい** | 不要 | 約48 MB。第三者由来データと解析ジョブを含み得る。スクリプトで再構築させる。 |
 | TargetScan/HPA/MirGeneDBの取得物 | `data/downloads/` | **同梱しない** | 不要 | 約1.3 GB以上。大容量で、再配布条件・引用・版管理を個別に扱う必要がある。URLから取得させる。 |

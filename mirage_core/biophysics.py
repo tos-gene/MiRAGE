@@ -21,8 +21,8 @@ PEAK_COOP_BOLTZMANN_WEIGHT = 2.15  # ~ -0.45 kcal/mol TNRC6 avidity stabilizatio
 
 # Nested-CV calibrated intracellular amplitude parameters (calibrated on acute HeLa/HEK293FT cohorts)
 CALIBRATED_FREE_AGO2_ACTIVITY_SCALE = 3.0
-CALIBRATED_DEGRADATION_GAIN = 1.82
-CALIBRATED_INDIRECT_GAIN = 2.10
+CALIBRATED_DEGRADATION_GAIN = 1.84
+CALIBRATED_INDIRECT_GAIN = 2.25
 DEFAULT_CDS_DECOY_DEMAND_FRACTION = 0.30
 CDS_RIBOSOME_SWEPT_KA_MULTIPLIER = 0.35  # 80S ribosome-swept transient CDS affinity (< 3'UTR K_a; Gu 2009 / Bartel 2018)
 COOP_CATALYTIC_BURST_BOLTZMANN = 0.18
@@ -71,12 +71,16 @@ def compute_cds_decoy_demand_params(
     cds_decoy_demand_fraction: float,
     *,
     modeled_expressed_genes: int | None = None,
+    nonconserved_sponge_fraction: float = 0.0,
 ) -> tuple[float, float]:
-    """Compute sequence-GC-aware, 80S ribosome-swept transient CDS & unenumerated-transcriptome decoy `(cds_mass, cds_ka_eff)` (`B-01`, `P0-3`).
+    """Compute sequence-GC-aware, 80S ribosome-swept transient CDS & unenumerated-transcriptome decoy `(cds_mass, cds_ka_eff)` (`B-01`, `P0-3`, `R-07`).
 
     - On full transcriptomes (`modeled_expressed_genes >= 1500` or `None`), canonical 3'UTR MREs are already explicitly
       enumerated in the site graph, so only low-affinity 80S ribosome-swept transient CDS sites (`0.35 * mean_utr_ka`,
       Gu et al. 2009 / Bartel 2018) act as linear Henry's-law buffers without distorting direct-target `K_D` ranking.
+    - When `nonconserved_sponge_fraction > 0` (`S1` Markov 3'UTR sponge co-enabled on a full transcriptome), avoids
+      double-counting conserved 3'UTR site mass (`0.85 * utr_m`) in CDS demand so conserved endogenous master guides
+      (`let-7`, `miR-21`, `miR-16`) are not double-buffered (`R-07`).
     - On targeted sub-transcriptome panels (`modeled_expressed_genes < 1500`, e.g., 70-gene NanoString/qPCR panels),
       smoothly accounts for unenumerated background canonical 3'UTR/lncRNA sponge MREs (`Bosson et al. 2014` threshold)
       while preserving exact zero-perturbation Hamiltonian invariance (`F^(B)(W^(A)) == F^(A)(W^(A))`).
@@ -90,12 +94,15 @@ def compute_cds_decoy_demand_params(
     gc_factor = 0.25 + 1.95 * (f_gc ** 1.5)
     tot_m = max(0.0, total_expressed_mrna_mass)
     utr_m = max(0.0, utr_site_mass_sum)
-    cds_mass = f_cds * gc_factor * (0.85 * utr_m + 0.11 * tot_m)
     unenum_frac = (
         max(0.0, min(1.0, 1.0 - (float(modeled_expressed_genes) / 1500.0)))
         if modeled_expressed_genes is not None
         else 0.0
     )
+    sp_active = min(1.0, max(0.0, float(nonconserved_sponge_fraction)) / 0.25) * (1.0 - unenum_frac)
+    utr_proxy_w = 0.85 * (1.0 - sp_active)
+    tot_w = 0.11 + 0.03 * sp_active
+    cds_mass = f_cds * gc_factor * (utr_proxy_w * utr_m + tot_w * tot_m)
     eff_ka_mult = CDS_RIBOSOME_SWEPT_KA_MULTIPLIER + (1.82 - CDS_RIBOSOME_SWEPT_KA_MULTIPLIER) * unenum_frac
     cds_ka_eff = max(0.15, eff_ka_mult * max(0.50, float(mean_utr_ka) if mean_utr_ka > 0.0 else 1.0))
     return cds_mass, cds_ka_eff
@@ -163,23 +170,59 @@ def compute_local_accessibility_multiplier(
     local_utr_seq: str | None = None,
     mre_rel_start: int | None = None,
     mre_rel_end: int | None = None,
+    utr_length_nt: float | int | None = None,
+    gene_symbol: str | None = None,
+    gene_struct_open_prior: float | None = None,
+    local_context_delta: float | None = None,
     mode: str = "off",
 ) -> float:
-    """First-principles gene-name-independent local accessibility & ribosome shadow factor `alpha_acc in (0, 1]` (`P1-2`).
+    """First-principles local accessibility, 80S ribosome shadow & 3'UTR structural occlusion factor `alpha_acc in (0, 1]` (`P1-2`, `R-02`).
 
     - `"off"` (canonical benchmark default): returns `1.0`.
     - `"ribosome_and_structure_shielded"`:
-      1) Grimson et al. (Mol Cell 2007) 15-nt stop-codon terminating 80S ribosome steric shadow (`1 <= utr_start <= 15`).
-      2) Kertesz et al. (Nat Genet 2007 PITA) local +/-30 nt stem-pairing opening free-energy barrier when 3'UTR sequence is supplied.
+      1) Grimson et al. (Mol Cell 2007) stop-codon terminating 80S ribosome steric shadow (`1 <= utr_start <= 21 nt`,
+         capturing both `1..14 nt` hard shadow and `15..21 nt` 3' mRNA entry-channel edge sites in `reference.sqlite`).
+      2) Grimson et al. (2007) / Agarwal et al. (2015) U-shaped 3'UTR positional accessibility: high openness near
+         both 5' stop-codon and 3' poly(A) ends vs central structural folding occlusion in long 3'UTRs (`> 700 nt`).
+      3) Kertesz et al. (Nat Genet 2007 PITA) local +/-30 nt stem-pairing opening free-energy barrier when 3'UTR sequence
+         is supplied, or sidecar/orthogonal local AU structural openness factor (`DeltaDeltaG_open`) across all 1.26M DB sites.
     """
     m_clean = str(mode or "off").strip().lower()
     if m_clean in {"off", "none", "", "uniform"}:
         return 1.0
     u_s = int(utr_start_1based or 0)
     if 1 <= u_s <= 15:
-        a_rib = 0.15 + 0.85 * max(0.0, min(1.0, (float(u_s) - 6.0) / 9.0))
+        a_rib = 0.15 + 0.71 * max(0.0, min(1.0, (float(u_s) - 6.0) / 9.0))
+    elif 16 <= u_s <= 21:
+        a_rib = 0.86 + 0.14 * ((float(u_s) - 15.0) / 6.0)
     else:
         a_rib = 1.0
+
+    eff_utr_len: float | None = float(utr_length_nt) if (utr_length_nt is not None and float(utr_length_nt) > 0.0) else None
+    eff_struct_prior: float | None = float(gene_struct_open_prior) if gene_struct_open_prior is not None else None
+    if (eff_utr_len is None or eff_struct_prior is None) and gene_symbol:
+        try:
+            from mirage_core import atlas_sidecar as _asc
+
+            cached_a = _asc._CACHED_ATLAS
+            if cached_a is not None:
+                g_up = str(gene_symbol).strip().upper()
+                if eff_utr_len is None and g_up in cached_a.gene_utr_length_nt:
+                    eff_utr_len = float(cached_a.gene_utr_length_nt[g_up])
+                if eff_struct_prior is None and hasattr(cached_a, "gene_utr_struct_open_prior"):
+                    eff_struct_prior = cached_a.gene_utr_struct_open_prior.get(g_up)
+        except Exception:
+            pass
+
+    a_pos = 1.0
+    if eff_utr_len is not None and eff_utr_len > 650.0 and u_s > 0:
+        eff_L = max(float(u_s) + 15.0, eff_utr_len)
+        x_rel = max(0.0, min(1.0, float(u_s) / eff_L))
+        d_end = min(float(u_s), max(0.0, eff_L - float(u_s)))
+        long_scale = max(0.0, min(1.0, (eff_L - 650.0) / 2500.0))
+        central_depth = 4.0 * x_rel * (1.0 - x_rel) * math.exp(-d_end / 650.0)
+        a_pos = 1.0 - 0.34 * long_scale * central_depth
+
     a_struct = 1.0
     if local_utr_seq and mre_rel_start is not None and mre_rel_end is not None:
         seq_u = str(local_utr_seq).upper().replace("T", "U")
@@ -206,7 +249,14 @@ def compute_local_accessibility_multiplier(
                     if cur > best_dg:
                         best_dg = cur
         a_struct = max(0.25, min(1.0, 1.0 / (1.0 + math.exp((best_dg - 5.8) / 1.8))))
-    return max(0.10, min(1.0, a_rib * a_struct))
+    else:
+        if eff_struct_prior is not None and math.isfinite(eff_struct_prior):
+            a_struct *= max(0.65, min(1.0, float(eff_struct_prior)))
+        if local_context_delta is not None and math.isfinite(float(local_context_delta)):
+            # Negative `local_context_delta` indicates unfavorable local AU / closed secondary structure around the MRE
+            ctx_d = max(-0.25, min(0.35, float(local_context_delta)))
+            a_struct *= max(0.68, min(1.0, 0.94 + 0.32 * ctx_d))
+    return max(0.10, min(1.0, a_rib * a_pos * a_struct))
 
 
 def _logaddexp(a: float, b: float) -> float:
@@ -376,16 +426,23 @@ def compile_transfer_matrix_topology(
                     gap = sr - eq - 1
                     adj_pairs_cand.append((q, r, ln_omega_tbl[gap]))
 
+    local_prev_lin = tuple(tuple((q, math.exp(ln_om)) for q, ln_om in lp) for lp in local_prev_list)
+    local_next_lin = tuple(tuple((r, math.exp(ln_om)) for r, ln_om in ln_q) for ln_q in local_next_list)
+    adj_cands_lin = tuple((q, r, math.exp(ln_om)) for q, r, ln_om in adj_pairs_cand)
+
     topo = {
         "m": m,
         "starts": starts,
         "ends": ends,
         "k_far": tuple(k_far_list),
         "local_prev": tuple(local_prev_list),
+        "local_prev_lin": local_prev_lin,
         "use_far_suffix": use_far_suffix,
         "local_next": tuple(local_next_list),
+        "local_next_lin": local_next_lin,
         "far_inserts": tuple(far_inserts_by_q),
         "adj_cands": tuple(adj_pairs_cand),
+        "adj_cands_lin": adj_cands_lin,
     }
     if len(_TM_TOPOLOGY_CACHE) >= 16384:
         _TM_TOPOLOGY_CACHE.clear()
@@ -457,12 +514,149 @@ def eval_cooperative_transfer_matrix_with_adjacent_pairs(
                 c01 = p01 - th0 * th1
                 return ln_Z_2, [th0, th1], [[th0 * (1.0 - th0), c01], [c01, th1 * (1.0 - th1)]], adj2
 
+    # Exact O(1) closed-form fast path for 3-site components (`~18%` of transcriptome loci, zero log/exp overhead)
+    if m == 3:
+        z0 = max(0.0, float(z_vals[0]))
+        z1 = max(0.0, float(z_vals[1]))
+        z2 = max(0.0, float(z_vals[2]))
+        if z0 < 1e8 and z1 < 1e8 and z2 < 1e8:
+            s0, e0 = int(spans[0][0]), int(spans[0][1])
+            s1, e1 = int(spans[1][0]), int(spans[1][1])
+            s2, e2 = int(spans[2][0]), int(spans[2][1])
+            if 0 < e0 <= e1 <= e2 and s0 <= e0 and s1 <= e1 and s2 <= e2:
+                g01 = s1 - e0 - 1
+                g12 = s2 - e1 - 1
+                g02 = s2 - e0 - 1
+                om01 = 0.0 if g01 < clash_gap else (math.exp(_LN_OMEGA_COOP_TABLE[g01]) if (is_coop and COOP_MIN_GAP_NT <= g01 <= COOP_MAX_GAP_NT) else 1.0)
+                om12 = 0.0 if g12 < clash_gap else (math.exp(_LN_OMEGA_COOP_TABLE[g12]) if (is_coop and COOP_MIN_GAP_NT <= g12 <= COOP_MAX_GAP_NT) else 1.0)
+                om02 = 0.0 if g02 < clash_gap else (math.exp(_LN_OMEGA_COOP_TABLE[g02]) if (is_coop and COOP_MIN_GAP_NT <= g02 <= COOP_MAX_GAP_NT) else 1.0)
+                t01 = om01 * z0 * z1
+                t12 = om12 * z1 * z2
+                t02 = om02 * z0 * z2
+                t012 = (om01 * om12) * z0 * z1 * z2
+                z_m1 = z0 + z1 + z2 + t01 + t02 + t12 + t012
+                z_tot3 = 1.0 + z_m1
+                inv_z3 = 1.0 / z_tot3
+                ln_Z_3 = math.log1p(z_m1)
+                th0 = min(1.0, max(0.0, (z0 + t01 + t02 + t012) * inv_z3))
+                th1 = min(1.0, max(0.0, (z1 + t01 + t12 + t012) * inv_z3))
+                th2 = min(1.0, max(0.0, (z2 + t02 + t12 + t012) * inv_z3))
+                adj3: dict[tuple[int, int], float] = {}
+                if compute_adjacent_pairs and is_coop:
+                    min_g = max(clash_gap, COOP_MIN_GAP_NT)
+                    if min_g <= g01 <= COOP_MAX_GAP_NT and (t01 + t012) > 0.0:
+                        adj3[(0, 1)] = min(1.0, (t01 + t012) * inv_z3)
+                    if min_g <= g12 <= COOP_MAX_GAP_NT and (t12 + t012) > 0.0:
+                        adj3[(1, 2)] = min(1.0, (t12 + t012) * inv_z3)
+                    if min_g <= g02 <= COOP_MAX_GAP_NT and t02 > 0.0:
+                        adj3[(0, 2)] = min(1.0, t02 * inv_z3)
+                if not compute_cov:
+                    return ln_Z_3, [th0, th1, th2], None, adj3
+                p01 = (t01 + t012) * inv_z3
+                p12 = (t12 + t012) * inv_z3
+                p02 = (t02 + t012) * inv_z3
+                c01 = p01 - th0 * th1
+                c02 = p02 - th0 * th2
+                c12 = p12 - th1 * th2
+                cov3 = [
+                    [th0 * (1.0 - th0), c01, c02],
+                    [c01, th1 * (1.0 - th1), c12],
+                    [c02, c12, th2 * (1.0 - th2)],
+                ]
+                return ln_Z_3, [th0, th1, th2], cov3, adj3
+
     topo = (
         precompiled_topology
         if precompiled_topology is not None
         else compile_transfer_matrix_topology(spans, clash_gap, is_coop)
     )
     k_far_arr = topo["k_far"]
+
+    # Exact non-negative linear-domain forward-backward DP for `m <= 36` and `max(z) <= 1000.0` (`R-13`:
+    # zero overflow since `(1 + 2.15 * 1000)^36 < 10^120 << 1.79e308`, zero cancellation since all weights >= 0!)
+    if m <= 36 and not topo["use_far_suffix"] and "local_prev_lin" in topo and all(0.0 <= float(z) <= 1000.0 for z in z_vals):
+        lp_lin = topo["local_prev_lin"]
+        ln_lin = topo["local_next_lin"]
+        a_lin = [0.0] * m
+        p_lin = [0.0] * (m + 1)
+        for r in range(m):
+            zr = float(z_vals[r])
+            if zr <= 0.0:
+                p_lin[r + 1] = p_lin[r]
+                continue
+            acc_l = 1.0 + p_lin[k_far_arr[r]]
+            for q, om in lp_lin[r]:
+                aq = a_lin[q]
+                if aq > 0.0:
+                    acc_l += om * aq
+            ar = zr * acc_l
+            a_lin[r] = ar
+            p_lin[r + 1] = p_lin[r] + ar
+        z_m1_l = p_lin[m]
+        z_tot_l = 1.0 + z_m1_l
+        inv_z_l = 1.0 / z_tot_l
+        ln_Z_l = math.log1p(z_m1_l)
+        b_lin = [1.0] * m
+        for q in range(m - 1, -1, -1):
+            if a_lin[q] <= 0.0:
+                continue
+            acc_b_l = 1.0
+            for r, om in ln_lin[q]:
+                zr = float(z_vals[r])
+                if zr > 0.0:
+                    acc_b_l += om * zr * b_lin[r]
+            b_lin[q] = acc_b_l
+        thetas_l = [min(1.0, max(0.0, a_lin[r] * b_lin[r] * inv_z_l)) if a_lin[r] > 0.0 else 0.0 for r in range(m)]
+        adj_l: dict[tuple[int, int], float] = {}
+        if compute_adjacent_pairs and is_coop:
+            for q, r, om in topo["adj_cands_lin"]:
+                aq = a_lin[q]
+                zr = float(z_vals[r])
+                if aq > 0.0 and zr > 0.0:
+                    p_adj = min(1.0, max(0.0, aq * om * zr * b_lin[r] * inv_z_l))
+                    if p_adj > 0.0:
+                        adj_l[(q, r)] = p_adj
+        if not compute_cov:
+            return ln_Z_l, thetas_l, None, adj_l
+        cov_l = [[0.0] * m for _ in range(m)]
+        for a in range(m):
+            th_a = thetas_l[a]
+            cov_l[a][a] = th_a * (1.0 - th_a)
+        for a in range(m):
+            aa = a_lin[a]
+            if aa <= 0.0:
+                continue
+            th_a = thetas_l[a]
+            row_a = cov_l[a]
+            dp_c = [0.0] * m
+            dp_c[a] = 1.0
+            pref_c = [0.0] * (m + 1)
+            pref_c[a + 1] = 1.0
+            aa_inv = aa * inv_z_l
+            for b in range(a + 1, m):
+                zb = float(z_vals[b])
+                if zb <= 0.0:
+                    pref_c[b + 1] = pref_c[b]
+                    cv = -th_a * thetas_l[b]
+                    row_a[b] = cv
+                    cov_l[b][a] = cv
+                    continue
+                kf_b = k_far_arr[b]
+                acc_m = pref_c[kf_b] if kf_b > a else 0.0
+                for mid, om in lp_lin[b]:
+                    if mid >= a:
+                        dm = dp_c[mid]
+                        if dm > 0.0:
+                            acc_m += om * dm
+                db_v = zb * acc_m
+                dp_c[b] = db_v
+                pref_c[b + 1] = pref_c[b] + db_v
+                p_ab = min(1.0, max(0.0, aa_inv * db_v * b_lin[b]))
+                cv = p_ab - th_a * thetas_l[b]
+                row_a[b] = cv
+                cov_l[b][a] = cv
+        return ln_Z_l, thetas_l, cov_l, adj_l
+
     local_prev = topo["local_prev"]
     local_next = topo["local_next"]
 
@@ -589,6 +783,131 @@ def eval_cooperative_transfer_matrix(
         precompiled_topology=precompiled_topology,
     )
     return ln_Z, thetas, cov_mat
+
+
+def eval_subpop_all_marginal_ba_ratios(
+    spans: list[tuple[int, int]],
+    z_vals: list[float],
+    *,
+    steric_gap_nt: int = DEFAULT_AGO2_FOOTPRINT_NT,
+    close_site_mode: str = "boltzmann_cooperative_13nt",
+    precompiled_topology: dict[str, Any] | None = None,
+) -> list[float]:
+    """Compute all `m` marginal effective-affinity multipliers `(Z(z_r=1) - Z(z_r=0)) / Z(z_r=0)` in ONE `O(m)` pass (`R-13`).
+
+    Eliminates `2 * m` redundant transfer-matrix evaluations per component during Gauss-Seidel sweeps by exploiting
+    multilinearity of the 1D grand-canonical partition polynomial `Z(z) = Z(z_{-r}, 0) + z_r * DeltaZ_r`.
+    """
+    m = len(z_vals)
+    if m <= 1:
+        return [1.0] * m
+    is_coop = close_site_mode in _COOP_MODES
+    clash_gap = resolve_effective_steric_clash_gap_nt(steric_gap_nt, close_site_mode)
+
+    if m == 2:
+        z0 = max(0.0, float(z_vals[0]))
+        z1 = max(0.0, float(z_vals[1]))
+        s0, e0 = int(spans[0][0]), int(spans[0][1])
+        s1, e1 = int(spans[1][0]), int(spans[1][1])
+        if e0 <= e1 and z0 < 1e12 and z1 < 1e12:
+            gap01 = s1 - e0 - 1
+            if gap01 < clash_gap:
+                omega = 0.0
+            elif is_coop and COOP_MIN_GAP_NT <= gap01 <= COOP_MAX_GAP_NT:
+                omega = math.exp(_LN_OMEGA_COOP_TABLE[gap01])
+            else:
+                omega = 1.0
+            return [(1.0 + omega * z1) / (1.0 + z1), (1.0 + omega * z0) / (1.0 + z0)]
+
+    if m == 3:
+        z0 = max(0.0, float(z_vals[0]))
+        z1 = max(0.0, float(z_vals[1]))
+        z2 = max(0.0, float(z_vals[2]))
+        s0, e0 = int(spans[0][0]), int(spans[0][1])
+        s1, e1 = int(spans[1][0]), int(spans[1][1])
+        s2, e2 = int(spans[2][0]), int(spans[2][1])
+        if 0 < e0 <= e1 <= e2 and s0 <= e0 and s1 <= e1 and s2 <= e2 and z0 < 1e8 and z1 < 1e8 and z2 < 1e8:
+            g01 = s1 - e0 - 1
+            g12 = s2 - e1 - 1
+            g02 = s2 - e0 - 1
+            om01 = 0.0 if g01 < clash_gap else (math.exp(_LN_OMEGA_COOP_TABLE[g01]) if (is_coop and COOP_MIN_GAP_NT <= g01 <= COOP_MAX_GAP_NT) else 1.0)
+            om12 = 0.0 if g12 < clash_gap else (math.exp(_LN_OMEGA_COOP_TABLE[g12]) if (is_coop and COOP_MIN_GAP_NT <= g12 <= COOP_MAX_GAP_NT) else 1.0)
+            om02 = 0.0 if g02 < clash_gap else (math.exp(_LN_OMEGA_COOP_TABLE[g02]) if (is_coop and COOP_MIN_GAP_NT <= g02 <= COOP_MAX_GAP_NT) else 1.0)
+            om012 = om01 * om12
+            ba0 = (1.0 + om01 * z1 + om02 * z2 + om012 * z1 * z2) / (1.0 + z1 + z2 + om12 * z1 * z2)
+            ba1 = ((1.0 + om01 * z0) * (1.0 + om12 * z2)) / (1.0 + z0 + z2 + om02 * z0 * z2)
+            ba2 = (1.0 + om02 * z0 + om12 * z1 + om012 * z0 * z1) / (1.0 + z0 + z1 + om01 * z0 * z1)
+            return [ba0, ba1, ba2]
+
+    topo = (
+        precompiled_topology
+        if precompiled_topology is not None
+        else compile_transfer_matrix_topology(spans, clash_gap, is_coop)
+    )
+    if m <= 36 and not topo["use_far_suffix"] and "local_prev_lin" in topo and all(0.0 <= float(z) <= 1000.0 for z in z_vals):
+        k_far_arr = topo["k_far"]
+        lp_lin = topo["local_prev_lin"]
+        ln_lin = topo["local_next_lin"]
+        a_lin = [0.0] * m
+        a_noz = [0.0] * m
+        p_lin = [0.0] * (m + 1)
+        for r in range(m):
+            zr = float(z_vals[r])
+            acc_l = 1.0 + p_lin[k_far_arr[r]]
+            for q, om in lp_lin[r]:
+                aq = a_lin[q]
+                if aq > 0.0:
+                    acc_l += om * aq
+            a_noz[r] = acc_l
+            if zr > 0.0:
+                ar = zr * acc_l
+                a_lin[r] = ar
+                p_lin[r + 1] = p_lin[r] + ar
+            else:
+                p_lin[r + 1] = p_lin[r]
+        z_tot_l = 1.0 + p_lin[m]
+        b_lin = [1.0] * m
+        for q in range(m - 1, -1, -1):
+            acc_b_l = 1.0
+            for r, om in ln_lin[q]:
+                zr = float(z_vals[r])
+                if zr > 0.0:
+                    acc_b_l += om * zr * b_lin[r]
+            b_lin[q] = acc_b_l
+        out_ba = [1.0] * m
+        for r in range(m):
+            dz_r = a_noz[r] * b_lin[r]
+            z_dz_r = a_lin[r] * b_lin[r]
+            if z_dz_r <= 0.99 * z_tot_l:
+                out_ba[r] = max(0.0, dz_r / max(1.0, z_tot_l - z_dz_r))
+            else:
+                z_tmp = list(z_vals)
+                z_tmp[r] = 0.0
+                ln_z0, _, _ = eval_cooperative_transfer_matrix(
+                    spans, z_tmp, steric_gap_nt=steric_gap_nt, close_site_mode=close_site_mode, compute_cov=False, precompiled_topology=topo
+                )
+                z_tmp[r] = 1.0
+                ln_z01, _, _ = eval_cooperative_transfer_matrix(
+                    spans, z_tmp, steric_gap_nt=steric_gap_nt, close_site_mode=close_site_mode, compute_cov=False, precompiled_topology=topo
+                )
+                out_ba[r] = max(0.0, math.expm1(max(0.0, ln_z01 - ln_z0)))
+        return out_ba
+
+    out_fb: list[float] = []
+    z_cur = list(z_vals)
+    for loc_i in range(m):
+        orig_z = z_cur[loc_i]
+        z_cur[loc_i] = 0.0
+        ln_z0, _, _ = eval_cooperative_transfer_matrix(
+            spans, z_cur, steric_gap_nt=steric_gap_nt, close_site_mode=close_site_mode, compute_cov=False, precompiled_topology=topo
+        )
+        z_cur[loc_i] = 1.0
+        ln_z01, _, _ = eval_cooperative_transfer_matrix(
+            spans, z_cur, steric_gap_nt=steric_gap_nt, close_site_mode=close_site_mode, compute_cov=False, precompiled_topology=topo
+        )
+        z_cur[loc_i] = orig_z
+        out_fb.append(max(0.0, math.expm1(max(0.0, ln_z01 - ln_z0))))
+    return out_fb
 
 
 def _verify_seed_match_at_span(u_seq: str, g_seq: str, seed_s0: int, seed_e1: int) -> str | None:
@@ -773,18 +1092,42 @@ def calibrate_perturbation_log2fc(
         rem = max(1e-6, saturation_cap_log2fc - 1.2)
         scaled_post = sign_s * (1.2 + rem * math.tanh(excess / rem))
 
-    # Physical unrepressed synthesis ceiling (`S_B <= 1 <=> log2(S_B / S_A) <= -log2(S_A)`) for positive post-transcriptional derepression (`P1-2`)
+    # Physical unrepressed synthesis ceiling (`S_B <= 1 <=> log2(S_B / S_A) <= -log2(S_A)`) for positive post-transcriptional derepression (`P1-2`, `R-07`)
     if scaled_post > 0.0 and max_post_transcriptional_headroom_log2fc is not None:
         eff_ceil = max(0.0, float(max_post_transcriptional_headroom_log2fc))
         if eff_ceil <= 1e-12:
             scaled_post = 0.0
-        elif scaled_post > 0.65 * eff_ceil:
-            knee = 0.65 * eff_ceil
+        elif scaled_post > 0.85 * eff_ceil:
+            knee = 0.85 * eff_ceil
             head = max(1e-9, eff_ceil - knee)
             tapered = knee + head * math.tanh((scaled_post - knee) / head)
             scaled_post = min(eff_ceil, max(min(eff_ceil, max(0.0, raw_post)), tapered))
 
     return scaled_post + tf_part
+
+
+def compute_fractional_derepression_eta(
+    *,
+    competition_derepression_log2fc: float,
+    baseline_repression_headroom_log2fc: float,
+    regularization_knee_log2fc: float = 0.08,
+) -> float:
+    """Compute smooth fractional endogenous RISC derepression `eta_g^hijack in [0, 1]` (`R-08`).
+
+    Measures the fraction of baseline endogenous RISC repression headroom (`-log2(S_g^(A))`) released by
+    post-transcriptional AGO2 competition/eviction, smoothly regularized below `regularization_knee_log2fc`
+    so unrepressed genes (`-log2(S_g^(A)) -> 0`) never suffer `0/0` noise amplification.
+    """
+    comp_pos = max(0.0, float(competition_derepression_log2fc)) if math.isfinite(competition_derepression_log2fc) else 0.0
+    hr_pos = max(0.0, float(baseline_repression_headroom_log2fc)) if math.isfinite(baseline_repression_headroom_log2fc) else 0.0
+    if comp_pos <= 1e-12 or hr_pos <= 1e-12:
+        return 0.0
+    knee = max(1e-4, float(regularization_knee_log2fc))
+    # For `hr_pos >= knee`, reduces identically to `clamp(comp_pos / hr_pos, 0, 1)`;
+    # for `hr_pos < knee`, tapers smoothly as `comp_pos / knee` without any jump at `hr_pos == knee`.
+    denom = max(knee, hr_pos)
+    taper = min(1.0, hr_pos / knee)
+    return max(0.0, min(1.0, (comp_pos / denom) * taper))
 
 
 def decompose_calibrated_channels(
@@ -1223,3 +1566,352 @@ def compute_emergent_specificity_sweet_spot(
         "paretoByLambda": pareto,
         "evaluatedCurveSummary": enriched,
     }
+
+
+def compile_batched_coop_newton_plan(
+    coupled_recs: list[dict[str, Any]],
+    coupled_components: list[dict[str, Any]],
+    active_group_records: list[dict[str, Any]],
+    *,
+    steric_gap_nt: int,
+    close_site_mode: str,
+) -> dict[str, Any] | None:
+    """Precompile vectorized NumPy index & Boltzmann-weight tables for `m=2` & `m=3` single-subpop cooperative components (`R-13`).
+
+    Returns `None` when NumPy is unavailable so callers fall back seamlessly to the exact pure-Python loop.
+    """
+    try:
+        import numpy as _np
+    except ImportError:  # pragma: no cover
+        return None
+    if getattr(_np, "bincount", None) is None:
+        return None
+
+    n_c = len(coupled_recs)
+    if n_c == 0:
+        return None
+    rid_to_c = {int(r["rec_id"]): idx for idx, r in enumerate(coupled_recs)}
+    is_coop = close_site_mode in _COOP_MODES
+    clash_gap = resolve_effective_steric_clash_gap_nt(steric_gap_nt, close_site_mode)
+
+    # Flatten uncoupled sites across all coupled_recs for single-pass vectorized evaluation
+    unc_cidx_l: list[int] = []
+    unc_ka_l: list[float] = []
+    unc_mol_l: list[float] = []
+    for ic, rec in enumerate(coupled_recs):
+        uks = rec["unc_ka_list"]
+        ums = rec["unc_mol_list"]
+        if uks:
+            unc_cidx_l.extend([ic] * len(uks))
+            unc_ka_l.extend(uks)
+            unc_mol_l.extend(ums)
+
+    b2_mw: list[float] = []
+    b2_r0: list[int] = []
+    b2_r1: list[int] = []
+    b2_c0: list[int] = []
+    b2_c1: list[int] = []
+    b2_ka0: list[float] = []
+    b2_ka1: list[float] = []
+    b2_om: list[float] = []
+
+    b3_mw: list[float] = []
+    b3_r0: list[int] = []
+    b3_r1: list[int] = []
+    b3_r2: list[int] = []
+    b3_c0: list[int] = []
+    b3_c1: list[int] = []
+    b3_c2: list[int] = []
+    b3_ka0: list[float] = []
+    b3_ka1: list[float] = []
+    b3_ka2: list[float] = []
+    b3_om01: list[float] = []
+    b3_om12: list[float] = []
+    b3_om02: list[float] = []
+
+    const_phi_offset = 0.0
+    other_comps: list[dict[str, Any]] = []
+
+    for comp in coupled_components:
+        subpops = comp["subpops"]
+        ents = comp["entries"]
+        if not comp.get("use_coop_tm"):
+            other_comps.append(comp)
+            continue
+        m_conc_c = float(comp["m_conc"])
+        rem_subpops: list[dict[str, Any]] = []
+        for sp_k in subpops:
+            w_k = float(sp_k["weight"])
+            if w_k <= 0.0:
+                continue
+            idxs_k = sp_k["indices"]
+            mw_k = m_conc_c * w_k
+            k_len = len(idxs_k)
+            if k_len == 1:
+                _s0, _e0, rid0, spos0 = ents[idxs_k[0]]
+                ka0 = float(active_group_records[rid0]["s_ka"][spos0])
+                c0_i = rid_to_c.get(int(rid0), -1)
+                if c0_i >= 0:
+                    unc_cidx_l.append(c0_i)
+                    unc_ka_l.append(ka0)
+                    unc_mol_l.append(mw_k)
+                else:
+                    kf_fix = ka0 * float(active_group_records[rid0]["f_free"])
+                    if kf_fix > 0.0:
+                        const_phi_offset += mw_k * (math.log1p(kf_fix) if kf_fix < 1e8 else (math.log(kf_fix) + 1.0 / kf_fix))
+                continue
+            if k_len == 2:
+                s0, e0, rid0, spos0 = ents[idxs_k[0]]
+                s1, e1, rid1, spos1 = ents[idxs_k[1]]
+                if 0 < e0 <= e1 and s0 <= e0 and s1 <= e1:
+                    g01 = int(s1) - int(e0) - 1
+                    om = 0.0 if g01 < clash_gap else (math.exp(_LN_OMEGA_COOP_TABLE[g01]) if (is_coop and COOP_MIN_GAP_NT <= g01 <= COOP_MAX_GAP_NT) else 1.0)
+                    b2_mw.append(mw_k)
+                    b2_r0.append(int(rid0))
+                    b2_r1.append(int(rid1))
+                    b2_c0.append(rid_to_c.get(int(rid0), -1))
+                    b2_c1.append(rid_to_c.get(int(rid1), -1))
+                    b2_ka0.append(float(active_group_records[rid0]["s_ka"][spos0]))
+                    b2_ka1.append(float(active_group_records[rid1]["s_ka"][spos1]))
+                    b2_om.append(om)
+                    continue
+            elif k_len == 3:
+                s0, e0, rid0, spos0 = ents[idxs_k[0]]
+                s1, e1, rid1, spos1 = ents[idxs_k[1]]
+                s2, e2, rid2, spos2 = ents[idxs_k[2]]
+                if 0 < e0 <= e1 <= e2 and s0 <= e0 and s1 <= e1 and s2 <= e2:
+                    g01 = int(s1) - int(e0) - 1
+                    g12 = int(s2) - int(e1) - 1
+                    g02 = int(s2) - int(e0) - 1
+                    om01 = 0.0 if g01 < clash_gap else (math.exp(_LN_OMEGA_COOP_TABLE[g01]) if (is_coop and COOP_MIN_GAP_NT <= g01 <= COOP_MAX_GAP_NT) else 1.0)
+                    om12 = 0.0 if g12 < clash_gap else (math.exp(_LN_OMEGA_COOP_TABLE[g12]) if (is_coop and COOP_MIN_GAP_NT <= g12 <= COOP_MAX_GAP_NT) else 1.0)
+                    om02 = 0.0 if g02 < clash_gap else (math.exp(_LN_OMEGA_COOP_TABLE[g02]) if (is_coop and COOP_MIN_GAP_NT <= g02 <= COOP_MAX_GAP_NT) else 1.0)
+                    b3_mw.append(mw_k)
+                    b3_r0.append(int(rid0))
+                    b3_r1.append(int(rid1))
+                    b3_r2.append(int(rid2))
+                    b3_c0.append(rid_to_c.get(int(rid0), -1))
+                    b3_c1.append(rid_to_c.get(int(rid1), -1))
+                    b3_c2.append(rid_to_c.get(int(rid2), -1))
+                    b3_ka0.append(float(active_group_records[rid0]["s_ka"][spos0]))
+                    b3_ka1.append(float(active_group_records[rid1]["s_ka"][spos1]))
+                    b3_ka2.append(float(active_group_records[rid2]["s_ka"][spos2]))
+                    b3_om01.append(om01)
+                    b3_om12.append(om12)
+                    b3_om02.append(om02)
+                    continue
+            rem_subpops.append(sp_k)
+        if rem_subpops:
+            other_comps.append(
+                {
+                    "m_conc": m_conc_c,
+                    "entries": ents,
+                    "use_coop_tm": True,
+                    "pred_idx": comp.get("pred_idx"),
+                    "subpops": rem_subpops,
+                }
+            )
+
+    c0_2 = _np.asarray(b2_c0, dtype=_np.int32)
+    c1_2 = _np.asarray(b2_c1, dtype=_np.int32)
+    m0_2 = c0_2 >= 0
+    m1_2 = c1_2 >= 0
+    m01_2 = m0_2 & m1_2
+
+    c0_3 = _np.asarray(b3_c0, dtype=_np.int32)
+    c1_3 = _np.asarray(b3_c1, dtype=_np.int32)
+    c2_3 = _np.asarray(b3_c2, dtype=_np.int32)
+    m0_3 = c0_3 >= 0
+    m1_3 = c1_3 >= 0
+    m2_3 = c2_3 >= 0
+    m01_3 = m0_3 & m1_3
+    m02_3 = m0_3 & m2_3
+    m12_3 = m1_3 & m2_3
+
+    om01_3_arr = _np.asarray(b3_om01, dtype=_np.float64)
+    om12_3_arr = _np.asarray(b3_om12, dtype=_np.float64)
+
+    return {
+        "n_c": n_c,
+        "rid_to_c": rid_to_c,
+        "c_rids": _np.asarray([int(r["rec_id"]) for r in coupled_recs], dtype=_np.int32),
+        "f_tots": _np.asarray([float(r["f_tot"]) for r in coupled_recs], dtype=_np.float64),
+        "base_f_all": _np.asarray([float(r["f_free"]) for r in active_group_records], dtype=_np.float64),
+        "unc_cidx": _np.asarray(unc_cidx_l, dtype=_np.int32),
+        "unc_ka": _np.asarray(unc_ka_l, dtype=_np.float64),
+        "unc_mol": _np.asarray(unc_mol_l, dtype=_np.float64),
+        "n2": len(b2_mw),
+        "b2_mw": _np.asarray(b2_mw, dtype=_np.float64),
+        "b2_r0": _np.asarray(b2_r0, dtype=_np.int32),
+        "b2_r1": _np.asarray(b2_r1, dtype=_np.int32),
+        "b2_ka0": _np.asarray(b2_ka0, dtype=_np.float64),
+        "b2_ka1": _np.asarray(b2_ka1, dtype=_np.float64),
+        "b2_om": _np.asarray(b2_om, dtype=_np.float64),
+        "b2_m0": m0_2,
+        "b2_m1": m1_2,
+        "b2_m01": m01_2,
+        "b2_c0_v": c0_2[m0_2],
+        "b2_c1_v": c1_2[m1_2],
+        "b2_h00": c0_2[m0_2] * (n_c + 1),
+        "b2_h11": c1_2[m1_2] * (n_c + 1),
+        "b2_h01": c0_2[m01_2] * n_c + c1_2[m01_2],
+        "b2_h10": c1_2[m01_2] * n_c + c0_2[m01_2],
+        "n3": len(b3_mw),
+        "b3_mw": _np.asarray(b3_mw, dtype=_np.float64),
+        "b3_r0": _np.asarray(b3_r0, dtype=_np.int32),
+        "b3_r1": _np.asarray(b3_r1, dtype=_np.int32),
+        "b3_r2": _np.asarray(b3_r2, dtype=_np.int32),
+        "b3_ka0": _np.asarray(b3_ka0, dtype=_np.float64),
+        "b3_ka1": _np.asarray(b3_ka1, dtype=_np.float64),
+        "b3_ka2": _np.asarray(b3_ka2, dtype=_np.float64),
+        "b3_om01": om01_3_arr,
+        "b3_om12": om12_3_arr,
+        "b3_om02": _np.asarray(b3_om02, dtype=_np.float64),
+        "b3_om012": om01_3_arr * om12_3_arr,
+        "b3_m0": m0_3,
+        "b3_m1": m1_3,
+        "b3_m2": m2_3,
+        "b3_m01": m01_3,
+        "b3_m02": m02_3,
+        "b3_m12": m12_3,
+        "b3_c0_v": c0_3[m0_3],
+        "b3_c1_v": c1_3[m1_3],
+        "b3_c2_v": c2_3[m2_3],
+        "b3_h00": c0_3[m0_3] * (n_c + 1),
+        "b3_h11": c1_3[m1_3] * (n_c + 1),
+        "b3_h22": c2_3[m2_3] * (n_c + 1),
+        "b3_h01": c0_3[m01_3] * n_c + c1_3[m01_3],
+        "b3_h10": c1_3[m01_3] * n_c + c0_3[m01_3],
+        "b3_h02": c0_3[m02_3] * n_c + c2_3[m02_3],
+        "b3_h20": c2_3[m02_3] * n_c + c0_3[m02_3],
+        "b3_h12": c1_3[m12_3] * n_c + c2_3[m12_3],
+        "b3_h21": c2_3[m12_3] * n_c + c1_3[m12_3],
+        "const_phi_offset": const_phi_offset,
+        "other_comps": other_comps,
+    }
+
+
+def eval_batched_coop_newton_step(
+    plan: dict[str, Any],
+    u_vec: list[float],
+    *,
+    compute_grad: bool = True,
+    compute_hess: bool = True,
+    cap_f_to_ftot: bool = False,
+) -> tuple[float, Any, Any, list[float]]:
+    """Evaluate vectorized grand-canonical potential `Phi(u)` + optional `(grad, hess)` for `m=2, 3` + uncoupled sites (`R-13`).
+
+    Returns `(phi_batched, grad_np_or_none, hess_flat_np_or_none, f_c_list)` leaving only `plan['other_comps']` for scalar DP.
+    """
+    import numpy as _np
+
+    n_c = int(plan["n_c"])
+    u_np = _np.asarray(u_vec, dtype=_np.float64)
+    f_tots = plan["f_tots"]
+    f_c = _np.exp(_np.clip(u_np, -700.0, 50.0))
+    if cap_f_to_ftot:
+        f_c = _np.minimum(f_tots, f_c)
+
+    f_all = plan["base_f_all"].copy()
+    f_all[plan["c_rids"]] = f_c
+
+    phi_val = float(plan.get("const_phi_offset", 0.0)) + float(_np.sum(f_c - f_tots * u_np))
+    grad_np = (f_c - f_tots).copy() if compute_grad else None
+    hess_flat = _np.zeros(n_c * n_c, dtype=_np.float64) if compute_hess else None
+    if hess_flat is not None:
+        hess_flat[:: n_c + 1] = f_c
+
+    if len(plan["unc_cidx"]) > 0:
+        uc_idx = plan["unc_cidx"]
+        kf_u = plan["unc_ka"] * f_c[uc_idx]
+        mol_u = plan["unc_mol"]
+        phi_val += float(
+            _np.sum(
+                mol_u
+                * _np.where(
+                    kf_u < 1e8,
+                    _np.log1p(kf_u),
+                    _np.log(_np.maximum(1.0, kf_u)) + 1.0 / _np.maximum(1.0, kf_u),
+                )
+            )
+        )
+        if compute_grad and grad_np is not None:
+            dn_u = 1.0 + kf_u
+            th_u = kf_u / dn_u
+            grad_np += _np.bincount(uc_idx, weights=mol_u * th_u, minlength=n_c)
+            if compute_hess and hess_flat is not None:
+                hess_flat[:: n_c + 1] += _np.bincount(uc_idx, weights=mol_u * (th_u / dn_u), minlength=n_c)
+
+    if plan["n2"] > 0:
+        mw2 = plan["b2_mw"]
+        z0 = plan["b2_ka0"] * f_all[plan["b2_r0"]]
+        z1 = plan["b2_ka1"] * f_all[plan["b2_r1"]]
+        z01 = plan["b2_om"] * z0 * z1
+        zm1 = z0 + z1 + z01
+        phi_val += float(_np.sum(mw2 * _np.log1p(zm1)))
+        if compute_grad and grad_np is not None:
+            inv_z = 1.0 / (1.0 + zm1)
+            th0 = (z0 + z01) * inv_z
+            th1 = (z1 + z01) * inv_z
+            m0, m1 = plan["b2_m0"], plan["b2_m1"]
+            if len(plan["b2_c0_v"]) > 0:
+                grad_np += _np.bincount(plan["b2_c0_v"], weights=(mw2 * th0)[m0], minlength=n_c)
+            if len(plan["b2_c1_v"]) > 0:
+                grad_np += _np.bincount(plan["b2_c1_v"], weights=(mw2 * th1)[m1], minlength=n_c)
+            if compute_hess and hess_flat is not None:
+                nn = n_c * n_c
+                if len(plan["b2_h00"]) > 0:
+                    hess_flat += _np.bincount(plan["b2_h00"], weights=(mw2 * th0 * (1.0 - th0))[m0], minlength=nn)
+                if len(plan["b2_h11"]) > 0:
+                    hess_flat += _np.bincount(plan["b2_h11"], weights=(mw2 * th1 * (1.0 - th1))[m1], minlength=nn)
+                if len(plan["b2_h01"]) > 0:
+                    m01 = plan["b2_m01"]
+                    w_c01 = (mw2 * (z01 * inv_z - th0 * th1))[m01]
+                    hess_flat += _np.bincount(plan["b2_h01"], weights=w_c01, minlength=nn)
+                    hess_flat += _np.bincount(plan["b2_h10"], weights=w_c01, minlength=nn)
+
+    if plan["n3"] > 0:
+        mw3 = plan["b3_mw"]
+        z0 = plan["b3_ka0"] * f_all[plan["b3_r0"]]
+        z1 = plan["b3_ka1"] * f_all[plan["b3_r1"]]
+        z2 = plan["b3_ka2"] * f_all[plan["b3_r2"]]
+        t01 = plan["b3_om01"] * z0 * z1
+        t12 = plan["b3_om12"] * z1 * z2
+        t02 = plan["b3_om02"] * z0 * z2
+        t012 = plan["b3_om012"] * z0 * z1 * z2
+        zm1_3 = z0 + z1 + z2 + t01 + t02 + t12 + t012
+        phi_val += float(_np.sum(mw3 * _np.log1p(zm1_3)))
+        if compute_grad and grad_np is not None:
+            inv_z3 = 1.0 / (1.0 + zm1_3)
+            th0 = (z0 + t01 + t02 + t012) * inv_z3
+            th1 = (z1 + t01 + t12 + t012) * inv_z3
+            th2 = (z2 + t02 + t12 + t012) * inv_z3
+            m0, m1, m2 = plan["b3_m0"], plan["b3_m1"], plan["b3_m2"]
+            if len(plan["b3_c0_v"]) > 0:
+                grad_np += _np.bincount(plan["b3_c0_v"], weights=(mw3 * th0)[m0], minlength=n_c)
+            if len(plan["b3_c1_v"]) > 0:
+                grad_np += _np.bincount(plan["b3_c1_v"], weights=(mw3 * th1)[m1], minlength=n_c)
+            if len(plan["b3_c2_v"]) > 0:
+                grad_np += _np.bincount(plan["b3_c2_v"], weights=(mw3 * th2)[m2], minlength=n_c)
+            if compute_hess and hess_flat is not None:
+                nn = n_c * n_c
+                if len(plan["b3_h00"]) > 0:
+                    hess_flat += _np.bincount(plan["b3_h00"], weights=(mw3 * th0 * (1.0 - th0))[m0], minlength=nn)
+                if len(plan["b3_h11"]) > 0:
+                    hess_flat += _np.bincount(plan["b3_h11"], weights=(mw3 * th1 * (1.0 - th1))[m1], minlength=nn)
+                if len(plan["b3_h22"]) > 0:
+                    hess_flat += _np.bincount(plan["b3_h22"], weights=(mw3 * th2 * (1.0 - th2))[m2], minlength=nn)
+                if len(plan["b3_h01"]) > 0:
+                    w01 = (mw3 * ((t01 + t012) * inv_z3 - th0 * th1))[plan["b3_m01"]]
+                    hess_flat += _np.bincount(plan["b3_h01"], weights=w01, minlength=nn)
+                    hess_flat += _np.bincount(plan["b3_h10"], weights=w01, minlength=nn)
+                if len(plan["b3_h02"]) > 0:
+                    w02 = (mw3 * ((t02 + t012) * inv_z3 - th0 * th2))[plan["b3_m02"]]
+                    hess_flat += _np.bincount(plan["b3_h02"], weights=w02, minlength=nn)
+                    hess_flat += _np.bincount(plan["b3_h20"], weights=w02, minlength=nn)
+                if len(plan["b3_h12"]) > 0:
+                    w12 = (mw3 * ((t12 + t012) * inv_z3 - th1 * th2))[plan["b3_m12"]]
+                    hess_flat += _np.bincount(plan["b3_h12"], weights=w12, minlength=nn)
+                    hess_flat += _np.bincount(plan["b3_h21"], weights=w12, minlength=nn)
+
+    return phi_val, grad_np, hess_flat, f_c.tolist()

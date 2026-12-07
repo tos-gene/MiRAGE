@@ -144,11 +144,11 @@ class TestMirageV1240Comprehensive(unittest.TestCase):
     """Full verification of MiRAGE v1.24.0 scientific originality, statistical rigor, and modular architecture."""
 
     def test_01_version_schema_preset_and_sidecar_v1_24_0(self) -> None:
-        self.assertEqual(MODEL_VERSION, "1.24.0")
-        self.assertEqual(CODE_PROVENANCE_VERSION, "MiRAGE-1.24.0")
+        self.assertEqual(MODEL_VERSION, "1.24.1")
+        self.assertEqual(CODE_PROVENANCE_VERSION, "MiRAGE-1.24.1")
         self.assertEqual(ANALYSIS_STATE_SCHEMA_VERSION, 31)
-        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_24_0")
-        p_opts = resolve_preset_options("paper_benchmark_v1_24_0")
+        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_24_1")
+        p_opts = resolve_preset_options("paper_benchmark_v1_24_1")
         self.assertEqual(p_opts["stoichiometryMode"], "fixed_canonical")
         self.assertEqual(p_opts["localAccessibilityMode"], "off")
         self.assertEqual(float(p_opts["nonconservedSeedSpongeFraction"]), 0.25)
@@ -156,7 +156,7 @@ class TestMirageV1240Comprehensive(unittest.TestCase):
 
         sc_p = default_sidecar_npz_path()
         self.assertTrue(sc_p.is_file())
-        self.assertEqual(sc_p.name, "mirage_biophysical_atlas_v1_24_0.npz")
+        self.assertEqual(sc_p.name, "mirage_biophysical_atlas_v1_24_1.npz")
         raw_arrays = load_npz_arrays_dual_backend(sc_p)
         self.assertIn("site_type_orth_names", raw_arrays)
         self.assertIn("site_type_orth_slope", raw_arrays)
@@ -611,7 +611,7 @@ class TestMirageV1240Comprehensive(unittest.TestCase):
     def test_06_six_module_domain_decomposition_monkeypatch_quick_cli_and_csp(self) -> None:
         # 1) Verify >50% reduction of `server/analysis.py` (`42,937 -> <21,000` lines) across 6 domain modules
         an_lines = len((REPO_ROOT / "server" / "analysis.py").read_text(encoding="utf-8").splitlines())
-        self.assertLess(an_lines, 21000)
+        self.assertLess(an_lines, 3000)
 
         from mirage_core import (
             ago2_ip_and_funnel,
@@ -635,7 +635,7 @@ class TestMirageV1240Comprehensive(unittest.TestCase):
         # 3) Verify live monkeypatch transparency across all 6 extracted modules
         with mock.patch.object(analysis_mod, "HAS_NUMPY", False):
             for mod_m in (isoform_bounds, ago2_ip_and_funnel, dose_series, mediation_pathway, reverse_engine, isomir_and_stoichiometry):
-                self.assertFalse(mod_m._sa.HAS_NUMPY)
+                self.assertFalse(mod_m._ec.HAS_NUMPY)
 
         # 4) Verify `mirage benchmark --quick` CLI executes all 5 mechanistic pillars cleanly
         real_db_cand = REPO_ROOT.parent / "data" / "reference.sqlite"
@@ -652,13 +652,15 @@ class TestMirageV1240Comprehensive(unittest.TestCase):
                 self.assertTrue(q_doc["allPillarsPassed"])
             else:
                 self.assertIn(rc_q, (0, 1, 2))
-            self.assertEqual(q_doc["modelVersion"], "1.24.0")
+            self.assertEqual(q_doc["modelVersion"], "1.24.1")
             self.assertEqual(len(q_doc["pillars"]), 5)
             p5 = next(p for p in q_doc["pillars"] if p["showcaseId"] == "biophysical_stage1_invariants_and_arm4_orthogonality")
             self.assertTrue(p5["passed"])
 
-        # 5) Verify strict zero inline CSS (`style=` / `.style.`) across Web UI & synced wheel resources
+        # 5) Verify strict zero inline CSS (`style=` / `.style.`) across Web UI (& wheel resources if present)
         for root_pub in (REPO_ROOT / "public", REPO_ROOT / "mirage_core" / "_resources" / "public"):
+            if not root_pub.is_dir():
+                continue
             idx_txt = (root_pub / "index.html").read_text(encoding="utf-8")
             js_txt = (root_pub / "app.js").read_text(encoding="utf-8")
             self.assertNotIn("style=", idx_txt)

@@ -1,64 +1,14 @@
 """Multi-dose Mimic/Inhibitor curves, Emergent CVaR Specificity Index S_lambda(c) & NLME empirical dose calibration."""
 from __future__ import annotations
 
-import base64
-from collections import Counter, deque
-from collections.abc import Iterator
-import contextlib
+from collections import Counter
 import csv
-from dataclasses import dataclass
-from datetime import datetime, timezone
-import gzip
 import hashlib
-import heapq
-import inspect
 import io
-import itertools
-import json
 import math
-import os
 from pathlib import Path
-import random
-import re
-import sqlite3
-import sys
-import threading
 from typing import Any
 import uuid
-from zipfile import BadZipFile, ZipFile
-import zlib
-
-
-_BOOT_DEFAULTS: dict[str, Any] = {
-    "DEFAULT_ACTIVE_MIRNA_FRACTION": 0.5,
-    "DEFAULT_AGO2_IP_REPLICATE_AGGREGATION_MODE": "biological_replicates",
-    "DEFAULT_CLOSE_SITE_INTERACTION_MODE": "none",
-    "DEFAULT_CONTINUOUS_SURVIVAL_FORMULA": "additive_log_efficacy",
-    "DEFAULT_COUPLED_KINETIC_CALIBRATION_MODE": "baseline_calibrated",
-    "MAX_EXACT_ISOFORM_LFP_AMBIGUOUS_SITES": 8,
-}
-
-
-class _ServerAnalysisLazyProxy:
-    __slots__ = ()
-
-    def __getattr__(self, name: str) -> Any:
-        mod = sys.modules.get("server.analysis")
-        if mod is not None and hasattr(mod, name):
-            return getattr(mod, name)
-        if name in _BOOT_DEFAULTS:
-            return _BOOT_DEFAULTS[name]
-        if mod is None:
-            import server.analysis as mod  # type: ignore
-        return getattr(mod, name)
-
-
-_sa: Any = _ServerAnalysisLazyProxy()
-
-
-def _bind_server_analysis_module(mod: Any) -> None:
-    global _sa
-    _sa = mod
 
 __all__ = [
     '_REPLICATE_NA_TOKENS',
@@ -111,16 +61,16 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
     """Simulate a 5-point exogenous Mimic pool-weight-share curve (5%..50%) using the exact same model as single-run perturbation."""
     job_id = str(payload.get("jobId") or "").strip()
     raw_mirna = str(payload.get("mirna") or "").strip()
-    perturb_family = _sa.parse_bool_flag(payload.get("perturbFamily"), default=False)
+    perturb_family = _ec.parse_bool_flag(payload.get("perturbFamily"), default=False)
     if not job_id or not raw_mirna:
         raise ValueError("jobId and mirna are required.")
     option_run_id = uuid.uuid4().hex[:10]
 
-    state = _sa.load_analysis_state(results_root, job_id)
-    with _sa._open_pinned_reference_snapshot(db_path) as (conn, _pinned_bundle, pinned_db_hash):
-        _sa._check_state_with_pinned_conn(state, db_path, conn, pinned_db_hash)
+    state = _ec.load_analysis_state(results_root, job_id)
+    with _ec._open_pinned_reference_snapshot(db_path) as (conn, _pinned_bundle, pinned_db_hash):
+        _ec._check_state_with_pinned_conn(state, db_path, conn, pinned_db_hash)
 
-        ctx_dr = _sa.resolve_step2_execution_context(conn, state, payload)
+        ctx_dr = _ec.resolve_step2_execution_context(conn, state, payload)
         eff_cfg_dr = ctx_dr["eff_cfg"]
         eff_hash_dr = str(ctx_dr["eff_hash"])
         saved_hash_dr = str(ctx_dr["saved_hash"])
@@ -157,14 +107,14 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
         )
         dr_utr_meta: dict[str, dict[str, Any]] = {}
         if raw_dr_utr_seqs is not None and (not isinstance(raw_dr_utr_seqs, str) or raw_dr_utr_seqs.strip()):
-            parsed_dr_utr = _sa.parse_utr_sequences_payload(raw_dr_utr_seqs)
+            parsed_dr_utr = _ec.parse_utr_sequences_payload(raw_dr_utr_seqs)
             if parsed_dr_utr:
-                _, utr_isoform_profiles, dr_utr_meta = _sa.consolidate_gene_utr_sequence_isoforms(
+                _, utr_isoform_profiles, dr_utr_meta = _ec.consolidate_gene_utr_sequence_isoforms(
                     parsed_dr_utr,
                     utr_isoform_profiles=utr_isoform_profiles,
                     gene_isoform_ratios=gene_isoform_ratios,
                 )
-                _sa._annotate_verified_db_sites_on_utr_profiles(conn, _pinned_bundle, utr_isoform_profiles, dr_utr_meta)
+                _ec._annotate_verified_db_sites_on_utr_profiles(conn, _pinned_bundle, utr_isoform_profiles, dr_utr_meta)
                 needs_recomp_dr = True
         elif isinstance(state.get("utrConsolidationMeta"), dict) and state["utrConsolidationMeta"]:
             dr_utr_meta = {
@@ -172,14 +122,14 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
                 for gk_m, gv_m in state["utrConsolidationMeta"].items()
                 if isinstance(gv_m, dict)
             }
-        _sa.validate_site_affinity_overrides_against_utr_profiles(site_affinity_overrides, utr_isoform_profiles, dr_utr_meta)
+        _ec.validate_site_affinity_overrides_against_utr_profiles(site_affinity_overrides, utr_isoform_profiles, dr_utr_meta)
         rank_coupling_beta = float(ctx_dr["rank_coupling_beta"])
         repression_strength = float(ctx_dr["repression_strength"])
         active_fraction = float(ctx_dr["active_mirna_fraction"])
         exec_seed_dr = int(ctx_dr["seed"])
         baseline_tpm = {str(k): float(v) for k, v in (state.get("baselineTpm") or state.get("dataA") or {}).items()}
         if needs_recomp_dr:
-            recomp_dr = _sa.recompute_baseline_data_a_for_effective_config(
+            recomp_dr = _ec.recompute_baseline_data_a_for_effective_config(
                 conn,
                 state,
                 eff_cfg_dr,
@@ -230,17 +180,17 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
                 "が指定されたため、基準状態 Data A も同一設定で再評価しました。"
             )
 
-        canonical = _sa.canonical_from_payload(conn, raw_mirna)
-        families, family_members = _sa.seed_family_members_for_mirna(conn, canonical)
+        canonical = _ec.canonical_from_payload(conn, raw_mirna)
+        families, family_members = _ec.seed_family_members_for_mirna(conn, canonical)
         perturbed_members = family_members if perturb_family else [canonical]
         expressed_bg_genes = {g for g, v in baseline_tpm.items() if float(v) > 0}
-        cov_map = _sa.classify_mirna_db_coverage(conn, perturbed_members, expressed_bg_genes)
+        cov_map = _ec.classify_mirna_db_coverage(conn, perturbed_members, expressed_bg_genes)
         db_pred_count = max((int(v["db_target_count"]) for v in cov_map.values()), default=0)
 
         gene_ranks = {g: idx + 1 for idx, g in enumerate(sorted(baseline_tpm, key=lambda k: (-baseline_tpm[k], k)))}
         direct_targets: set[str] = set()
         for pm in perturbed_members:
-            for c in _sa.load_candidates(
+            for c in _ec.load_candidates(
                 conn,
                 pm,
                 gene_ranks,
@@ -280,15 +230,15 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
         )
 
         direct_panel_sha = hashlib.sha256("\n".join(sorted(direct_targets)).encode()).hexdigest()
-        is_cont_dr = eff_mm_dr in _sa.CONTINUOUS_MATCHING_MODES
+        is_cont_dr = eff_mm_dr in _ec.CONTINUOUS_MATCHING_MODES
         precomp_dr_mrna = (
-            _sa.build_mrna_profile_from_weights(baseline_tpm, eff_nmrna_dr, seed=exec_seed_dr, include_molecule_stream=(not is_cont_dr))
+            _ec.build_mrna_profile_from_weights(baseline_tpm, eff_nmrna_dr, seed=exec_seed_dr, include_molecule_stream=(not is_cont_dr))
             if baseline_tpm is not None
-            else _sa.load_mrna_profile(conn, int(state["profileId"]), eff_nmrna_dr, seed=exec_seed_dr, include_molecule_stream=(not is_cont_dr))
+            else _ec.load_mrna_profile(conn, int(state["profileId"]), eff_nmrna_dr, seed=exec_seed_dr, include_molecule_stream=(not is_cont_dr))
         )
 
         for occ in doses:
-            _sa.check_cooperative_cancel()
+            _ec.check_cooperative_cancel()
             inh_mech = str(payload.get("inhibitorMechanism") or "lna_steric_block").strip().lower()
             if is_inhibitor_dr:
                 if inh_mech == "degradation":
@@ -303,14 +253,14 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
                     inh_acc_fracs = {pm_inh: max(0.0, 1.0 - occ) for pm_inh in (family_members or perturbed_members)}
                 _fallback = False
             else:
-                variant_weights, _fallback = _sa.build_exogenous_pool_share_weights(
+                variant_weights, _fallback = _ec.build_exogenous_pool_share_weights(
                     base_weights,
                     perturbed_members,
                     canonical,
                     occ,
                 )
                 inh_acc_fracs = None
-            sim = _sa.simulate_expression_profile(
+            sim = _ec.simulate_expression_profile(
                 conn,
                 profile_id=int(state["profileId"]),
                 input_type=str(state["inputType"]),
@@ -344,13 +294,13 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
                 masked_target_mirnas=masked_target_mirnas,
                 masked_site_keys=masked_site_keys,
                 physical_site_affinity_overrides=site_affinity_overrides,
-                apo_ago2_turnover_ratio=float(ctx_dr.get("apo_ago2_turnover_ratio", _sa.DEFAULT_APO_AGO2_TURNOVER_RATIO)),
+                apo_ago2_turnover_ratio=float(ctx_dr.get("apo_ago2_turnover_ratio", _ec.DEFAULT_APO_AGO2_TURNOVER_RATIO)),
                 cds_decoy_demand_fraction=float(ctx_dr.get("cds_decoy_demand_fraction", 0.0)),
                 nonconserved_seed_sponge_fraction=float(ctx_dr.get("nonconserved_seed_sponge_fraction", 0.0)),
                 precomputed_mrna_profile_and_ranks=precomp_dr_mrna,
                 tissue_code=str(state.get("tissue") or "") or None,
             )
-            rows_b, c15, c20, _ = _sa.apply_correction_for_data_b(
+            rows_b, c15, c20, _ = _ec.apply_correction_for_data_b(
                 sim["expression_rows"],
                 correction_r,
                 data_a,
@@ -442,7 +392,7 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
                 raw_cv = r_cv["log2_fold_change"]
                 if not isinstance(raw_cv, (int, float)) or not math.isfinite(float(raw_cv)):
                     continue
-                cal_cv = _sa.calibrate_perturbation_log2fc(
+                cal_cv = _ec.calibrate_perturbation_log2fc(
                     float(raw_cv),
                     is_direct_target=(gs_cv in direct_targets),
                     calibration_mode=cal_mode_dr,
@@ -590,7 +540,7 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
             if ec50_cal > 0.0:
                 n_3s_dr = max(3, int(dose_cal_audit.get("threeStageSupportedUniqueDoseCount") or 4))
                 df_cal_dr = max(1, n_3s_dr - 2)
-                t_mult_dr = _sa._student_t_crit_975(df_cal_dr) * math.sqrt(1.0 + 1.0 / float(n_3s_dr))
+                t_mult_dr = _ec._student_t_crit_975(df_cal_dr) * math.sqrt(1.0 + 1.0 / float(n_3s_dr))
                 # S-04: Propagate Stage-2/3 RNA-to-share concordance MAE (`maeLog2Drop`) into inverse share band
                 mc_aud_dr = dose_cal_audit.get("modelCurveConcordance") if isinstance(dose_cal_audit.get("modelCurveConcordance"), dict) else {}
                 rna_mae_dr = float(mc_aud_dr.get("maeLog2Drop") or mc_aud_dr.get("meanAbsErrorLog2Drop") or 0.0)
@@ -817,8 +767,8 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
             )
         )
         scope_tag = "_family" if perturb_family else ""
-        filename = f"dose_response_{_sa.safe_slug(canonical)}{scope_tag}_{option_run_id}.csv"
-        provenance_obj, prov_filename = _sa.build_option_provenance(
+        filename = f"dose_response_{_ec.safe_slug(canonical)}{scope_tag}_{option_run_id}.csv"
+        provenance_obj, prov_filename = _ec.build_option_provenance(
             db_path,
             results_root,
             state,
@@ -850,7 +800,7 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
             validation_maturity_tier=val_tier_dr,
             overridden_config_fields=overridden_fields_dr,
         )
-    _sa.write_csv(
+    _ec.write_csv(
         results_root / job_id / filename,
         [
             "occupancy",
@@ -937,7 +887,7 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
         "recommendationStatus": recommendation_status,
         "recommendationReason": recommendation_reason,
         "recommendedSweetSpot": best_row,
-        "emergentSpecificitySummary": _sa.compute_emergent_specificity_sweet_spot(
+        "emergentSpecificitySummary": _ec.compute_emergent_specificity_sweet_spot(
             curve_rows,
             nlme_hill_params=fitted_dose_map,
             donor_log_ec50_sd=(
@@ -971,7 +921,7 @@ def _parse_isoform_ratio_dict(raw_iso_ratios: Any) -> dict[str, float] | None:
         raise ValueError("geneIsoformRatios must be an object mapping Gene_Symbol to [0.0, 1.0].")
     parsed: dict[str, float] = {}
     for gk, gv in raw_iso_ratios.items():
-        gnorm = _sa.normalize_gene_symbol(str(gk))
+        gnorm = _ec.normalize_gene_symbol(str(gk))
         if not gnorm:
             continue
         rval = float(gv)
@@ -983,7 +933,7 @@ def _parse_isoform_ratio_dict(raw_iso_ratios: Any) -> dict[str, float] | None:
 
 def _parse_observed_effect_table(text: str) -> tuple[dict[str, float], dict[str, float], dict[str, Any]]:
     """Parse a differential expression summary table containing Gene_Symbol, log2FoldChange, and optional lfcSE/SE."""
-    dialect = _sa.sniff_dialect(text)
+    dialect = _ec.sniff_dialect(text)
     reader = csv.reader(io.StringIO(text), dialect=dialect)
     rows = [r for r in reader if r and any(cell.strip() for cell in r)]
     if len(rows) < 2:
@@ -1013,15 +963,15 @@ def _parse_observed_effect_table(text: str) -> tuple[dict[str, float], dict[str,
     for raw_r in rows[1:]:
         if len(raw_r) <= max(gene_idx, lfc_idx):
             continue
-        gsym = _sa.normalize_gene_symbol(raw_r[gene_idx])
+        gsym = _ec.normalize_gene_symbol(raw_r[gene_idx])
         if not gsym:
             continue
-        lval = _sa.parse_signed_float(raw_r[lfc_idx])
+        lval = _ec.parse_signed_float(raw_r[lfc_idx])
         if lval is None or not math.isfinite(lval):
             continue
         lfc_map[gsym] = float(lval)
         if se_idx is not None and len(raw_r) > se_idx:
-            sval = _sa.parse_float(raw_r[se_idx])
+            sval = _ec.parse_float(raw_r[se_idx])
             if sval is not None and sval > 0.0 and math.isfinite(sval):
                 se_map[gsym] = float(sval)
     prov = {
@@ -1061,7 +1011,7 @@ def _parse_replicate_matrix_and_design(
       - `batch` / `block` / `lane`: technical measurement batch
     Also preserves empty/`NA` cells as unmeasured (missing) rather than imputing `0.0`, while rejecting negative/non-finite values.
     """
-    dialect = _sa.sniff_dialect(matrix_text)
+    dialect = _ec.sniff_dialect(matrix_text)
     rows = [r for r in csv.reader(io.StringIO(matrix_text), dialect) if any(c.strip() for c in r)]
     if len(rows) < 2 or len(rows[0]) < 3:
         raise ValueError(
@@ -1080,7 +1030,7 @@ def _parse_replicate_matrix_and_design(
     sample_col_names = {cname for _ci, cname in sample_cols}
     design_map: dict[str, tuple[str, str, str, str]] = {}
     if design_text.strip():
-        d_dial = _sa.sniff_dialect(design_text)
+        d_dial = _ec.sniff_dialect(design_text)
         d_rows = [r for r in csv.reader(io.StringIO(design_text), d_dial) if any(c.strip() for c in r)]
         has_d_hdr = bool(
             d_rows and d_rows[0][0].strip().lower() in {"sample", "sample_id", "column", "name", "measurement", "measurement_id"}
@@ -1208,13 +1158,13 @@ def _parse_replicate_matrix_and_design(
         raw_gene_cell = row[0].strip()
         if not raw_gene_cell:
             continue
-        gn = _sa.normalize_gene_symbol(raw_gene_cell)
+        gn = _ec.normalize_gene_symbol(raw_gene_cell)
         if not gn:
             unmapped_gene_rows += 1
             continue
         scale_div = 1.0
         if len_col_idx is not None:
-            lv = _sa.parse_float(row[len_col_idx] if len(row) > len_col_idx else "")
+            lv = _ec.parse_float(row[len_col_idx] if len(row) > len_col_idx else "")
             if lv is None or not math.isfinite(lv) or lv <= 0:
                 continue
             scale_div = lv / 1000.0
@@ -1223,7 +1173,7 @@ def _parse_replicate_matrix_and_design(
             if cell_c.lower() in _REPLICATE_NA_TOKENS:
                 missing_ctrl_genes[i_c].add(gn)
                 continue
-            vv = _sa.parse_float(cell_c)
+            vv = _ec.parse_float(cell_c)
             if vv is None or not math.isfinite(vv) or vv < 0:
                 raise ValueError(f"Invalid expression value {cell_c!r} on line {r_idx}, column {ci + 1}.")
             ctrl_reps[i_c][gn] = ctrl_reps[i_c].get(gn, 0.0) + (vv / scale_div)
@@ -1232,7 +1182,7 @@ def _parse_replicate_matrix_and_design(
             if cell_t.lower() in _REPLICATE_NA_TOKENS:
                 missing_trt_genes[i_t].add(gn)
                 continue
-            vv = _sa.parse_float(cell_t)
+            vv = _ec.parse_float(cell_t)
             if vv is None or not math.isfinite(vv) or vv < 0:
                 raise ValueError(f"Invalid expression value {cell_t!r} on line {r_idx}, column {ti + 1}.")
             trt_reps[i_t][gn] = trt_reps[i_t].get(gn, 0.0) + (vv / scale_div)
@@ -1947,7 +1897,7 @@ def evaluate_multistage_dose_calibration_series(
             )
 
     def _stage_monotone(xs: list[float], ys: list[float]) -> dict[str, Any]:
-        sp = _sa._spearman_corr_pure(xs, ys) if len(xs) >= 3 else None
+        sp = _ec._spearman_corr_pure(xs, ys) if len(xs) >= 3 else None
         mono = all(ys[i + 1] >= ys[i] - 1e-6 for i in range(len(ys) - 1))
         return {
             "status": "evaluated",
@@ -2195,7 +2145,7 @@ def evaluate_multistage_dose_calibration_series(
                 _interp_model_drop(s_lo + (s_hi - s_lo) * (idx_d / max(1, len(p_dose_rna) - 1)))
                 for idx_d in range(len(p_dose_rna))
             ]
-        sp_mod = _sa._spearman_corr_pure(mod_y_at_emp_sh, emp_y_seq)
+        sp_mod = _ec._spearman_corr_pure(mod_y_at_emp_sh, emp_y_seq)
         same_dir = bool(
             (m_net_slope > 1e-6 and emp_net_slope > 1e-6)
             or (m_net_slope < -1e-6 and emp_net_slope < -1e-6)
@@ -2366,7 +2316,7 @@ def evaluate_multistage_dose_calibration_series(
                     0.05 * 0.05,
                     between_dose_curve_var + (within_unit_var / float(max(1, len(ho_grp_f)))),
                 )
-                t_crit_tr = _sa._student_t_crit_975(df_tr_f)
+                t_crit_tr = _ec._student_t_crit_975(df_tr_f)
                 _t95_tbl = {
                     1: 6.3137515,
                     2: 2.9199856,
@@ -2889,7 +2839,7 @@ def evaluate_multistage_dose_calibration_series(
         ]
         blup_fit_rows = blup_stage1_rows if blup_stage1_rows else val_rows_donor_eval
         if ec_ref > 0.0 and blup_fit_rows:
-            blup_by_donor = _sa.fit_donor_log_ec50_blup(
+            blup_by_donor = _ec.fit_donor_log_ec50_blup(
                 blup_fit_rows,
                 s0_pct=s0_pct,
                 s_max_pct=sm_ref,
@@ -2920,7 +2870,7 @@ def evaluate_multistage_dose_calibration_series(
                 d_nm_map: dict[str, float | None] = {}
                 finite_d_nms: list[float] = []
                 for dk_m, b_rec in sorted(blup_by_donor.items()):
-                    c_dm = _sa.invert_donor_nlme_dose_nm(
+                    c_dm = _ec.invert_donor_nlme_dose_nm(
                         t_sh,
                         s0_pct=s0_pct,
                         donor_s_max_pct=float(b_rec.get("donorSMaxPct", sm_ref)),
@@ -2972,13 +2922,13 @@ def evaluate_multistage_dose_calibration_series(
         # S-07: De-deadlocked LODO CV filtered strictly to `dose_three_stage`, with de-duplicated between/within
         # variance, 2-parameter `(Smax, EC50)` Fisher-information covariance, Welch-Satterthwaite `df`, and physical
         # `(s0_pct, sm)` inversion (eliminating the `train_doses[-1]` self-deadlock on balanced designs!).
-        new_donor_single_ok, leave_one_donor_out_audit = _sa.evaluate_de_deadlocked_lodo_cv(
+        new_donor_single_ok, leave_one_donor_out_audit = _ec.evaluate_de_deadlocked_lodo_cv(
             donor_cv_rows,
             three_stage_doses={float(x_d["doseNm"]) for x_d in dose_three_stage if x_d.get("doseNm") is not None},
             s0_pct=s0_pct,
             inv_criteria=inv_criteria,
             fit_langmuir_fn=_fit_langmuir_rows,
-            student_t_crit_fn=_sa._student_t_crit_975,
+            student_t_crit_fn=_ec._student_t_crit_975,
         )
         new_donor_status_reason = (
             "validated_across_heldout_donors"
@@ -3087,3 +3037,6 @@ def evaluate_multistage_dose_calibration_series(
         "fittedParameters": fitted_params_out,
         "heldOutValidation": heldout_audit,
     }
+
+
+from mirage_core import engine_core as _ec  # noqa: E402

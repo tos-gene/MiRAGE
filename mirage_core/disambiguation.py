@@ -117,6 +117,8 @@ def compute_zero_site_blind_spot_summary(
 
         if scored_ago2_effect > 1e-4 or prim_ago2_raw > 1e-4:
             annotation_scope_counts[annot_scope] = annotation_scope_counts.get(annot_scope, 0) + 1
+            eta_opt = _finite_float_or_none(row.get("fractional_derepression_eta"))
+            zhij_opt = _finite_float_or_none(row.get("competition_hijack_z_score"))
             cand_rec = {
                 "geneSymbol": gs,
                 "scoredEffectLog2FC": round(scored_ago2_effect, 6),
@@ -125,6 +127,8 @@ def compute_zero_site_blind_spot_summary(
                 "predictedPrimaryAgo2CalibratedLog2FC": round(prim_ago2_cal, 6),
                 "predictedPrimaryAgo2RawLog2FC": round(prim_ago2_raw, 6),
                 "predictedTfCascadeLog2FC": round(tf_cal, 6),
+                "fractionalDerepressionEta": round(eta_opt, 6) if eta_opt is not None else 0.0,
+                "competitionHijackZScore": round(zhij_opt, 4) if zhij_opt is not None else 0.0,
                 "staticTargetScanPrediction": 0.0,
                 "mechanismClass": mech,
                 "directSiteAnnotationScope": annot_scope,
@@ -133,6 +137,10 @@ def compute_zero_site_blind_spot_summary(
 
     ago2_derep_rows.sort(key=lambda item: (-item[0], -item[1], str(item[2]["geneSymbol"])))
     top_cands = [item[2] for item in ago2_derep_rows[:20]]
+    eta_sorted = sorted(
+        (item[2] for item in ago2_derep_rows),
+        key=lambda c: (-float(c.get("fractionalDerepressionEta", 0.0)), -float(c["scoredEffectLog2FC"]), str(c["geneSymbol"])),
+    )
     return {
         "primaryScoringEffectColumn": eff_col_name,
         "targetScanPredictedZeroForAllCandidates": True,
@@ -145,7 +153,10 @@ def compute_zero_site_blind_spot_summary(
         "secondaryTfCascadeUp1_5xExcludedCount": tf_excluded_up_15x_cnt,
         "directSiteAnnotationScopeCounts": annotation_scope_counts,
         "maxZeroSiteDerepressionLog2FC": round(ago2_derep_rows[0][0], 6) if ago2_derep_rows else 0.0,
+        "maxFractionalDerepressionEta": round(float(eta_sorted[0]["fractionalDerepressionEta"]), 6) if eta_sorted else 0.0,
+        "maxCompetitionHijackZScore": round(max((float(item[2]["competitionHijackZScore"]) for item in ago2_derep_rows), default=0.0), 4),
         "top20BlindSpotCandidates": top_cands,
+        "top20ByFractionalDerepressionEta": eta_sorted[:20],
     }
 
 

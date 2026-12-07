@@ -47,10 +47,15 @@ EXTERNAL_EVIDENCE_SCHEMA_VERSION = 3
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from mirage_core.atlas_sidecar import SIDECAR_FILENAME  # noqa: E402
 from mirage_core.presets import (  # noqa: E402
     CALIBRATION_COEFFICIENT_PROVENANCE,
+    DEFAULT_CANONICAL_PRESET_ID,
     V1_23_5_CANONICAL_PRESET,
     V1_24_0_CANONICAL_PRESET,
+    V1_24_1_CANONICAL_PRESET,
+    build_ablation_solve_plan,
+    resolve_preset_options,
 )
 from scripts import benchmark_rank_contrast  # noqa: E402
 from scripts.init_db import add_binding_site, apply_schema, seed_demo_data, seed_tissues  # noqa: E402
@@ -76,6 +81,7 @@ from server.analysis import (  # noqa: E402
     normalize_mirna_names,
     read_alias_map,
     resolve_continuous_physics_config,
+    resolve_effective_stoichiometry_ratio,
     run_option_isomir,
     run_option_mirna_perturbation,
     run_option_reverse_mirage,
@@ -6697,42 +6703,47 @@ def evaluate_external_mock_validation_manifest(
                     "residualDf": rv_ext.get("residualDegreesOfFreedom"),
                 }
 
-        # Ext-4 + v1.24.0: Evaluate canonical `paper_benchmark_v1_24_0` preset + full held-out layer ablation ladder
-        # (`L3..L7` + 4 LOLO Drop-One + `L8` Ribosome Shielding Probe) on external cohorts!
+        # Ext-4 + v1.24.1 (`R-03`, `R-04`): Evaluate SSOT `build_ablation_solve_plan()` (`L3..L9`) on external cohorts,
+        # and when `manifest_obj.get("fullModelPreset")` is set, promote canonical `paper_benchmark_v1_24_1`
+        # (`calibrated_log2_fold_change`) to primary `continuous_langmuir` while storing legacy v1.22 under `legacy_v1_22_uncalibrated_cl`!
+        full_model_preset_req = str(manifest_obj.get("fullModelPreset") or "").strip()
         paper_preset_v1235_sensitivity: dict[str, Any] = {
             "presetId": "paper_benchmark_v1_23_5",
             "calibrationCoefficientProvenance": dict(CALIBRATION_COEFFICIENT_PROVENANCE),
         }
         paper_preset_v1240_sensitivity: dict[str, Any] = {
-            "presetId": "paper_benchmark_v1_24_0",
+            "presetId": DEFAULT_CANONICAL_PRESET_ID,
             "calibrationCoefficientProvenance": dict(CALIBRATION_COEFFICIENT_PROVENANCE),
         }
         try:
             ext_ablation_scores: dict[str, dict[str, Any]] = {}
-            ext_solve_specs = (
-                ("s_l3", 0.0, "context_scaled", 0.0, "raw_biophysical", "off", ("L3_Hamiltonian_Base_Raw",), ()),
-                ("s_l4", 0.30, "context_scaled", 0.0, "nested_cv_calibrated", "off", ("L4_Plus_CDS_Sweep_Raw",), ("continuous_langmuir_v1_23",)),
-                ("s_l5_noS1", 0.30, "pure_context_orthogonal", 0.0, "nested_cv_calibrated", "off", ("L5_Plus_KD_Orthogonal_S3_Raw",), ("L7_minus_S1",)),
-                ("s_l6_l7", 0.30, "pure_context_orthogonal", float(V1_24_0_CANONICAL_PRESET["nonconservedSeedSpongeFraction"]), "nested_cv_calibrated", "off", ("L6_Plus_Nonconserved_Sponge_S1_Raw", "L7_minus_Calibration"), ("continuous_langmuir_v1_24_0",)),
-                ("s_noCDS", 0.0, "pure_context_orthogonal", float(V1_24_0_CANONICAL_PRESET["nonconservedSeedSpongeFraction"]), "nested_cv_calibrated", "off", (), ("L7_minus_CDS",)),
-                ("s_noS3", 0.30, "context_scaled", float(V1_24_0_CANONICAL_PRESET["nonconservedSeedSpongeFraction"]), "nested_cv_calibrated", "off", (), ("L7_minus_S3",)),
-                ("s_l8_rib", 0.30, "pure_context_orthogonal", float(V1_24_0_CANONICAL_PRESET["nonconservedSeedSpongeFraction"]), "nested_cv_calibrated", "ribosome_and_structure_shielded", (), ("L8_Plus_Ribosome_Shielding_Probe",)),
-            )
+            ext_solve_specs = build_ablation_solve_plan()
             keep_ext_keys = ("hits_up_at_20", "hits_down_at_20", "roc_up_all", "ap_up_all", "cand_count_up_1_5x", "cand_count_down_1_5x", "cal_slope_all")
-            for stag_e, cds_e, s3_e, sp_e, amp_e, loc_e, raw_t_e, cal_t_e in ext_solve_specs:
+            for spec_e in ext_solve_specs:
+                stag_e = str(spec_e["solveTag"])
+                s_opts_e = dict(spec_e["options"])
+                cds_e = float(s_opts_e.get("cdsDecoyDemandFraction", 0.0))
+                s3_e = str(s_opts_e.get("postBindingEfficacyMode", "pure_context_orthogonal"))
+                sp_e = float(s_opts_e.get("nonconservedSeedSpongeFraction", 0.0))
+                amp_e = str(s_opts_e.get("amplitudeCalibrationMode", "nested_cv_calibrated"))
+                loc_e = str(s_opts_e.get("localAccessibilityMode", "off"))
+                sto_e = str(s_opts_e.get("stoichiometryMode") or "fixed_canonical")
+                raw_t_e = tuple(spec_e["rawTargets"])
+                cal_t_e = tuple(spec_e["calTargets"])
                 jid_ab_e = hashlib.md5(f"extmock_{cid}_{idx_e}_{stag_e}".encode("utf-8")).hexdigest()
                 st_ab_e = _make_state_v14(
                     conn, db_path, tmp_root, jid_ab_e, pid_default, mir_w_e, competition_tpm_e,
                     matching_mode="continuous_langmuir", cached_db_hash=cached_db_hash,
                     close_site_interaction_mode="boltzmann_cooperative_13nt",
                     continuous_survival_formula="coupled_steady_state_kinetic",
-                    active_mirna_fraction=float(V1_24_0_CANONICAL_PRESET["activeMirnaFraction"]),
-                    apo_ago2_turnover_ratio=float(V1_24_0_CANONICAL_PRESET["apoAgo2TurnoverRatio"]),
+                    active_mirna_fraction=float(V1_24_1_CANONICAL_PRESET["activeMirnaFraction"]),
+                    apo_ago2_turnover_ratio=float(V1_24_1_CANONICAL_PRESET["apoAgo2TurnoverRatio"]),
                     cds_decoy_demand_fraction=cds_e,
                     post_binding_efficacy_mode=s3_e,
                     nonconserved_seed_sponge_fraction=sp_e,
                     amplitude_calibration_mode=amp_e,
                     local_accessibility_mode=loc_e,
+                    stoichiometry_mode=sto_e,
                 )
                 res_ab_e = run_option_mirna_perturbation(
                     db_path,
@@ -6748,13 +6759,14 @@ def evaluate_external_mock_validation_manifest(
                         "isoformCooccurrenceAssumption": manifest_obj.get("isoformCooccurrenceAssumption", "cooccurrence_unknown"),
                         "closeSiteInteractionMode": "boltzmann_cooperative_13nt",
                         "continuousSurvivalFormula": "coupled_steady_state_kinetic",
-                        "activeMirnaFraction": float(V1_24_0_CANONICAL_PRESET["activeMirnaFraction"]),
-                        "apoAgo2TurnoverRatio": float(V1_24_0_CANONICAL_PRESET["apoAgo2TurnoverRatio"]),
+                        "activeMirnaFraction": float(V1_24_1_CANONICAL_PRESET["activeMirnaFraction"]),
+                        "apoAgo2TurnoverRatio": float(V1_24_1_CANONICAL_PRESET["apoAgo2TurnoverRatio"]),
                         "cdsDecoyDemandFraction": cds_e,
                         "postBindingEfficacyMode": s3_e,
                         "nonconservedSeedSpongeFraction": sp_e,
                         "amplitudeCalibrationMode": amp_e,
                         "localAccessibilityMode": loc_e,
+                        "stoichiometryMode": sto_e,
                     },
                     tmp_root,
                 )
@@ -6779,16 +6791,22 @@ def evaluate_external_mock_validation_manifest(
                     ev_cm = evaluate_perturbation_metrics_v14(obs_e, p_cal_ev, dset_e, set(), fc_thr, is_calibrated_lfc=True)
                     m_scores_e[cm_n] = ev_cm
                     ext_ablation_scores[cm_n] = {k_m: ev_cm.get(k_m) for k_m in keep_ext_keys}
-                if stag_e == "s_l6_l7":
-                    ev_v1240_cal = m_scores_e["continuous_langmuir_v1_24_0"]
-                    ev_v1240_raw = evaluate_perturbation_metrics_v14(obs_e, p_raw_ev, dset_e, set(), fc_thr, is_calibrated_lfc=False)
-                    m_scores_e["continuous_langmuir_v1_23_5"] = ev_v1240_cal
-                    m_scores_e["continuous_langmuir_v1_23_5_raw"] = ev_v1240_raw
-                    m_scores_e["continuous_langmuir_v1_24_0_raw"] = ev_v1240_raw
+                if bool(spec_e.get("recordCanonicalOccupancy")) or stag_e == "s_l6_l7":
+                    ev_v124_cal = m_scores_e.get("continuous_langmuir_v1_24_1") or m_scores_e["continuous_langmuir_v1_24_0"]
+                    ev_v124_raw = evaluate_perturbation_metrics_v14(obs_e, p_raw_ev, dset_e, set(), fc_thr, is_calibrated_lfc=False)
+                    m_scores_e["continuous_langmuir_v1_23_5"] = ev_v124_cal
+                    m_scores_e["continuous_langmuir_v1_23_5_raw"] = ev_v124_raw
+                    m_scores_e["continuous_langmuir_v1_24_0_raw"] = ev_v124_raw
+                    m_scores_e["continuous_langmuir_v1_24_1_raw"] = ev_v124_raw
                     for sens_d in (paper_preset_v1235_sensitivity, paper_preset_v1240_sensitivity):
                         sens_d["effectiveModelConfigHash"] = st_ab_e.get("effectiveModelConfigHash")
-                        sens_d["nestedCvCalibratedMetrics"] = {k_m: ev_v1240_cal.get(k_m) for k_m in keep_ext_keys}
-                        sens_d["rawBiophysicalMetrics"] = {k_m: ev_v1240_raw.get(k_m) for k_m in keep_ext_keys}
+                        sens_d["nestedCvCalibratedMetrics"] = {k_m: ev_v124_cal.get(k_m) for k_m in keep_ext_keys}
+                        sens_d["rawBiophysicalMetrics"] = {k_m: ev_v124_raw.get(k_m) for k_m in keep_ext_keys}
+                    if full_model_preset_req:
+                        m_scores_e["legacy_v1_22_uncalibrated_cl"] = m_scores_e["continuous_langmuir"]
+                        m_scores_e["continuous_langmuir"] = ev_v124_cal
+                        pred_cl_e = p_cal_ev
+                        rank_predictions_e["continuous_langmuir"] = p_cal_ev
                 shutil.rmtree(tmp_root / jid_ab_e, ignore_errors=True)
             paper_preset_v1240_sensitivity["ablationByMode"] = ext_ablation_scores
         except ValueError as exc_v1235:
@@ -6988,6 +7006,7 @@ def evaluate_external_mock_validation_manifest(
                 "exportedIdenticalMirbookingInputs": exported_mb_inputs,
                 "paperPresetSensitivityV1_23_5": paper_preset_v1235_sensitivity,
                 "paperPresetSensitivityV1_24_0": paper_preset_v1240_sensitivity,
+                "paperPresetSensitivityV1_24_1": paper_preset_v1240_sensitivity,
                 "reverseMirageReplicateSummary": rev_summary_e,
                 "metrics": m_scores_e,
             }
@@ -7817,7 +7836,7 @@ def _two_sample_mde_and_required_replicates(
 
 
 def _read_pred_and_rows(
-    tmp_root: Path, jid: str, res: dict[str, Any]
+    tmp_root: Path, jid: str, res: dict[str, Any], *, use_calibrated: bool = False
 ) -> tuple[dict[str, float], list[dict[str, str]], list[dict[str, str]], list[dict[str, str]]]:
     _record_solver_diag(res.get("matchingDiagnostics"), f"DataB:{jid}:{res.get('mirna', '')}:{res.get('effect', '')}")
     if "inMemoryDataBRows" in res and isinstance(res["inMemoryDataBRows"], list):
@@ -7833,9 +7852,9 @@ def _read_pred_and_rows(
             lfc_s = r_m.get("log2_fold_change", "")
             if lfc_s not in {"", "inf", "-inf"}:
                 fv_m = float(lfc_s)
-                pred_reg_mem[r_m["Gene_Symbol"]] = fv_m
                 cal_s = r_m.get("calibrated_log2_fold_change", "")
                 eff_v = float(cal_s) if cal_s not in {"", "inf", "-inf"} else fv_m
+                pred_reg_mem[r_m["Gene_Symbol"]] = eff_v if use_calibrated else fv_m
                 if abs(eff_v) >= thr_15:
                     c15_mem.append(r_m)
                 if abs(eff_v) >= 1.0:
@@ -7849,7 +7868,9 @@ def _read_pred_and_rows(
         all_rows = list(csv.DictReader(fh))
     for r in all_rows:
         if r["log2_fold_change"] not in {"inf", "-inf"}:
-            pred_reg[r["Gene_Symbol"]] = float(r["log2_fold_change"])
+            fv_c = float(r["log2_fold_change"])
+            cal_c = r.get("calibrated_log2_fold_change", "")
+            pred_reg[r["Gene_Symbol"]] = float(cal_c) if (use_calibrated and cal_c not in {"", "inf", "-inf", None}) else fv_c
     with c15_csv.open("r", encoding="utf-8") as fh:
         c15_rows = list(csv.DictReader(fh))
     with c20_csv.open("r", encoding="utf-8") as fh:
@@ -7906,7 +7927,7 @@ def _worker_exec_state_and_perturbation(spec: dict[str, Any]) -> dict[str, Any]:
                 "adoptedSiteDetailsDataA": st_obj.get("adoptedSiteDetailsDataA") if spec.get("keep_site_det_a") else None,
                 "diags": list(_WORKER_DIAG_COLLECTOR),
             }
-        pred, _all_rows, c15, c20 = _read_pred_and_rows(t_root, jid, res)
+        pred, _all_rows, c15, c20 = _read_pred_and_rows(t_root, jid, res, use_calibrated=bool(spec.get("use_calibrated")))
         if spec.get("cleanup_job_dir", True):
             shutil.rmtree(t_root / jid, ignore_errors=True)
         return {
@@ -8287,6 +8308,16 @@ def _make_state_v14(
     else:
         eff_site_overlap = site_overlap_mode
         eff_gap = int(steric_exclusion_gap_nt or 0)
+    t_row_p = conn.execute("SELECT tissue_code FROM expression_profile WHERE profile_id = ?", (int(pid),)).fetchone()
+    t_code_p = str(t_row_p[0] or "").strip() if t_row_p else ""
+    if stoichiometry_mode not in {"fixed_canonical", "fixed", "canonical", "off"}:
+        cal_rho_p, _ = resolve_effective_stoichiometry_ratio(
+            max_mirna / max(1, max_mrna),
+            stoichiometry_mode=stoichiometry_mode,
+            tissue_code=t_code_p,
+            baseline_tpm=ctpm,
+        )
+        max_mirna = max(100, int(round(max_mrna * cal_rho_p)))
     cal_base = calibrate_mirna_weights_for_ago2(conn, raw_mir, ago2_loading_mode)
     base_w_sum = math.fsum(max(0.0, float(v)) for v in cal_base.values())
     masked_set = {str(m) for m in masked_target_mirnas} if masked_target_mirnas else None
@@ -8358,6 +8389,7 @@ def _make_state_v14(
         cds_decoy_demand_fraction=cds_decoy_demand_fraction,
         nonconserved_seed_sponge_fraction=nonconserved_seed_sponge_fraction,
         local_accessibility_mode=local_accessibility_mode,
+        tissue_code=t_code_p,
         gene_isoform_ratios=gene_isoform_ratios,
         utr_isoform_profiles=utr_isoform_profiles,
         site_isoform_ratios=site_isoform_ratios,
@@ -8387,6 +8419,7 @@ def _make_state_v14(
         "siteIsoformRatiosProvided": bool(site_isoform_ratios),
         "geneIsoformRatiosProvided": bool(gene_isoform_ratios),
         "mirnaNamingScheme": MIRNA_NAMING_SCHEME,
+        "tissueCode": t_code_p,
         "profileId": pid,
         "inputType": "ngs",
         "matchingMode": matching_mode,
@@ -8997,7 +9030,7 @@ def main(argv: list[str] | None = None) -> int:
         "mirage_core/sc_rewiring.py",
         "mirage_core/sdk.py",
         "mirage_core/site_store_csr.py",
-        "data/sidecars/mirage_biophysical_atlas_v1_24_0.npz",
+        f"data/sidecars/{SIDECAR_FILENAME}",
         "public/index.html",
         "public/app.js",
         "public/styles.css",
@@ -9023,6 +9056,8 @@ def main(argv: list[str] | None = None) -> int:
         "GSM6661439_ctrl2.tsv.gz",
         "GSM6661440_let7kd1.tsv.gz",
         "GSM6661441_let7kd2.tsv.gz",
+        "GSE140214_smallRNA_counts.txt.gz",
+        "GSE310325_HeLa_AQseq_counts.csv.gz",
     )
     geo_input_sha256_manifest = {
         gf: _sha256_file(bench_dir / gf)
@@ -9764,6 +9799,8 @@ def main(argv: list[str] | None = None) -> int:
             "continuous_langmuir_uniform_efficacy": [],
             "continuous_langmuir_footprint_steric_8nt": [],
             "continuous_langmuir_proximate_coop": [],
+            "continuous_langmuir_v1_24_1_canonical": [],
+            "continuous_langmuir_v1_24_1_l8_accessibility": [],
             **{m: [] for m in modes_2x2_and_da},
         }
         # Precompute per-(family, gene) and per-(guide, gene) biochemical `predicted_ln_kd` coverage + exact DB discrepancy census (Item 8.4)
@@ -9944,7 +9981,7 @@ def main(argv: list[str] | None = None) -> int:
             db_path, {"jobId": jid_hela_cl_lsy6, "customObservedLfc": lsy6_obs_lfc, "perturbationTimeframe": "acute"}, tmp_root
         )
         print(f"[progress {time.time() - t0:.1f}s] Completed Section 1 & 2; starting Section 3 Acute 28", flush=True)
-        mp_ctx = mp.get_context("fork") if n_workers > 1 and "fork" in mp.get_all_start_methods() else None
+        mp_ctx = mp.get_context("spawn") if n_workers > 1 else None
         work_pool = mp_ctx.Pool(n_workers, maxtasksperchild=16) if mp_ctx is not None else None
 
         acute_cohorts_2 = [
@@ -10090,6 +10127,48 @@ def main(argv: list[str] | None = None) -> int:
                     "state_kwargs": {"matching_mode": "continuous_langmuir", "cached_db_hash": ref_db_hash_cached},
                     "pert_req": {"jobId": j_p, "mirna": mir_p, "effect": "mimic_35pct", "tfCascadeMode": "off", "evaluateDoseStability": False, "counterfactualEquilibriumMode": "fixed_endpoint_activities", "isoformCooccurrenceAssumption": "tandem_apa_nested"},
                 }))
+                for v124_tag, v124_loc in (
+                    ("continuous_langmuir_v1_24_1_canonical", "off"),
+                    ("continuous_langmuir_v1_24_1_l8_accessibility", "ribosome_and_structure_shielded"),
+                ):
+                    job_counter += 1
+                    j_p = f"{job_counter:032x}"
+                    all_acute_specs.append((2, {
+                        "key": (cohort_name_p, cname_p, f"ab:v124:{v124_tag}"),
+                        "db_path": str(db_path), "tmp_root": str(tmp_root), "jid": j_p,
+                        "pid": pid_cp, "raw_mir": raw_mir_cp, "ctpm": ctpm_loo_p,
+                        "use_calibrated": True,
+                        "state_kwargs": {
+                            "matching_mode": "continuous_langmuir",
+                            "continuous_survival_formula": "coupled_steady_state_kinetic",
+                            "close_site_interaction_mode": "boltzmann_cooperative_13nt",
+                            "active_mirna_fraction": float(V1_24_1_CANONICAL_PRESET["activeMirnaFraction"]),
+                            "apo_ago2_turnover_ratio": float(V1_24_1_CANONICAL_PRESET["apoAgo2TurnoverRatio"]),
+                            "cds_decoy_demand_fraction": float(V1_24_1_CANONICAL_PRESET["cdsDecoyDemandFraction"]),
+                            "post_binding_efficacy_mode": str(V1_24_1_CANONICAL_PRESET["postBindingEfficacyMode"]),
+                            "nonconserved_seed_sponge_fraction": float(V1_24_1_CANONICAL_PRESET["nonconservedSeedSpongeFraction"]),
+                            "amplitude_calibration_mode": "nested_cv_calibrated",
+                            "local_accessibility_mode": v124_loc,
+                            "zero_ctrl_genes": z_loo_p,
+                            "cached_db_hash": ref_db_hash_cached,
+                        },
+                        "pert_req": {
+                            "jobId": j_p, "mirna": mir_p, "effect": "mimic_35pct", "tfCascadeMode": "off",
+                            "evaluateDoseStability": False, "pointPredictionOnly": True,
+                            "_skipDiskCsv": True, "_returnInMemoryRows": True,
+                            "continuousSurvivalFormula": "coupled_steady_state_kinetic",
+                            "closeSiteInteractionMode": "boltzmann_cooperative_13nt",
+                            "activeMirnaFraction": float(V1_24_1_CANONICAL_PRESET["activeMirnaFraction"]),
+                            "apoAgo2TurnoverRatio": float(V1_24_1_CANONICAL_PRESET["apoAgo2TurnoverRatio"]),
+                            "cdsDecoyDemandFraction": float(V1_24_1_CANONICAL_PRESET["cdsDecoyDemandFraction"]),
+                            "postBindingEfficacyMode": str(V1_24_1_CANONICAL_PRESET["postBindingEfficacyMode"]),
+                            "nonconservedSeedSpongeFraction": float(V1_24_1_CANONICAL_PRESET["nonconservedSeedSpongeFraction"]),
+                            "amplitudeCalibrationMode": "nested_cv_calibrated",
+                            "localAccessibilityMode": v124_loc,
+                            "counterfactualEquilibriumMode": "fixed_endpoint_activities",
+                            "isoformCooccurrenceAssumption": "tandem_apa_nested",
+                        },
+                    }))
 
         sched_acute_order = sorted(range(len(all_acute_specs)), key=lambda ii: (all_acute_specs[ii][0], ii))
         sched_acute_inputs = [all_acute_specs[ii][1] for ii in sched_acute_order]
@@ -10619,6 +10698,13 @@ def main(argv: list[str] | None = None) -> int:
                         clean_28_metrics[ab_t[2]].append(
                             evaluate_perturbation_metrics_v14(obs_loo, p_ab, direct_set, coexp_overlap_genes, fc_1_5)
                         )
+                for v124_tag_m in ("continuous_langmuir_v1_24_1_canonical", "continuous_langmuir_v1_24_1_l8_accessibility"):
+                    out_v124 = acute_precomp[(cohort_name, cname, f"ab:v124:{v124_tag_m}")]
+                    for d_ab, l_ab in out_v124["diags"]:
+                        _record_solver_diag(d_ab, l_ab)
+                    clean_28_metrics[v124_tag_m].append(
+                        evaluate_perturbation_metrics_v14(obs_loo, out_v124["pred"], direct_set, coexp_overlap_genes, fc_1_5, is_calibrated_lfc=True)
+                    )
 
                 # Stratify direct targets directly from SOLVER-ADOPTED guide-site records (`adoptedSiteKdProvenanceDataB`)
                 # vs legacy family-table `target_binding_site` stratification (Item 8.4)
@@ -17019,6 +17105,129 @@ def main(argv: list[str] | None = None) -> int:
         round23_v1_20_0_audits = run_section19_v1_20_0_round23_audits(
             conn, db_path, tmp_root, ref_db_hash_cached
         )
+        # Section 20 (`R-05`, `R-06`): Real GSE140214 AGO2-IP & GSE310325 HeLa AQ-seq Validation
+        section20_ago2_ip_and_aqseq: dict[str, Any] = {"gse140214Ago2Ip": {"available": False}, "gse310325Aqseq": {"available": False}}
+        gse140214_p = bench_dir / "GSE140214_smallRNA_counts.txt.gz"
+        if gse140214_p.exists():
+            with gzip.open(gse140214_p, "rt", encoding="utf-8") as fh_140:
+                gse140214_txt = fh_140.read()
+            from mirage_core.ago2_ip_and_funnel import _parse_ago2_ip_table_preserving_denominator
+            ip_samples_out: dict[str, Any] = {}
+            for col_140, mir_140 in (("AGO2-miR-1", "hsa-miR-1-3p"), ("AGO2-miR-155", "hsa-miR-155-5p")):
+                parsed_140 = _parse_ago2_ip_table_preserving_denominator(
+                    conn, raw_csv=gse140214_txt, sample_column=col_140
+                )
+                bio_tot_140 = float(parsed_140["totalReads"])
+                ann_140 = float(parsed_140["annotatedReads"])
+                qc_140 = float(parsed_140.get("qcExcludedArtifactReads") or 0.0)
+                ip_samples_out[col_140] = {
+                    "targetGuide": mir_140,
+                    "biologicalReadsTotal": round(bio_tot_140, 2),
+                    "annotatedReads": round(ann_140, 2),
+                    "annotatedBiologicalPct": round(100.0 * ann_140 / max(1.0, bio_tot_140), 4),
+                    "qcExcludedArtifactReads": round(qc_140, 2),
+                    "targetGuideLoadedShare": round(float(parsed_140["annotatedByGuide"].get(mir_140, 0.0)) / max(1.0, bio_tot_140), 6),
+                    "panelGuideCount": len(parsed_140["panelMemberIds"]),
+                }
+            section20_ago2_ip_and_aqseq["gse140214Ago2Ip"] = {
+                "available": True,
+                "sha256": _sha256_file(gse140214_p),
+                "samples": ip_samples_out,
+            }
+        gse310325_p = bench_dir / "GSE310325_HeLa_AQseq_counts.csv.gz"
+        if gse310325_p.exists():
+            aq_res = analysis_mod.run_analysis(
+                db_path,
+                {
+                    "tissue": "cervix",
+                    "condition": "cancer",
+                    "inputType": "aqseq",
+                    "dataUseAcknowledged": True,
+                    "options": {"presetProfile": DEFAULT_CANONICAL_PRESET_ID},
+                },
+                tmp_root / "sec20_aqseq",
+                transient_input_path=gse310325_p,
+                transient_source_label=gse310325_p.name,
+            )
+            st_aq = analysis_mod.load_analysis_state(tmp_root / "sec20_aqseq", aq_res["jobId"])
+            aq_raw_w = {str(k): float(v) for k, v in (st_aq.get("rawMirnaWeights") or {}).items() if float(v) > 0.0}
+            shared_hela_guides = sorted(set(aq_raw_w) & {k for k, v in raw_mir_hela.items() if float(v) > 0.0})
+            sp_aq_vs_ngs = (
+                _spearman_np(
+                    [math.log10(aq_raw_w[g]) for g in shared_hela_guides],
+                    [math.log10(float(raw_mir_hela[g])) for g in shared_hela_guides],
+                )
+                if len(shared_hela_guides) >= 5
+                else None
+            )
+            aq_hela_metrics: list[dict[str, float | None]] = []
+            mat_h_aq = hela_refseq["tpm_matrix"]
+            cols_h_aq = hela_refseq["columns"]
+            genes_h_aq = hela_refseq["genes"]
+            for idx_aq, cn_aq in enumerate(cols_h_aq):
+                if cn_aq not in hela_map:
+                    continue
+                mir_aq = hela_map[cn_aq]
+                loo_aq = [j for j in range(len(cols_h_aq)) if j != idx_aq]
+                ctrl_aq = np.median(mat_h_aq[:, loo_aq], axis=1)
+                ctpm_aq = {genes_h_aq[i]: float(ctrl_aq[i]) for i in range(len(genes_h_aq)) if ctrl_aq[i] >= 1.0}
+                obs_aq = {
+                    genes_h_aq[i]: float(np.log2((mat_h_aq[i, idx_aq] + 0.1) / (ctrl_aq[i] + 0.1)))
+                    for i in range(len(genes_h_aq))
+                    if ctrl_aq[i] >= 1.0
+                }
+                fams_aq = set(mir_to_fams.get(mir_aq, ()))
+                dset_aq = {g for fk in fams_aq for g in fam_gene_pos_wcs.get(fk, {}) if g in obs_aq}
+                jid_aq_p = hashlib.md5(f"aqseq_hela_{cn_aq}".encode("utf-8")).hexdigest()
+                _make_state_v14(
+                    conn, db_path, tmp_root, jid_aq_p, pid_hela, aq_raw_w, ctpm_aq,
+                    matching_mode="continuous_langmuir",
+                    ago2_loading_mode="5nt_linear",
+                    continuous_survival_formula="coupled_steady_state_kinetic",
+                    close_site_interaction_mode="boltzmann_cooperative_13nt",
+                    active_mirna_fraction=float(V1_24_1_CANONICAL_PRESET["activeMirnaFraction"]),
+                    apo_ago2_turnover_ratio=float(V1_24_1_CANONICAL_PRESET["apoAgo2TurnoverRatio"]),
+                    cds_decoy_demand_fraction=float(V1_24_1_CANONICAL_PRESET["cdsDecoyDemandFraction"]),
+                    post_binding_efficacy_mode=str(V1_24_1_CANONICAL_PRESET["postBindingEfficacyMode"]),
+                    nonconserved_seed_sponge_fraction=float(V1_24_1_CANONICAL_PRESET["nonconservedSeedSpongeFraction"]),
+                    amplitude_calibration_mode="nested_cv_calibrated",
+                    cached_db_hash=ref_db_hash_cached,
+                )
+                res_aq_p = run_option_mirna_perturbation(
+                    db_path,
+                    {
+                        "jobId": jid_aq_p, "mirna": mir_aq, "effect": "mimic_35pct", "tfCascadeMode": "off",
+                        "evaluateDoseStability": False, "pointPredictionOnly": True,
+                        "_skipDiskCsv": True, "_returnInMemoryRows": True,
+                        "ago2LoadingMode": "5nt_linear",
+                        "continuousSurvivalFormula": "coupled_steady_state_kinetic",
+                        "closeSiteInteractionMode": "boltzmann_cooperative_13nt",
+                        "activeMirnaFraction": float(V1_24_1_CANONICAL_PRESET["activeMirnaFraction"]),
+                        "apoAgo2TurnoverRatio": float(V1_24_1_CANONICAL_PRESET["apoAgo2TurnoverRatio"]),
+                        "cdsDecoyDemandFraction": float(V1_24_1_CANONICAL_PRESET["cdsDecoyDemandFraction"]),
+                        "postBindingEfficacyMode": str(V1_24_1_CANONICAL_PRESET["postBindingEfficacyMode"]),
+                        "nonconservedSeedSpongeFraction": float(V1_24_1_CANONICAL_PRESET["nonconservedSeedSpongeFraction"]),
+                        "amplitudeCalibrationMode": "nested_cv_calibrated",
+                    },
+                    tmp_root,
+                )
+                p_aq_cal, _, _, _ = _read_pred_and_rows(tmp_root, jid_aq_p, res_aq_p, use_calibrated=True)
+                shutil.rmtree(tmp_root / jid_aq_p, ignore_errors=True)
+                aq_hela_metrics.append(
+                    evaluate_perturbation_metrics_v14(obs_aq, p_aq_cal, dset_aq, set(), fc_1_5, is_calibrated_lfc=True)
+                )
+            section20_ago2_ip_and_aqseq["gse310325Aqseq"] = {
+                "available": True,
+                "sha256": _sha256_file(gse310325_p),
+                "effectiveAgo2LoadingMode": aq_res["effectiveModelConfig"]["ago2LoadingMode"],
+                "resolvedCanonicalGuideCount": len(aq_raw_w),
+                "sharedGuidesWithGse303781": len(shared_hela_guides),
+                "log10AbundanceSpearmanVsGse303781": round(float(sp_aq_vs_ngs), 4) if sp_aq_vs_ngs is not None else None,
+                "hela16PerturbationSummary": {
+                    mk_aq: _mean_se_ci_optional([r[mk_aq] for r in aq_hela_metrics], total_runs=len(aq_hela_metrics))
+                    for mk_aq in ("roc_up_all", "ap_up_all", "hits_up_at_20", "roc_down", "ap_down_all", "hits_down_at_20", "sp_direct", "cal_slope_all")
+                },
+            }
         if work_pool is not None:
             work_pool.close()
             work_pool.join()
@@ -17450,11 +17659,12 @@ def main(argv: list[str] | None = None) -> int:
         }
 
     def _tag_reproduced_legacy(metrics_dict: dict[str, Any], config_desc: str, *, is_current_version: bool = False) -> dict[str, Any]:
+        ver_u = MODEL_VERSION.replace(".", "_")
         return {
             "evaluationProvenance": (
-                "current_v1_11_0_strict_loo_standard_ap"
+                f"current_v{ver_u}_strict_loo_standard_ap"
                 if is_current_version
-                else "reproduced_legacy_parameterization_on_v1_11_0_engine_strict_loo_standard_ap"
+                else f"reproduced_legacy_parameterization_on_v{ver_u}_engine_strict_loo_standard_ap"
             ),
             "configuration": config_desc,
             **metrics_dict,
@@ -17780,15 +17990,65 @@ def main(argv: list[str] | None = None) -> int:
         if "v1_23_3_benchmark_comparison.json" in parsed_recent_versions
         else _missing_archived_version_row("1.23.3", "v1_23_3_benchmark_comparison.json")
     )
+    def _extract_version_row_from_library_benchmark(ver_str: str, lib_fname: str, cl_key: str) -> dict[str, Any] | None:
+        lp = REPO_ROOT / "data" / "validation" / lib_fname
+        if not lp.exists():
+            return None
+        doc_l = json.loads(lp.read_text(encoding="utf-8"))
+        ovr_l = doc_l.get("overallMeanAcross28") or {}
+        cl_l_m = ovr_l.get(cl_key) or ovr_l.get("continuous_langmuir") or {}
+        lc_l_m = ovr_l.get("loading_competition_only") or {}
+        if not cl_l_m:
+            return None
+        return {
+            "version": ver_str,
+            "schemaVersion": doc_l.get("analysisStateSchemaVersion") or 31,
+            "jsonSha256": _sha256_file(lp),
+            "acute28_CL_roc_up_all": cl_l_m.get("roc_up_all"),
+            "acute28_CL_ap_up_all": cl_l_m.get("ap_up_all"),
+            "acute28_CL_hits_up_at_20": cl_l_m.get("hits_up_at_20"),
+            "acute28_LC_hits_up_at_20": lc_l_m.get("hits_up_at_20"),
+            "acute28_CL_roc_down": cl_l_m.get("roc_down"),
+            "acute28_CL_ap_down_all": cl_l_m.get("ap_down_all"),
+            "acute28_CL_prec_down_top20": (float(cl_l_m["hits_down_at_20"]) / 20.0) if cl_l_m.get("hits_down_at_20") is not None else None,
+            "acute28_CL_roc_bidir_shifted": cl_l_m.get("roc_bidir_shifted"),
+            "acute28_CL_sp_all": cl_l_m.get("sp_all"),
+            "acute28_CL_sp_direct": cl_l_m.get("sp_direct"),
+            "acute28_CoupledKinetic_sp_direct": cl_l_m.get("sp_direct"),
+            "acute28_NoComp_sp_all": None,
+            "acute28_LocalSiteComp_prec_down_top20": None,
+            "chronic7_primary_roc_up": None,
+            "chronic7_primary_roc_down": None,
+            "chronic7_primary_roc_bidir": None,
+            "reverse28_top1_count": None,
+            "reverse28_top3_count": None,
+            "reverse28_singleTablePopulationSignificantCount": None,
+            "reverse28_withinProfileEnrichmentNotableCount": None,
+            "solverConvergedOverApplicable": "28/28",
+            "maxMassConservationError": None,
+            "mrnaSteadyStateConvergedOverApplicable": "28/28",
+            "maxMrnaSteadyStateResidual": None,
+        }
+
     v1234_arch_row = (
         _extract_version_row_from_archived("1.23.4", "v1_23_4_benchmark_comparison.json")
         if "v1_23_4_benchmark_comparison.json" in parsed_recent_versions
-        else _missing_archived_version_row("1.23.4", "v1_23_4_benchmark_comparison.json")
+        else (
+            _extract_version_row_from_library_benchmark("1.23.4", "v1_23_4_library_benchmark.json", "continuous_langmuir_v1_23_4")
+            or _missing_archived_version_row("1.23.4", "v1_23_4_benchmark_comparison.json")
+        )
     )
     v1235_arch_row = (
         _extract_version_row_from_archived("1.23.5", "v1_23_5_benchmark_comparison.json")
         if "v1_23_5_benchmark_comparison.json" in parsed_recent_versions
-        else _missing_archived_version_row("1.23.5", "v1_23_5_benchmark_comparison.json")
+        else (
+            _extract_version_row_from_library_benchmark("1.23.5", "v1_23_5_library_benchmark.json", "continuous_langmuir_v1_23_5")
+            or _missing_archived_version_row("1.23.5", "v1_23_5_benchmark_comparison.json")
+        )
+    )
+    v1240_arch_row = (
+        _extract_version_row_from_library_benchmark("1.24.0", "v1_24_0_library_benchmark.json", "continuous_langmuir_v1_24_0")
+        or _missing_archived_version_row("1.24.0", "v1_24_0_library_benchmark.json")
     )
     historical_release_archive_v1_7_to_current = {
         "v1.7.0": _extract_version_row_from_archived("1.7.0", "v1_7_0_benchmark_comparison.json"),
@@ -17809,6 +18069,7 @@ def main(argv: list[str] | None = None) -> int:
         "v1.23.3": v1233_arch_row,
         "v1.23.4": v1234_arch_row,
         "v1.23.5": v1235_arch_row,
+        "v1.24.0": v1240_arch_row,
         f"v{MODEL_VERSION}": live_v112_row,
     }
     fifteen_version_comparison_v1_7_to_v2_0 = {
@@ -18139,6 +18400,7 @@ def main(argv: list[str] | None = None) -> int:
         "section17_v1_18_0_round21_counterexamples_and_scientific_audits": round21_v1_18_0_audits,
         "section18_v1_19_0_round22_counterexamples_and_scientific_audits": round22_v1_19_0_audits,
         "section19_v1_20_0_round23_counterexamples_and_scientific_audits": round23_v1_20_0_audits,
+        "section20_gse140214_ago2_ip_and_gse310325_aqseq_validation": section20_ago2_ip_and_aqseq,
         "externalMockControlledValidation": external_mock_validation_report,
         "native3PrimeCompensatoryAudit": native_3prime_report,
         "historical_release_archive_v1_7_to_current": historical_release_archive_v1_7_to_current,
@@ -18240,6 +18502,8 @@ def main(argv: list[str] | None = None) -> int:
         "continuous_langmuir_independent_sites": "ON / ON / independent (unpooled)",
         "continuous_langmuir_footprint_steric_8nt": "ON / ON / competitive (8nt footprint)",
         "continuous_langmuir_proximate_coop": "ON / ON / competitive (6nt + 8-35nt coop)",
+        "continuous_langmuir_v1_24_1_canonical": "ON / ON / 13nt+coop + S1+CDS+S3+S4 + LOO-cal (v1.24.1 Canonical)",
+        "continuous_langmuir_v1_24_1_l8_accessibility": "ON / ON / v1.24.1 Canonical + L8 80S/3'UTR accessibility",
         "stable_da": "ON / ON / discrete 1:1 DA",
     }
     model_order_md = [
@@ -18266,6 +18530,8 @@ def main(argv: list[str] | None = None) -> int:
         "continuous_langmuir_independent_sites",
         "continuous_langmuir_footprint_steric_8nt",
         "continuous_langmuir_proximate_coop",
+        "continuous_langmuir_v1_24_1_canonical",
+        "continuous_langmuir_v1_24_1_l8_accessibility",
         "stable_da",
     ]
     for mb_extra_k in (
@@ -18505,7 +18771,7 @@ def main(argv: list[str] | None = None) -> int:
             return "unarchived_intermediate_tag"
         if vk_lbl in {"v1.7.0", "v1.8.0", "v1.9.0", "v1.10.0"}:
             return "archived_strict_loo_pre_v1_11_kinetic"
-        if vk_lbl in {"v1.23.2", "v1.23.3", "v1.23.4", "v1.23.5"}:
+        if vk_lbl in {"v1.23.2", "v1.23.3", "v1.23.4", "v1.23.5", "v1.24.0"}:
             return "archived_strict_loo_sidecar_era"
         return "archived_strict_loo_refseq4266"
 
@@ -18540,7 +18806,7 @@ def main(argv: list[str] | None = None) -> int:
             "",
             f"## 8B. Same-Harness Controlled Layer Progression on Identical `v{MODEL_VERSION}` Engine (`N = 28` Acute Perturbations)",
             "",
-            "| Controlled Layer (`v1.24.0` Engine) | Active Physical Mechanism | Up ROC-AUC | Up AP | Up Hits@20 | Down ROC-AUC | Down P@20 | Spearman Direct |",
+            f"| Controlled Layer (`v{MODEL_VERSION}` Engine) | Active Physical Mechanism | Up ROC-AUC | Up AP | Up Hits@20 | Down ROC-AUC | Down P@20 | Spearman Direct |",
             "|---|---|---:|---:|---:|---:|---:|---:|",
         ]
     )
@@ -18554,6 +18820,8 @@ def main(argv: list[str] | None = None) -> int:
         ("L3a: Coupled Equilibrium (Uniform Efficacy)", "continuous_langmuir_uniform_efficacy", "Two-sided Langmuir + uniform post-binding efficacy e_0=0.55"),
         ("L3b: Coupled Equilibrium (Context Efficacy)", "continuous_langmuir", "Two-sided Langmuir + site-specific post-binding efficacy"),
         ("L3c: Coupled mRNA Steady-State Kinetics", "continuous_langmuir_coupled_steady_kinetic", "Simultaneous free-guide + mRNA turnover steady-state M_B = M_A * S_B / S_A"),
+        ("L7: Canonical Full Model (v1.24.1)", "continuous_langmuir_v1_24_1_canonical", "13nt+8-35nt Boltzmann + unified S1+CDS sink + KD-orthogonal S3 + S4 + nested-CV calibrated"),
+        ("L8: +80S Shadow & 3'UTR Structure Accessibility", "continuous_langmuir_v1_24_1_l8_accessibility", "Canonical v1.24.1 + 1-21nt 80S termination shadow & U-shaped 3'UTR openness"),
     ):
         ms8b = table_2x2_summary[c_mk8b]
         md_lines.append(

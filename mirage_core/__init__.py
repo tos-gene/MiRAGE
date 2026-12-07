@@ -1,4 +1,4 @@
-"""MiRAGE v1.24.0 Modular Scientific & Systems Core (`mirage_core`).
+"""MiRAGE v1.24.1 Modular Scientific & Systems Core (`mirage_core`).
 
 Provides clean modular access to:
 - `atlas_sidecar`: Zero-pickle (`allow_pickle=False`) dual-backend `.npz` biophysical sidecar atlas
@@ -21,8 +21,8 @@ Provides clean modular access to:
 """
 from __future__ import annotations
 
-MODEL_VERSION = "1.24.0"
-CODE_PROVENANCE_VERSION = "MiRAGE-1.24.0"
+MODEL_VERSION = "1.24.1"
+CODE_PROVENANCE_VERSION = "MiRAGE-1.24.1"
 ANALYSIS_STATE_SCHEMA_VERSION = 31
 
 __version__ = MODEL_VERSION

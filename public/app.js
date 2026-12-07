@@ -3964,6 +3964,13 @@ function renderOptionResult(result) {
   const ptTiming = INFERENCE_TIMING_LABELS[result.inferenceTimingMode] || "";
   const ptMetaTag = [ptTiming, ptHash ? `cfg:${ptHash}` : ""].filter(Boolean).join(" · ");
   summary.textContent = `${tag}${ptMetaTag ? ` (${ptMetaTag})` : ""}${shareText}${tfText}${gammaOffset} (Data B vs Data A): ≥1.5倍 ${s.changed1_5x}遺伝子 (up ${s.up1_5x ?? 0} / down ${s.down1_5x ?? 0})、≥2.0倍 ${s.changed2x}遺伝子 (up ${s.up2x ?? 0} / down ${s.down2x ?? 0})`;
+  const scopeAudit = result.applicabilityScopeAudit;
+  if (scopeAudit && scopeAudit.regimeBanner === "secondary_transcriptional_remodeling_dominant") {
+    const rBanner = document.createElement("div");
+    rBanner.className = "regime-scope-banner warning";
+    rBanner.textContent = scopeAudit.regimeWarningMessage || "⚠ 慢性KO・長期阻害レジーム: 数日スケールの2次転写・クロマチン再編が支配的となり得るため、探索的TF仮説層 (tfCascadeMode='chronic') と併せて解釈してください。";
+    summary.append(rBanner);
+  }
   const zb = result.predictionFunnel?.zeroEffectBreakdown || s.zeroEffectBreakdown;
   if (zb) {
     const zbStrip = document.createElement("div");

@@ -203,7 +203,7 @@ def freeze_ext03_preregistration_from_stage1(
     allow_draft: bool = False,
 ) -> dict[str, Any]:
     """Run NLME Stage-1 calibration, preflight curve-invertibility & domain checks, and write `<sha256>.json` lock."""
-    from server import analysis as A
+    from mirage_core import engine_core as A
 
     genes_clean = sorted({str(g).strip().upper() for g in target_genes if str(g).strip()})
     if not genes_clean:
@@ -376,8 +376,12 @@ def evaluate_ext03_trial_bundle(
     model_mediation_context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Execute parameter-immutable 7-gate blinded `EXT-03` evaluation (`mirage evaluate-ext03`)."""
-    from scripts import evaluate_goal_criteria as eval_crit
-    from server import analysis as A
+    import importlib as _il
+    from mirage_core import engine_core as A
+    try:
+        eval_crit = _il.import_module("mirage_core._scripts.evaluate_goal_criteria")
+    except ImportError:
+        eval_crit = _il.import_module("scripts.evaluate_goal_criteria")
 
     p_path = Path(protocol_json_path).resolve()
     p_dir = p_path.parent
@@ -483,7 +487,10 @@ def evaluate_ext03_trial_bundle(
     )
 
     repo_root_p = Path(__file__).resolve().parents[1]
-    from scripts import run_benchmark_evaluation as B_ev
+    try:
+        B_ev = _il.import_module("mirage_core._scripts.run_benchmark_evaluation")
+    except ImportError:
+        B_ev = _il.import_module("scripts.run_benchmark_evaluation")
 
     prospective_exp = {
         "preregistrationSha256": actual_sha,
@@ -519,3 +526,229 @@ def evaluate_ext03_trial_bundle(
         "gateAudit": gate_audit,
         "prospectiveEvaluationEnvelope": envelope,
     }
+
+
+def build_ext03_wetlab_execution_kit(
+    *,
+    db_path: Path,
+    perturbed_mirna: str = "hsa-miR-155-5p",
+    cell_line: str = "HeLa",
+    mirna_profile: dict[str, float] | str | None = None,
+    baseline_rna: dict[str, float] | str | None = None,
+    biological_replicates: int = 4,
+    dose_grid_nm: tuple[float, ...] = (0.0, 1.0, 3.0, 10.0, 30.0),
+    out_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Generate a turnkey, unfabricated EXT-03 two-stage prospective wet-lab bench protocol & blank intake TSV kit (`R-22`).
+
+    Produces:
+      1. Frozen model dose-response curve + emergent CVaR specificity sweet-spot window (`S_lambda(c)`).
+      2. Sequence-grounded top direct-repression reporter controls (with 3'UTR coordinates) and non-target
+         Quadrant-II AGO2-hijack derepression sensors (`fractionalDerepressionEta`, `competitionHijackZScore`).
+      3. Batch-orthogonal `N >= 4` biological-unit x 5-dose Stage-1 AGO2-IP/AQ-seq + Stage-2 held-out RNA-seq
+         plate randomization schedule + 4-arm (`intact`, `mediator_deletion`, `restored`, `unrelated_control`)
+         CRISPR/reporter rescue protocol Markdown.
+      4. Strictly blank, unfabricated Stage-1 pilot, Stage-2 held-out RNA, and 4-arm mediation TSV templates
+         (`isTemplateDraft = True`, `readyToFreeze = False` until real wet-lab measurements & external registration URL exist).
+    """
+    import contextlib
+    import sqlite3
+
+    from mirage_core.io_sqlite import open_readonly_sqlite
+    from mirage_core.presets import DEFAULT_CANONICAL_PRESET_ID
+    from mirage_core.sdk import MirageEngine, resolve_lineage_mirna_profile
+
+    db_resolved = Path(db_path).resolve()
+    cl_clean = str(cell_line or "HeLa").strip()
+    tissue_map = {
+        "hela": ("endometrium", "cancer"),
+        "hek293t": ("kidney", "normal"),
+        "hek293ft": ("kidney", "normal"),
+        "hepg2": ("liver", "cancer"),
+        "hct116": ("colon", "cancer"),
+    }
+    tissue_c, cond_c = tissue_map.get(cl_clean.lower(), ("endometrium", "cancer"))
+    eff_mir_prof: dict[str, float] | str = (
+        mirna_profile if mirna_profile is not None else resolve_lineage_mirna_profile(cl_clean)
+    )
+
+    with MirageEngine(db_path=db_resolved) as eng:
+        dr_res = eng.dose_response(
+            mirna_profile=eff_mir_prof,
+            mirna=perturbed_mirna,
+            tissue=tissue_c,
+            condition=cond_c,
+            baseline_rna=baseline_rna,
+        )
+        pert_res = eng.predict_perturbation(
+            mirna_profile=eff_mir_prof,
+            perturbed_mirna=perturbed_mirna,
+            effect="mimic_25pct",
+            tissue=tissue_c,
+            condition=cond_c,
+            baseline_rna=baseline_rna,
+            preset=DEFAULT_CANONICAL_PRESET_ID,
+            extra_options={"pointPredictionOnly": True, "_returnInMemoryRows": True, "_skipDiskCsv": True},
+        )
+        rows_b = list(pert_res.get("inMemoryDataBRows") or [])
+        direct_set = set(pert_res.get("directTargetGenes") or ())
+        direct_cands = [
+            r
+            for r in rows_b
+            if str(r.get("Gene_Symbol") or "") in direct_set
+            and float(r.get("dataA_tpm") or 0.0) >= 15.0
+            and float(r.get("calibrated_log2_fold_change") or 0.0) <= -0.25
+        ]
+        direct_cands.sort(key=lambda r: (float(r.get("calibrated_log2_fold_change") or 0.0), -float(r.get("dataA_tpm") or 0.0)))
+        top_direct_genes = [str(r["Gene_Symbol"]) for r in direct_cands[:5]] or (sorted(direct_set)[:3] or ["PRIMARY_TARGET"])
+        primary_card = eng.protocol_card(
+            perturbed_mirna=str(pert_res.get("mirna") or perturbed_mirna),
+            target_gene=top_direct_genes[0],
+            perturbation_row=(direct_cands[0] if direct_cands else None),
+        )
+
+    zb_sum = pert_res.get("zeroSiteBlindSpotSummary") or {}
+    hijack_sensors = list(zb_sum.get("top20ByFractionalDerepressionEta") or zb_sum.get("top20BlindSpotCandidates") or [])[:5]
+    sweet_spot = dr_res.get("emergentSpecificitySweetSpot") or {}
+    curve = list(dr_res.get("curve") or [])
+
+    with contextlib.closing(open_readonly_sqlite(db_resolved)) as conn:
+        db_hash = hashlib.sha256(
+            json.dumps(
+                [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").fetchall()],
+                sort_keys=True,
+            ).encode("utf-8")
+        ).hexdigest()[:16]
+        guide_row = conn.execute(
+            "SELECT canonical_name, sequence FROM mirna_catalog WHERE canonical_name = ?",
+            (str(pert_res.get("mirna") or perturbed_mirna),),
+        ).fetchone()
+        canon_mir = str(guide_row[0]) if guide_row else str(pert_res.get("mirna") or perturbed_mirna)
+        guide_seq = str(guide_row[1] or "") if guide_row else ""
+
+    n_rep = max(4, int(biological_replicates))
+    doses_sorted = tuple(round(float(d), 3) for d in dose_grid_nm)
+    # Latin-square / SVD batch-orthogonal plate assignment across 2 independent batches B1, B2
+    stage1_schedule: list[dict[str, Any]] = []
+    for rep_i in range(1, n_rep + 1):
+        unit_id = f"{cl_clean.upper()}_BIO_U{rep_i:02d}"
+        batch_id = f"B{((rep_i - 1) % 2) + 1}"
+        for d_idx, d_nm in enumerate(doses_sorted):
+            stage1_schedule.append(
+                {
+                    "donorId": unit_id,
+                    "sampleId": f"{unit_id}_S1_D{d_idx + 1}",
+                    "batchId": batch_id,
+                    "doseNm": d_nm,
+                    "assay": "AGO2_RIP_AQseq_loading_calibration",
+                }
+            )
+    four_arm_schedule: list[dict[str, Any]] = []
+    arms_4 = ("intact", "mediator_deletion", "restored", "unrelated_control")
+    for rep_i in range(1, n_rep + 1):
+        unit_id = f"{cl_clean.upper()}_MED_U{rep_i:02d}"
+        batch_id = f"B{((rep_i - 1) % 2) + 1}"
+        # Every biological unit contains all 4 arms inside the SAME batch -> strictly orthogonal (`batchConfounded = False`)!
+        for a_idx, arm_name in enumerate(arms_4):
+            four_arm_schedule.append(
+                {
+                    "biologicalUnitId": unit_id,
+                    "sampleId": f"{unit_id}_{arm_name.upper()}",
+                    "batchId": batch_id,
+                    "arm": arm_name,
+                    "targetGene": top_direct_genes[0],
+                }
+            )
+
+    stage1_blank_tsv = (
+        f"# MiRAGE v{MODEL_VERSION} EXT-03 Stage-1 AGO2-Loading Pilot Blank Intake TSV (isTemplateDraft=True)\n"
+        f"# cell_line: {cl_clean} | perturbed_mirna: {canon_mir} | guide_sequence_5to3: {guide_seq}\n"
+        "# Fill measured ago2_loaded_share_pct and ISO-8601 UTC measured_at BEFORE running `mirage preregister-ext03`.\n"
+        "donor_id\tsample_id\tbatch_id\tdose_nm\tago2_loaded_share_pct\tmeasured_at\n"
+    )
+    blanks_s2 = build_blank_blind_intake_tsvs(
+        "UNREGISTERED_DRAFT_RUN_PREREGISTER_EXT03_FIRST",
+        [f"{cl_clean.upper()}_HELDOUT_U{i:02d}" for i in range(1, n_rep + 1)],
+        top_direct_genes,
+    )
+
+    opt_sh = sweet_spot.get("sweetSpotSharePct")
+    win_sh = sweet_spot.get("safeSpecificityWindowSharePct") or [None, None]
+    md_lines = [
+        f"# MiRAGE v{MODEL_VERSION} EXT-03 Prospective Two-Stage Wet-Lab Execution Protocol",
+        "",
+        f"- **Status**: `DRAFT_BENCH_KIT` (`isTemplateDraft = True`, `readyToFreeze = False` — zero fabricated measurements)",
+        f"- **Cell System**: `{cl_clean}` (`{tissue_c}` / `{cond_c}`)",
+        f"- **Perturbed Guide**: `{canon_mir}` (`5'-{guide_seq}-3'`)",
+        f"- **Model Emergent Specificity Sweet-Spot**: `{opt_sh}%` loaded AGO2 share (safe specificity window: `{win_sh[0]}% – {win_sh[1]}%`)",
+        f"- **Primary Direct Target Panel**: `{', '.join(top_direct_genes)}`",
+        f"- **Quadrant-II Non-Target Hijack Sensors**: `{', '.join(str(s['geneSymbol']) for s in hijack_sensors) or 'N/A'}`",
+        "",
+        "## Phase 1 (Pre-Registration Calibration): 5-Dose AGO2-IP / AQ-seq Loading Curve",
+        f"1. Seed `N = {n_rep}` independent biological passages across batch-balanced blocks `B1`, `B2` (`>= 2` passages per batch).",
+        f"2. Transfect `{canon_mir}` mimic at `{', '.join(str(d) + ' nM' for d in doses_sorted)}` (`<= 2.0%` serial-dilution pipetting tolerance); harvest at `24 h`.",
+        "3. Quantify AGO2-loaded guide fraction via AGO2-RIP + AQ-seq (`inputType='aqseq'`, 5'-end exact + UMI) and record `ago2_loaded_share_pct` + UTC `measured_at` in `stage1_pilot_blank.tsv`.",
+        "4. Deposit frozen predictions on OSF/Zenodo and execute `mirage preregister-ext03` to mint `<preregistrationSha256>.json` **prior** to Phase 2.",
+        "",
+        "## Phase 2 (Blinded Prospective Falsification): Held-Out Dose RNA-seq & 4-Arm MRE Rescue",
+        "1. Administer the BLUP-inverted donor/passage-specific mimic concentration (`recommendedDoseNmByDonor`) on held-out biological units (`t_heldout > t_registered`).",
+        f"2. Execute the 4-arm batch-orthogonal causal mediation assay on `{top_direct_genes[0]}` (`intact` WT 3'UTR, `mediator_deletion` seed-MRE CRISPR/reporter deletion, `restored` compensatory seed-rescue duplex, `unrelated_control` non-cognate guide) with all 4 arms co-processed per biological unit.",
+        "3. Populate `<sha256>.heldout_rna_blank.tsv` and `<sha256>.mediation_4arm_blank.tsv` and run `mirage evaluate-ext03` (7-gate parameter-immutable audit).",
+        "",
+        "## Primary Target 3'UTR Mutagenesis & Rescue Card",
+        str(primary_card.get("markdown") or ""),
+    ]
+    protocol_md = "\n".join(md_lines).rstrip() + "\n"
+
+    written: dict[str, str] = {}
+    if out_dir is not None:
+        out_p = Path(out_dir).expanduser().resolve()
+        out_p.mkdir(parents=True, exist_ok=True)
+        p_md = out_p / "ext03_bench_protocol.md"
+        p_s1 = out_p / "stage1_pilot_blank.tsv"
+        p_ho = out_p / "heldout_rna_blank.tsv"
+        p_m4 = out_p / "mediation_4arm_blank.tsv"
+        p_js = out_p / "ext03_design_manifest.json"
+        p_md.write_text(protocol_md, encoding="utf-8")
+        p_s1.write_text(stage1_blank_tsv, encoding="utf-8")
+        p_ho.write_text(blanks_s2["heldoutRnaBlankTsv"], encoding="utf-8")
+        p_m4.write_text(blanks_s2["mediation4ArmBlankTsv"], encoding="utf-8")
+        written = {
+            "benchProtocolMarkdown": str(p_md),
+            "stage1PilotBlankTsv": str(p_s1),
+            "heldoutRnaBlankTsv": str(p_ho),
+            "mediation4ArmBlankTsv": str(p_m4),
+            "designManifestJson": str(p_js),
+        }
+
+    kit_obj: dict[str, Any] = {
+        "schema": "mirage_ext03_wetlab_execution_kit_v1_24_1",
+        "modelVersion": MODEL_VERSION,
+        "isTemplateDraft": True,
+        "readyToFreeze": False,
+        "cellLine": cl_clean,
+        "tissue": tissue_c,
+        "condition": cond_c,
+        "perturbedMirna": canon_mir,
+        "guideSequence5To3": guide_seq,
+        "referenceSchemaDigest": db_hash,
+        "doseGridNm": list(doses_sorted),
+        "biologicalReplicates": n_rep,
+        "emergentSpecificitySweetSpot": sweet_spot,
+        "frozenDoseModelCurve": curve,
+        "primaryDirectTargetPanel": top_direct_genes,
+        "quadrant2HijackSensors": hijack_sensors,
+        "stage1PlateSchedule": stage1_schedule,
+        "fourArmMediationSchedule": four_arm_schedule,
+        "benchProtocolMarkdown": protocol_md,
+        "blankTemplates": {
+            "stage1PilotBlankTsv": stage1_blank_tsv,
+            **blanks_s2,
+        },
+        "writtenFiles": written,
+    }
+    if out_dir is not None and "designManifestJson" in written:
+        Path(written["designManifestJson"]).write_text(
+            json.dumps(kit_obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+    return kit_obj

@@ -141,6 +141,19 @@ def main(argv: list[str] | None = None) -> int:
     p_ev_ext.add_argument("--mediation-4arm-tsv", type=Path, required=True, help="Measured 4-arm CRISPR/reporter mediation TSV")
     p_ev_ext.add_argument("--out", type=Path, required=True, help="Output prospective evaluation JSON path")
 
+    p_des_ext = sub.add_parser(
+        "design-ext03",
+        help="Generate a turnkey EXT-03 5-dose + 4-arm wet-lab bench protocol & blank intake TSV execution kit",
+    )
+    p_des_ext.add_argument("--db", type=Path, default=None)
+    p_des_ext.add_argument("--mirna", default="hsa-miR-155-5p", help="Perturbed human miRNA ID")
+    p_des_ext.add_argument("--cell-line", default="HeLa", help="Cell system (HeLa, HEK293T, HepG2, HCT116)")
+    p_des_ext.add_argument("--mirna-csv", type=Path, default=None, help="Optional baseline miRNA CSV/TSV")
+    p_des_ext.add_argument("--baseline-rna", type=Path, default=None, help="Optional baseline RNA TPM CSV/TSV")
+    p_des_ext.add_argument("--replicates", type=int, default=4, help="Biological replicates (>=4)")
+    p_des_ext.add_argument("--out-dir", type=Path, default=None, help="Directory to write protocol Markdown & blank TSVs")
+    p_des_ext.add_argument("--out", type=Path, default=None, help="Optional JSON summary output path")
+
     p_rew = sub.add_parser(
         "diff-rewire",
         help="Run Exact 2^3 Shapley Competition Rewiring Decomposition across two cell states",
@@ -148,6 +161,10 @@ def main(argv: list[str] | None = None) -> int:
     p_rew.add_argument("--db", type=Path, default=None)
     p_rew.add_argument("--state-a", default="State_A")
     p_rew.add_argument("--state-b", default="State_B")
+    p_rew.add_argument("--tissue", default="liver")
+    p_rew.add_argument("--tissue-a", default=None, help="Optional tissue code for State A")
+    p_rew.add_argument("--tissue-b", default=None, help="Optional tissue code for State B")
+    p_rew.add_argument("--condition", default="normal")
     p_rew.add_argument("--rna-a", type=Path, required=True, help="State A baseline RNA TPM CSV/TSV")
     p_rew.add_argument("--rna-b", type=Path, required=True, help="State B baseline RNA TPM CSV/TSV")
     p_rew.add_argument("--mirna-a", type=Path, required=True, help="State A miRNA CSV/TSV")
@@ -388,8 +405,29 @@ def main(argv: list[str] | None = None) -> int:
         args.out.write_text(json.dumps(ev_res, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return 0 if ev_res.get("overallPass") else 2
 
+    if args.command == "design-ext03":
+        from mirage_core.ext03_trial import build_ext03_wetlab_execution_kit
+
+        db_p = args.db or _default_db_path()
+        kit = build_ext03_wetlab_execution_kit(
+            db_path=db_p,
+            perturbed_mirna=args.mirna,
+            cell_line=args.cell_line,
+            mirna_profile=args.mirna_csv.read_text(encoding="utf-8") if args.mirna_csv else None,
+            baseline_rna=args.baseline_rna.read_text(encoding="utf-8") if args.baseline_rna else None,
+            biological_replicates=args.replicates,
+            out_dir=args.out_dir,
+        )
+        txt_kit = json.dumps(kit, ensure_ascii=False, indent=2) + "\n"
+        if args.out is not None:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(txt_kit, encoding="utf-8")
+        elif args.out_dir is None:
+            sys.stdout.write(txt_kit)
+        return 0
+
     if args.command == "diff-rewire":
-        from server import analysis as _A
+        from mirage_core import engine_core as _A
 
         db_p = args.db or _default_db_path()
         rna_a, _, _, _ = _A.parse_rna_table_with_provenance(args.rna_a.read_text(encoding="utf-8"), args.rna_a.name)
@@ -406,6 +444,10 @@ def main(argv: list[str] | None = None) -> int:
                 mirna_state_b=mir_b,
                 perturbed_mirna=args.mirna,
                 effect=args.effect,
+                tissue=args.tissue,
+                condition=args.condition,
+                tissue_a=args.tissue_a,
+                tissue_b=args.tissue_b,
             )
             if args.out_svg is not None:
                 args.out_svg.parent.mkdir(parents=True, exist_ok=True)
@@ -417,16 +459,21 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "benchmark":
         import sqlite3
         import tempfile
+        import contextlib
         import time
         from mirage_core.biophysics import evaluate_two_stage_biophysical_audit
         from mirage_core.protocol_card import design_orthogonal_arm4_rescue_system
-        from server import analysis as _A
+        from mirage_core import engine_core as _A
 
         db_p = args.db or _default_db_path()
         if args.full:
             if args.bench_dir is None:
                 parser.error("benchmark --full requires --bench-dir pointing to the GEO benchmark directory.")
-            from scripts import run_benchmark_evaluation as _bench
+            import importlib as _il
+            try:
+                _bench = _il.import_module("mirage_core._scripts.run_benchmark_evaluation")
+            except ImportError:
+                _bench = _il.import_module("scripts.run_benchmark_evaluation")
 
             full_argv = ["--db", str(db_p), "--bench-dir", str(args.bench_dir)]
             if args.out is not None:
@@ -438,7 +485,7 @@ def main(argv: list[str] | None = None) -> int:
         pillars: list[dict[str, Any]] = []
         has_db_mrna_profiles = False
         if db_p.is_file():
-            with sqlite3.connect(f"file:{db_p}?mode=ro", uri=True) as _c_chk:
+            with contextlib.closing(sqlite3.connect(f"file:{db_p}?mode=ro", uri=True)) as _c_chk:
                 _row_cnt = _c_chk.execute("SELECT COUNT(*) FROM mrna_expression").fetchone()
                 has_db_mrna_profiles = bool(_row_cnt and int(_row_cnt[0]) > 0)
         with tempfile.TemporaryDirectory() as td:
@@ -523,13 +570,17 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if all_ok else 1
 
     if args.command == "serve":
+        import importlib as _il
         import os as _os
         if args.db:
             _os.environ["MIRAGE_DB"] = str(args.db.resolve())
         _os.environ["MIRAGE_HOST"] = str(args.host)
         _os.environ["MIRAGE_PORT"] = str(args.port)
-        from server.app import main as _serve_main
-        _serve_main()
+        try:
+            _app_mod = _il.import_module("mirage_core._server.app")
+        except ImportError:
+            _app_mod = _il.import_module("server.app")
+        _app_mod.main()
         return 0
 
     return 1

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+import contextlib
 import hashlib
 import json
 import mimetypes
@@ -25,7 +26,7 @@ SERVER_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from server.analysis import (  # noqa: E402
+from mirage_core.engine_core import (  # noqa: E402
     ANALYSIS_PRESET_PROFILES,
     CODE_PROVENANCE_VERSION,
     DEFAULT_AGO2_POOL_MODE,
@@ -64,7 +65,11 @@ from mirage_core.protocol_card import build_wetlab_protocol_card  # noqa: E402
 PUBLIC_DIR = (
     (BASE_DIR / "public")
     if (BASE_DIR / "public" / "index.html").is_file()
-    else (BASE_DIR / "mirage_core" / "_resources" / "public")
+    else (
+        (BASE_DIR / "_resources" / "public")
+        if (BASE_DIR / "_resources" / "public" / "index.html").is_file()
+        else (BASE_DIR / "mirage_core" / "_resources" / "public")
+    )
 )
 _ENDO_SEED7_CACHE_LOCK = threading.Lock()
 _ENDO_SEED7_BY_FP_CACHE: dict[str, set[str]] = {}
@@ -328,7 +333,7 @@ def _run_protocol_card_endpoint(db_p: Path, payload: dict[str, Any], res_p: Path
     flank_seq = str(payload.get("flankingUtrSequence") or "").strip() or None
     if db_p.exists():
         fp_pc = get_fast_db_file_fingerprint(db_p)
-        with sqlite3.connect(f"file:{db_p}?mode=ro", uri=True) as conn:
+        with contextlib.closing(sqlite3.connect(f"file:{db_p}?mode=ro", uri=True)) as conn:
             seq_map_all = get_cached_mirna_sequences_by_canonical(conn, f"fp:{fp_pc}" if fp_pc else None)
             if not guide_seq and mirna in seq_map_all:
                 guide_seq = seq_map_all[mirna]

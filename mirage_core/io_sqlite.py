@@ -213,6 +213,15 @@ def get_cached_api_config(key: str) -> dict[str, Any] | None:
         return dict(val) if val is not None else None
 
 
+def open_readonly_sqlite(db_path: Path | str) -> sqlite3.Connection:
+    """Open `db_path` in strict SQLite read-only URI mode (`?mode=ro`, `PRAGMA query_only = ON`)."""
+    resolved = Path(db_path).expanduser().resolve()
+    conn = sqlite3.connect(f"{resolved.as_uri()}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA query_only = ON")
+    return conn
+
+
 def set_cached_api_config(key: str, payload: dict[str, Any]) -> None:
     with _IO_CACHE_LOCK:
         if len(_CONFIG_PAYLOAD_CACHE) >= 8:

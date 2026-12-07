@@ -1,7 +1,7 @@
-"""Immutable-DB Biophysical & Regulatory Sidecar Atlas (`S1`, `S2`, `S3`, `S4`, `S5` — MiRAGE v1.24.0).
+"""Immutable-DB Biophysical & Regulatory Sidecar Atlas (`S1`, `S2`, `S3`, `S4`, `S5` — MiRAGE v1.24.1).
 
 Supplies empirically grounded biological priors with explicit measurement/prior provenance via a compiler-free,
-zero-pickle (`allow_pickle=False`) compressed `.npz` sidecar (`data/sidecars/mirage_biophysical_atlas_v1_24_0.npz`)
+zero-pickle (`allow_pickle=False`) compressed `.npz` sidecar (`data/sidecars/mirage_biophysical_atlas_v1_24_1.npz`)
 WITHOUT modifying a single byte of `data/reference.sqlite`:
 
 - `S1` (Non-Conserved 3'UTR & lncRNA Seed Sponge Reservoir):
@@ -36,6 +36,12 @@ import threading
 from typing import Any
 import zipfile
 
+from mirage_core.tf_regulon_curated import (
+    CURATED_SIGNED_TF_REGULON_EDGES,
+    CURATED_TF_EDGE_PROVENANCE,
+    resolve_tf_edge_provenance,
+)
+
 try:
     import numpy as np  # type: ignore
 
@@ -45,8 +51,9 @@ except ImportError:  # pragma: no cover
     HAS_NUMPY = False
 
 AVOGADRO_CONSTANT = 6.02214076e23
-SIDECAR_FILENAME = "mirage_biophysical_atlas_v1_24_0.npz"
+SIDECAR_FILENAME = "mirage_biophysical_atlas_v1_24_1.npz"
 LEGACY_SIDECAR_FILENAMES: tuple[str, ...] = (
+    "mirage_biophysical_atlas_v1_24_0.npz",
     "mirage_biophysical_atlas_v1_23_5.npz",
     "mirage_biophysical_atlas_v1_23_4.npz",
 )
@@ -184,7 +191,7 @@ HALFLIFE_TIER_LABELS: dict[int, str] = {
     2: "transcriptome_median_saluki_fallback",
 }
 
-# S4: Literature-measured human mRNA basal half-lives (hours; Herzog 2017 SLAM-seq / TimeLapse-seq / Agarwal & Kelley 2022 Saluki consensus)
+# S4: Literature-measured human mRNA basal half-lives (hours; Herzog 2017 SLAM-seq / TimeLapse-seq / Agarwal & Kelley 2022 Saluki consensus; 152 strictly unique keys)
 CURATED_HUMAN_MRNA_HALFLIFE_HOURS: dict[str, float] = {
     # Ultra-fast immediate-early genes, cytokines & unstable transcription factors (0.4 - 1.8 h)
     "FOS": 0.45, "FOSB": 0.50, "FOSL1": 0.85, "JUN": 0.65, "JUNB": 0.60, "MYC": 0.70, "MYCN": 0.85,
@@ -201,112 +208,23 @@ CURATED_HUMAN_MRNA_HALFLIFE_HOURS: dict[str, float] = {
     "PTEN": 3.80, "BCL2": 4.20, "BCL2L11": 2.50, "SIRT1": 3.30, "DICER1": 4.80, "AGO2": 7.50,
     "PDCD4": 3.70, "SPRY2": 2.30, "SPRED1": 2.90, "RREB1": 3.20, "KLF4": 1.90, "MYB": 1.85,
     "BCL11A": 2.95, "HIC2": 2.60, "MYBL2": 2.40, "GATA1": 3.20, "MITF": 3.30, "ESR1": 3.60, "NOTCH1": 2.65,
-    # Core RISC/miRNA biogenesis factors, growth-signaling kinases, and housekeeping references (Herzog 2017 / Schofield 2018 / Agarwal 2022)
+    # Core RISC/miRNA biogenesis factors & growth-signaling kinases (Herzog 2017 / Schofield 2018 / Agarwal 2022)
     "AGO1": 7.20, "AGO3": 6.90, "AGO4": 6.60, "TNRC6A": 4.40, "TNRC6B": 4.80, "TNRC6C": 4.60,
     "ZSWIM8": 5.10, "DROSHA": 5.90, "DGCR8": 5.20, "XPO5": 6.40, "LIN28A": 3.05, "IGF2BP2": 4.35, "IGF2BP3": 3.95,
-    "EGFR": 3.70, "IGF1R": 4.50, "KRAS": 4.10, "NRAS": 3.85, "PIK3CA": 3.90, "AKT1": 5.40, "MTOR": 6.20,
+    "EGFR": 3.70, "IGF1R": 4.50, "KRAS": 4.65, "NRAS": 3.85, "PIK3CA": 3.90, "AKT1": 5.50, "MTOR": 6.20,
     "RB1": 4.70, "CDK4": 5.10, "CDK6": 3.80, "AURKA": 2.35, "BUB1B": 2.50, "TOP2A": 2.80, "PCNA": 3.60, "MKI67": 2.15,
-    "VEGFA": 1.35, "TGFBR1": 3.40, "TGFBR2": 3.75, "CTNNB1": 4.90, "AXIN2": 1.70, "YAP1": 4.15, "WWTR1": 3.35,
-    "GAPDH": 16.50, "ACTB": 13.80, "ALB": 17.20, "B2M": 15.40, "EEF1A1": 18.20, "PPIA": 14.90, "RPLP0": 17.80,
-    "TFRC": 4.60, "LDHA": 11.40, "PKM": 12.10, "ENO1": 13.20, "PGK1": 12.80,
-    "CTNNB1": 4.90, "YAP1": 4.40, "AKT1": 5.60, "AKT3": 4.90, "PIK3R1": 4.10, "KRAS": 5.20,
-    "PKN2": 4.60, "CFL2": 5.40, "BMPR1A": 4.30, "TGFBR2": 3.90,
-    # Long-lived metabolic, structural, globin & housekeeping transcripts (8.5 - 21.0 h)
-    "GAPDH": 16.0, "ACTB": 14.5, "ACTG1": 14.0, "TUBA1B": 13.5, "TUBB": 13.0, "EEF1A1": 19.0,
-    "EEF2": 18.0, "PPIA": 16.5, "B2M": 15.5, "FTL": 18.5, "FTH1": 17.5, "ALB": 20.0,
-    "APOA1": 17.0, "APOA2": 16.5, "SERPINA1": 16.0, "TTR": 17.5, "HBA1": 20.0, "HBA2": 20.0,
-    "HBB": 21.0, "HBG1": 19.5, "HBG2": 19.5, "PKM": 13.5, "ENO1": 14.5, "ALDOA": 15.0,
-    "LDHA": 12.5, "VIM": 13.0, "CDH1": 8.5, "FN1": 11.5,
+    "VEGFA": 1.35, "TGFBR1": 3.40, "TGFBR2": 3.80, "CTNNB1": 4.90, "AXIN2": 1.70, "YAP1": 4.25, "WWTR1": 3.35,
+    "TFRC": 4.60, "PGK1": 12.80, "AKT3": 4.90, "PIK3R1": 4.10, "PKN2": 4.60, "CFL2": 5.40, "BMPR1A": 4.30,
+    "MAPK1": 5.80, "MAPK3": 6.10, "BRAF": 4.70, "GSK3B": 5.90, "SRC": 5.30, "JAK1": 4.85, "JAK2": 3.65,
+    "RELA": 4.20, "NFKB1": 4.45, "CREB1": 5.10, "SP1": 5.35,
+    # Long-lived metabolic, chaperone, structural, globin & housekeeping transcripts (8.5 - 21.0 h)
+    "GAPDH": 16.20, "ACTB": 14.20, "ACTG1": 14.00, "TUBA1B": 13.50, "TUBB": 13.00, "TUBB4B": 13.80,
+    "EEF1A1": 18.60, "EEF2": 18.00, "RPLP0": 17.80, "PPIA": 15.70, "B2M": 15.45, "YWHAZ": 12.40,
+    "HSP90AA1": 14.60, "HSPA8": 15.20, "CALM1": 11.80, "FTL": 18.50, "FTH1": 17.50, "ALB": 18.60,
+    "APOA1": 17.00, "APOA2": 16.50, "SERPINA1": 16.00, "TTR": 17.50, "HBA1": 20.00, "HBA2": 20.00,
+    "HBB": 21.00, "HBG1": 19.50, "HBG2": 19.50, "PKM": 12.80, "ENO1": 13.85, "ALDOA": 15.00,
+    "LDHA": 11.95, "VIM": 13.00, "CDH1": 8.50, "FN1": 11.50,
 }
-
-# S5: Literature-curated direct signed human TF -> Target interactions (CollecTRI / DoRothEA A-B / TRRUST v2 consensus)
-# Tuple format: (tf_symbol, target_symbol, signed_weight)
-CURATED_SIGNED_TF_REGULON_EDGES: tuple[tuple[str, str, float], ...] = (
-    # MYC proliferative / metabolic activation & cell-cycle inhibitor repression (CollecTRI / DoRothEA A)
-    ("MYC", "CCND2", 0.72), ("MYC", "CCNE1", 0.65), ("MYC", "CDK4", 0.70), ("MYC", "E2F1", 0.68),
-    ("MYC", "LDHA", 0.74), ("MYC", "ENO1", 0.62), ("MYC", "PKM", 0.60), ("MYC", "ODC1", 0.78),
-    ("MYC", "NCL", 0.66), ("MYC", "NPM1", 0.68), ("MYC", "EIF4E", 0.60), ("MYC", "CAD", 0.64),
-    ("MYC", "SHMT2", 0.62), ("MYC", "CDKN1A", -0.68), ("MYC", "CDKN1B", -0.58), ("MYC", "GADD45A", -0.55),
-    ("MYC", "NDRG1", -0.62),
-    # E2F1/2/3 G1/S DNA replication regulon (CollecTRI / DoRothEA A)
-    ("E2F1", "CCNE1", 0.78), ("E2F1", "CCNA2", 0.72), ("E2F1", "CDC6", 0.75), ("E2F1", "MCM2", 0.70),
-    ("E2F1", "MCM3", 0.68), ("E2F1", "MCM5", 0.70), ("E2F1", "MCM7", 0.68), ("E2F1", "PCNA", 0.72),
-    ("E2F1", "RRM2", 0.74), ("E2F1", "TYMS", 0.74), ("E2F1", "DHFR", 0.70), ("E2F1", "CHEK1", 0.64),
-    ("E2F1", "EZH2", 0.62), ("E2F1", "MYBL2", 0.66), ("E2F2", "CCNE1", 0.65), ("E2F2", "MCM5", 0.62),
-    ("E2F3", "CCNE1", 0.68), ("E2F3", "CDC6", 0.66), ("E2F3", "PCNA", 0.64), ("E2F3", "RRM2", 0.62),
-    # TP53 DNA damage / apoptosis / cell-cycle arrest (CollecTRI / DoRothEA A)
-    ("TP53", "CDKN1A", 0.85), ("TP53", "MDM2", 0.82), ("TP53", "BBC3", 0.78), ("TP53", "BAX", 0.72),
-    ("TP53", "GADD45A", 0.74), ("TP53", "FAS", 0.65), ("TP53", "TIGAR", 0.68), ("TP53", "SESN1", 0.66),
-    ("TP53", "DDB2", 0.68), ("TP53", "RRM2B", 0.64), ("TP53", "BCL2", -0.60), ("TP53", "BIRC5", -0.68),
-    ("TP53", "CCNB1", -0.62), ("TP53", "PLK1", -0.60),
-    # EMT core repressors ZEB1, ZEB2, SNAI1, SNAI2, TWIST1 (CollecTRI / TRRUST v2)
-    ("ZEB1", "CDH1", -0.85), ("ZEB1", "EPCAM", -0.78), ("ZEB1", "ESRP1", -0.76), ("ZEB1", "CRB3", -0.68),
-    ("ZEB1", "OCLN", -0.65), ("ZEB1", "CLDN4", -0.62), ("ZEB1", "VIM", 0.68), ("ZEB1", "CDH2", 0.64),
-    ("ZEB1", "FN1", 0.62), ("ZEB2", "CDH1", -0.82), ("ZEB2", "EPCAM", -0.72), ("ZEB2", "ESRP1", -0.68),
-    ("ZEB2", "VIM", 0.64), ("SNAI1", "CDH1", -0.84), ("SNAI1", "OCLN", -0.68), ("SNAI1", "CLDN1", -0.64),
-    ("SNAI1", "FN1", 0.62), ("SNAI1", "VIM", 0.60), ("SNAI2", "CDH1", -0.78), ("SNAI2", "EPCAM", -0.64),
-    ("TWIST1", "CDH1", -0.74), ("TWIST1", "CDH2", 0.70), ("TWIST1", "FN1", 0.65),
-    # Erythroid developmental hemoglobin switching transcriptional network (Orkin / Huang Science 2022 PMID:35926165)
-    ("HIC2", "BCL11A", -0.82),
-    ("BCL11A", "HBG1", -0.88), ("BCL11A", "HBG2", -0.88), ("BCL11A", "HBZ", -0.65), ("BCL11A", "HBE1", -0.62),
-    ("MYB", "BCL11A", 0.68), ("MYB", "KLF1", 0.66), ("MYB", "KIT", 0.70), ("MYB", "BCL2", 0.64),
-    ("MYB", "MYC", 0.60), ("MYB", "HBG1", -0.58), ("MYB", "HBG2", -0.58),
-    ("GATA1", "HBB", 0.80), ("GATA1", "HBA1", 0.75), ("GATA1", "HBA2", 0.75), ("GATA1", "ALAS2", 0.78),
-    ("GATA1", "EPOR", 0.72), ("GATA1", "KLF1", 0.74), ("GATA1", "BCL2L1", 0.66), ("GATA1", "GATA2", -0.70),
-    ("HMGA2", "CCNA2", 0.64), ("HMGA2", "IGF2BP2", 0.68), ("HMGA2", "SNAI1", 0.58), ("HMGA2", "TWIST1", 0.56),
-    ("HMGA2", "CDKN2A", -0.62),
-    # STAT3 / STAT1 / NF-kB / AP-1 / CEBPB / BACH1 / ETS1 inflammatory & oxidative stress regulons (CollecTRI / DoRothEA A)
-    ("STAT3", "SOCS3", 0.84), ("STAT3", "BCL2L1", 0.72), ("STAT3", "MCL1", 0.70), ("STAT3", "CCND1", 0.66),
-    ("STAT3", "MYC", 0.64), ("STAT3", "VEGFA", 0.70), ("STAT3", "BIRC5", 0.64), ("STAT3", "MMP9", 0.62),
-    ("STAT3", "IL6", 0.68), ("STAT1", "IRF1", 0.82), ("STAT1", "CXCL10", 0.80), ("STAT1", "CXCL9", 0.76),
-    ("STAT1", "SOCS1", 0.76), ("STAT1", "TAP1", 0.70), ("STAT1", "ISG15", 0.74), ("STAT1", "CD274", 0.68),
-    ("RELA", "NFKBIA", 0.84), ("RELA", "TNFAIP3", 0.82), ("RELA", "CXCL8", 0.78), ("RELA", "IL6", 0.76),
-    ("RELA", "CCL2", 0.74), ("RELA", "ICAM1", 0.72), ("RELA", "VCAM1", 0.70), ("RELA", "BCL2A1", 0.68),
-    ("RELA", "PTGS2", 0.70), ("NFKB1", "NFKBIA", 0.74), ("NFKB1", "TNFAIP3", 0.72), ("NFKB1", "IL6", 0.68),
-    ("JUN", "MMP1", 0.74), ("JUN", "CCND1", 0.66), ("JUN", "PTGS2", 0.65), ("JUN", "PLAUR", 0.62),
-    ("FOS", "MMP1", 0.72), ("FOS", "MMP3", 0.68), ("FOS", "PTGS2", 0.64),
-    ("ETS1", "MMP1", 0.72), ("ETS1", "MMP3", 0.68), ("ETS1", "MMP9", 0.66), ("ETS1", "PLAUR", 0.66),
-    ("ETS1", "VEGFA", 0.60), ("ETS1", "FLT1", 0.62),
-    ("CEBPB", "IL6", 0.72), ("CEBPB", "CXCL8", 0.68), ("CEBPB", "CRP", 0.70), ("CEBPB", "SAA1", 0.66),
-    ("CEBPB", "PCK1", 0.62), ("BACH1", "HMOX1", -0.86), ("BACH1", "NQO1", -0.72), ("BACH1", "FTL", -0.64),
-    ("BACH1", "FTH1", -0.64), ("BACH1", "GCLM", -0.66),
-    # SMAD / TGF-beta, HIF1A, FOXO1/3, HNF4A, ESR1, MITF, YAP1, KLF4, REST, BCL6 (CollecTRI / DoRothEA A)
-    ("SMAD3", "SERPINE1", 0.80), ("SMAD3", "SMAD7", 0.78), ("SMAD3", "CTGF", 0.74), ("SMAD3", "CCN2", 0.74),
-    ("SMAD3", "COL1A1", 0.72), ("SMAD3", "COL1A2", 0.70), ("SMAD3", "FN1", 0.68), ("SMAD3", "CDKN1A", 0.62),
-    ("SMAD3", "MYC", -0.60), ("SMAD4", "SMAD7", 0.74), ("SMAD4", "SERPINE1", 0.72), ("SMAD4", "CDKN1A", 0.64),
-    ("SMAD2", "SERPINE1", 0.68), ("SMAD2", "SMAD7", 0.66),
-    ("HIF1A", "VEGFA", 0.84), ("HIF1A", "SLC2A1", 0.82), ("HIF1A", "LDHA", 0.78), ("HIF1A", "CA9", 0.84),
-    ("HIF1A", "PDK1", 0.78), ("HIF1A", "PGK1", 0.76), ("HIF1A", "HK2", 0.72), ("HIF1A", "BNIP3", 0.74),
-    ("FOXO1", "PCK1", 0.78), ("FOXO1", "G6PC", 0.78), ("FOXO1", "CDKN1B", 0.72), ("FOXO1", "BCL2L11", 0.70),
-    ("FOXO1", "SOD2", 0.68), ("FOXO1", "CCND1", -0.60), ("FOXO3", "BCL2L11", 0.76), ("FOXO3", "CDKN1B", 0.74),
-    ("FOXO3", "GADD45A", 0.70), ("FOXO3", "SOD2", 0.72), ("FOXO3", "PINK1", 0.66),
-    ("HNF4A", "ALB", 0.80), ("HNF4A", "APOA1", 0.78), ("HNF4A", "APOA2", 0.74), ("HNF4A", "APOC3", 0.76),
-    ("HNF4A", "SERPINA1", 0.76), ("HNF4A", "TTR", 0.74), ("HNF4A", "PCK1", 0.72), ("HNF4A", "CYP2E1", 0.66),
-    ("HNF4A", "FBP1", 0.68), ("HNF4A", "ALDOB", 0.70),
-    ("ESR1", "TFF1", 0.84), ("ESR1", "PGR", 0.82), ("ESR1", "GREB1", 0.84), ("ESR1", "CCND1", 0.70),
-    ("ESR1", "MYC", 0.66), ("ESR1", "XBP1", 0.68), ("ESR1", "BCL2", 0.64),
-    ("MITF", "TYR", 0.84), ("MITF", "TYRP1", 0.82), ("MITF", "DCT", 0.80), ("MITF", "PMEL", 0.82),
-    ("MITF", "MLANA", 0.82), ("MITF", "BCL2", 0.68), ("MITF", "CDK2", 0.66),
-    ("YAP1", "CCN2", 0.80), ("YAP1", "CCN1", 0.80), ("YAP1", "ANKRD1", 0.78), ("YAP1", "AXL", 0.68),
-    ("YAP1", "BIRC5", 0.66), ("KLF4", "CDKN1A", 0.70), ("KLF4", "CDH1", 0.66), ("REST", "SNAP25", -0.80),
-    ("REST", "SYP", -0.80), ("REST", "SCG2", -0.76), ("REST", "BDNF", -0.72), ("BCL6", "PRDM1", -0.80),
-    ("BCL6", "IRF4", -0.68), ("BCL6", "CDKN1A", -0.66), ("BCL6", "TP53", -0.62),
-)
-
-# Explicit edge provenance metadata separating pan-tissue CollecTRI/DoRothEA A-tier priors from lineage-specific literature edges
-CURATED_TF_EDGE_PROVENANCE: dict[tuple[str, str], tuple[str, str]] = {
-    ("HIC2", "BCL11A"): ("lineage_specific_erythroid_literature", "PMID:35926165"),
-    ("BCL11A", "HBG1"): ("lineage_specific_erythroid_literature", "PMID:29606300"),
-    ("BCL11A", "HBG2"): ("lineage_specific_erythroid_literature", "PMID:29606300"),
-}
-
-
-def resolve_tf_edge_provenance(tf_sym: str, dst_sym: str) -> tuple[str, str]:
-    """Return `(regulon_tier, source_citation)` for a curated TF -> target edge."""
-    return CURATED_TF_EDGE_PROVENANCE.get(
-        (tf_sym.strip().upper(), dst_sym.strip().upper()),
-        ("collecTRI_dorothea_trrust_core", "CollecTRI_2023_DoRothEA_A"),
-    )
 
 
 def compute_utr_seed7_markov_sites_per_mrna(
@@ -414,7 +332,7 @@ def load_npz_arrays_dual_backend(npz_path: Path) -> dict[str, Any]:
 
 
 class BiophysicalSidecarAtlas:
-    """In-memory fast lookup view over `mirage_biophysical_atlas_v1_23_5.npz` with explicit per-prior provenance."""
+    """In-memory fast lookup view over `mirage_biophysical_atlas_v1_24_1.npz` with explicit per-prior provenance."""
 
     __slots__ = (
         "source_path",
@@ -427,6 +345,7 @@ class BiophysicalSidecarAtlas:
         "gene_halflife_tier",
         "gene_halflife_source",
         "gene_utr_length_nt",
+        "gene_utr_struct_open_prior",
         "site_type_orth_ols",
         "tf_regulon_by_pair",
         "tf_regulon_by_tf",
@@ -447,6 +366,7 @@ class BiophysicalSidecarAtlas:
         gene_halflife_tier: dict[str, int] | None = None,
         gene_halflife_source: dict[str, str] | None = None,
         gene_utr_length_nt: dict[str, int] | None = None,
+        gene_utr_struct_open_prior: dict[str, float] | None = None,
         site_type_orth_ols: dict[str, tuple[float, float]] | None = None,
         tf_edge_provenance: dict[tuple[str, str], tuple[str, str]] | None = None,
     ) -> None:
@@ -460,6 +380,7 @@ class BiophysicalSidecarAtlas:
         self.gene_halflife_tier = gene_halflife_tier or {}
         self.gene_halflife_source = gene_halflife_source or {}
         self.gene_utr_length_nt = gene_utr_length_nt or {}
+        self.gene_utr_struct_open_prior = gene_utr_struct_open_prior or {}
         self.site_type_orth_ols = dict(site_type_orth_ols or {})
         by_pair: dict[tuple[str, str], float] = {}
         by_tf: dict[str, list[tuple[str, float]]] = {}
@@ -491,6 +412,12 @@ class BiophysicalSidecarAtlas:
             scale = max(0.15, min(3.0, float(expressed_mean_3utr_length_nt) / MEAN_HUMAN_3UTR_LENGTH_NT))
             base_dens = max(0.035, min(1.50, base_dens * scale))
         return base_dens, k_mult
+
+    def get_gene_utr_struct_open_prior(self, gene_symbol: str) -> float | None:
+        g_up = str(gene_symbol or "").strip().upper()
+        if g_up in self.gene_utr_struct_open_prior:
+            return self.gene_utr_struct_open_prior[g_up]
+        return None
 
     def get_gene_basal_halflife_hours(self, gene_symbol: str, default_hours: float = 9.0) -> float:
         g_up = str(gene_symbol or "").strip().upper()
@@ -568,7 +495,7 @@ _CACHED_ATLAS: BiophysicalSidecarAtlas | None = None
 
 
 def _packaged_sidecar_candidates() -> list[Path]:
-    """Locate `mirage_biophysical_atlas_v1_23_5.npz` in repo `data/sidecars/` OR wheel-packaged `mirage_core/_resources/sidecars/`."""
+    """Locate `mirage_biophysical_atlas_v1_24_1.npz` in repo `data/sidecars/` OR wheel-packaged `mirage_core/_resources/sidecars/`."""
     mod_dir = Path(__file__).resolve().parent
     repo_root = mod_dir.parent
     cands: list[Path] = [
@@ -601,9 +528,9 @@ def get_biophysical_sidecar_atlas(
     *,
     require_npz: bool = False,
 ) -> BiophysicalSidecarAtlas:
-    """Load and cache `mirage_biophysical_atlas_v1_23_5.npz`.
+    """Load and cache `mirage_biophysical_atlas_v1_24_1.npz`.
 
-    When `require_npz=True` (enforced on canonical paper presets `paper_benchmark_v1_23_5` / `paper_benchmark_v1_23_4`),
+    When `require_npz=True` (enforced on canonical paper presets `paper_benchmark_v1_24_1` / `v1_24_0` / `v1_23_5`),
     raises `FileNotFoundError` instead of silently falling back if the `.npz` asset is missing (`Ext-10`).
     """
     global _CACHED_ATLAS
@@ -643,6 +570,11 @@ def get_biophysical_sidecar_atlas(
                 if "gene_utr_length_nt" in raw
                 else {}
             )
+            utr_open_prior = (
+                {genes[i]: float(x) for i, x in enumerate(raw["gene_utr_struct_open_prior"])}
+                if "gene_utr_struct_open_prior" in raw
+                else {}
+            )
             orth_ols: dict[str, tuple[float, float]] = {}
             if (
                 "site_type_orth_names" in raw
@@ -680,6 +612,7 @@ def get_biophysical_sidecar_atlas(
                 gene_halflife_tier=hl_tier,
                 gene_halflife_source=hl_src,
                 gene_utr_length_nt=utr_lens,
+                gene_utr_struct_open_prior=utr_open_prior,
                 site_type_orth_ols=orth_ols,
                 tf_regulon_edges=list(zip(tf_srcs, tf_dsts, tf_ws)),
                 tf_edge_provenance=tf_prov,
@@ -716,14 +649,16 @@ def compute_nonconserved_seed_sponge_params(
     modeled_expressed_genes: int | None = None,
     expressed_mean_3utr_length_nt: float | None = None,
     shield_short_housekeeping_utrs: bool = False,
+    cds_decoy_effective_demand: float = 0.0,
     atlas: BiophysicalSidecarAtlas | None = None,
 ) -> tuple[float, float]:
-    """Compute conservation-deficit-corrected non-conserved 3'UTR & lncRNA sponge `(sponge_mass, sponge_ka)` (`S1`).
+    """Compute conservation-deficit-corrected non-conserved 3'UTR & lncRNA sponge `(sponge_mass, sponge_ka)` (`S1`, `R-07`).
 
     Uses the row-normalized human 3'UTR dinucleotide Markov density scaled by expressed/APA effective 3'UTR length,
     optionally applying stop-codon 15-nt ribosome shadow and short-UTR translational steric shielding (`P1-2`),
-    and subtracts already-enumerated conserved TargetScan 3'UTR site mass `utr_site_mass_sum` while preserving exact
-    zero-perturbation Hamiltonian symmetry `F^(B)(W^(A)) == F^(A)(W^(A))`.
+    subtracts already-enumerated conserved TargetScan 3'UTR site mass `utr_site_mass_sum`, and when `CDS` transient
+    decoy buffering is co-active (`cds_decoy_effective_demand > 0`), deducts overlapping non-canonical cytoplasmic
+    demand so `S1 + CDS` share a unified CLIP-seq non-canonical sink budget without double-buffering endogenous guides.
     """
     f_sp = max(0.0, float(nonconserved_sponge_fraction))
     tot_m = max(0.0, float(total_expressed_mrna_mass))
@@ -745,13 +680,16 @@ def compute_nonconserved_seed_sponge_params(
         guide_seq,
         expressed_mean_3utr_length_nt=eff_utr_len,
     )
+    ref_ka = max(0.65, min(3.5, float(mean_utr_ka) if mean_utr_ka > 0.0 else 1.25))
+    sponge_ka = max(0.20, ka_mult * ref_ka)
     expected_total_utr_sites = sites_per_mrna * tot_m
     deficit_mass = max(0.0, expected_total_utr_sites - max(0.0, float(utr_site_mass_sum)))
     sponge_mass = f_sp * panel_scale * deficit_mass
+    if cds_decoy_effective_demand > 0.0 and sponge_mass > 0.0:
+        cds_equiv_mass = 0.55 * (float(cds_decoy_effective_demand) / sponge_ka)
+        sponge_mass = max(0.0, sponge_mass - cds_equiv_mass)
     if sponge_mass <= 1e-12:
         return 0.0, 0.0
-    ref_ka = max(0.65, min(3.5, float(mean_utr_ka) if mean_utr_ka > 0.0 else 1.25))
-    sponge_ka = max(0.20, ka_mult * ref_ka)
     return sponge_mass, sponge_ka
 
 

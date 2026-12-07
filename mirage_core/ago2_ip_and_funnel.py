@@ -2,63 +2,21 @@
 from __future__ import annotations
 
 import base64
-from collections import Counter, deque
-from collections.abc import Iterator
-import contextlib
+from collections import Counter
 import csv
-from dataclasses import dataclass
-from datetime import datetime, timezone
-import gzip
-import hashlib
-import heapq
-import inspect
 import io
-import itertools
-import json
 import math
-import os
 from pathlib import Path
-import random
 import re
 import sqlite3
-import sys
-import threading
 from typing import Any
-import uuid
-from zipfile import BadZipFile, ZipFile
-import zlib
-
-
-_BOOT_DEFAULTS: dict[str, Any] = {
-    "DEFAULT_ACTIVE_MIRNA_FRACTION": 0.5,
-    "DEFAULT_AGO2_IP_REPLICATE_AGGREGATION_MODE": "biological_replicates",
-    "DEFAULT_CLOSE_SITE_INTERACTION_MODE": "none",
-    "DEFAULT_CONTINUOUS_SURVIVAL_FORMULA": "additive_log_efficacy",
-    "DEFAULT_COUPLED_KINETIC_CALIBRATION_MODE": "baseline_calibrated",
-    "MAX_EXACT_ISOFORM_LFP_AMBIGUOUS_SITES": 8,
-}
-
-
-class _ServerAnalysisLazyProxy:
-    __slots__ = ()
-
-    def __getattr__(self, name: str) -> Any:
-        mod = sys.modules.get("server.analysis")
-        if mod is not None and hasattr(mod, name):
-            return getattr(mod, name)
-        if name in _BOOT_DEFAULTS:
-            return _BOOT_DEFAULTS[name]
-        if mod is None:
-            import server.analysis as mod  # type: ignore
-        return getattr(mod, name)
-
-
-_sa: Any = _ServerAnalysisLazyProxy()
-
-
-def _bind_server_analysis_module(mod: Any) -> None:
-    global _sa
-    _sa = mod
+from mirage_core.mirna_token_resolver import is_sequencing_qc_artifact_token, resolve_human_mirna_token
+from mirage_core.types_and_constants import (
+    DEFAULT_ACTIVE_MIRNA_FRACTION,
+    DEFAULT_AGO2_IP_REPLICATE_AGGREGATION_MODE,
+    DEFAULT_CLOSE_SITE_INTERACTION_MODE,
+    DEFAULT_CONTINUOUS_SURVIVAL_FORMULA,
+)
 
 __all__ = [
     'VALID_POST_AGO2_IP_DENOMINATOR_SCOPES',
@@ -94,10 +52,10 @@ def enrich_perturbation_rows_and_recommendations(
     counterfactual_sites_b: dict[str, list[list[Any]]] | None = None,
     utr_isoform_profiles: dict[str, list[dict[str, Any]]] | None = None,
     baseline_subpop_calibration_by_gene: dict[str, dict[str, Any]] | None = None,
-    continuous_survival_formula: str = _sa.DEFAULT_CONTINUOUS_SURVIVAL_FORMULA,
+    continuous_survival_formula: str = DEFAULT_CONTINUOUS_SURVIVAL_FORMULA,
     site_overlap_mode: str = "competitive",
     steric_exclusion_gap_nt: int = 0,
-    close_site_interaction_mode: str = _sa.DEFAULT_CLOSE_SITE_INTERACTION_MODE,
+    close_site_interaction_mode: str = DEFAULT_CLOSE_SITE_INTERACTION_MODE,
     perturbed_members_set: set[str] | None = None,
     sibling_family_set: set[str] | None = None,
     candidate_meta_by_gene: dict[str, dict[str, Any]] | None = None,
@@ -138,7 +96,7 @@ def enrich_perturbation_rows_and_recommendations(
         if candidate_meta_by_gene
         else None
     )
-    cascade_delta, active_tf_drivers, tf_diagnostics = _sa.propagate_tf_cascade(
+    cascade_delta, active_tf_drivers, tf_diagnostics = _ec.propagate_tf_cascade(
         db_path,
         primary_fc,
         baseline_tpm,
@@ -159,7 +117,7 @@ def enrich_perturbation_rows_and_recommendations(
         total_lfc = primary_fc.get(g, 0.0) + cascade_delta.get(g, 0.0)
         updated_unnorm[g] = tpm_a * math.pow(2.0, max(-15.0, min(15.0, total_lfc)))
     total_unnorm = math.fsum(updated_unnorm.values())
-    norm_scale = (_sa.TPM_TOTAL / total_unnorm) if total_unnorm > 0 else 1.0
+    norm_scale = (_ec.TPM_TOTAL / total_unnorm) if total_unnorm > 0 else 1.0
 
     p_set = perturbed_members_set or set()
     sib_set = (sibling_family_set or set()) - p_set
@@ -283,7 +241,7 @@ def enrich_perturbation_rows_and_recommendations(
             prop_other_lfc = 0.0
 
         if use_counterfactual_survival:
-            pert_lfc, sib_lfc, other_lfc, nonlin_lfc, recon_err_lfc = _sa.evaluate_gene_counterfactual_channels(
+            pert_lfc, sib_lfc, other_lfc, nonlin_lfc, recon_err_lfc = _ec.evaluate_gene_counterfactual_channels(
                 (counterfactual_sites_a or {}).get(g),
                 (counterfactual_sites_b or {}).get(g),
                 p_lfc,
@@ -317,7 +275,7 @@ def enrich_perturbation_rows_and_recommendations(
             other_lfc = p_lfc
 
         is_direct = g in direct_target_genes
-        role = "TF_Regulator" if g in _sa.HUMAN_TF_REGULATORS else "Effector"
+        role = "TF_Regulator" if g in _ec.HUMAN_TF_REGULATORS else "Effector"
         if row_dir == "unchanged":
             mech = "unchanged"
         elif abs(c_lfc) > abs(p_lfc) and abs(c_lfc) >= 0.02:
@@ -736,7 +694,7 @@ def compute_prediction_funnel_and_layers(
             "computedZeroNetShiftGenes": int(zero_reason_counts.get("computed_zero_net_shift", 0)),
         },
     }
-    med_dir_primary = round(_sa._median_float(direct_primary_lfcs), 6) if direct_primary_lfcs else 0.0
+    med_dir_primary = round(_ec._median_float(direct_primary_lfcs), 6) if direct_primary_lfcs else 0.0
     layer_summary = {
         "directTargetLayer": {
             "candidateGeneCount": s1_db_cands,
@@ -798,8 +756,8 @@ def resolve_perturbation_plan_and_weights(
     default_stage = str(preset.get("stage") or "total_mature_mirna")
     if perturbation_stage_override is not None and str(perturbation_stage_override).strip():
         perturbation_stage = str(perturbation_stage_override).strip().lower()
-        if perturbation_stage not in _sa.VALID_PERTURBATION_STAGES:
-            raise ValueError(f"perturbationStage must be one of {sorted(_sa.VALID_PERTURBATION_STAGES)}.")
+        if perturbation_stage not in _ec.VALID_PERTURBATION_STAGES:
+            raise ValueError(f"perturbationStage must be one of {sorted(_ec.VALID_PERTURBATION_STAGES)}.")
     else:
         perturbation_stage = default_stage
     multiplier = float(preset["multiplier"]) if preset.get("multiplier") is not None else None
@@ -815,8 +773,8 @@ def resolve_perturbation_plan_and_weights(
     locus_diagnostics: dict[str, Any] | None = None
     target_accessible_fractions: dict[str, float] | None = None
 
-    canonical = _sa.canonical_from_payload(conn, raw_mirna)
-    families, family_members = _sa.seed_family_members_for_mirna(conn, canonical)
+    canonical = _ec.canonical_from_payload(conn, raw_mirna)
+    families, family_members = _ec.seed_family_members_for_mirna(conn, canonical)
     eff_perturb_family = bool(perturb_family)
 
     if preset_mode == "no_change":
@@ -847,7 +805,7 @@ def resolve_perturbation_plan_and_weights(
         if eff_perturb_family:
             expanded_ret: dict[str, float] = {}
             for m in family_members:
-                ret_m, del_m, _all_m, _cnt_m, _amb_m = _sa.compute_locus_ko_retention_factors(
+                ret_m, del_m, _all_m, _cnt_m, _amb_m = _ec.compute_locus_ko_retention_factors(
                     conn, m, all_loci=True
                 )
                 expanded_ret.update(ret_m)
@@ -855,7 +813,7 @@ def resolve_perturbation_plan_and_weights(
             per_arm_retention = expanded_ret
             perturbed_members = sorted(expanded_ret.keys())
         else:
-            ret_map, del_loci, all_loci, arm_counts, amb_used, locus_diag = _sa.compute_locus_ko_retention_and_diagnostics(
+            ret_map, del_loci, all_loci, arm_counts, amb_used, locus_diag = _ec.compute_locus_ko_retention_and_diagnostics(
                 conn,
                 canonical,
                 all_loci=all_loci_flag,
@@ -911,7 +869,7 @@ def resolve_perturbation_plan_and_weights(
                     f"CRISPR前駆体ヘアピンKO ({del_names}): 同一遺伝子座の相方鎖 ({', '.join(zero_co_arms)}) も同時に消失(×0)としてシミュレートしました。"
                 )
     elif preset_mode == "cluster_fold":
-        cluster_id, cluster_label, perturbed_members, cluster_ret = _sa.cluster_members_for_mirna(conn, canonical)
+        cluster_id, cluster_label, perturbed_members, cluster_ret = _ec.cluster_members_for_mirna(conn, canonical)
         per_arm_retention = cluster_ret
         if cluster_label:
             partial_c = [f"{a} (残存{r * 100:.0f}%)" for a, r in cluster_ret.items() if 0.0 < r < 1.0]
@@ -924,7 +882,7 @@ def resolve_perturbation_plan_and_weights(
                 f"{canonical} は登録クラスター外のため、同一前駆体ローカス ({', '.join(perturbed_members)}) を対象としました。"
             )
     elif preset_mode == "cluster_occupancy":
-        cluster_id, cluster_label, perturbed_members, _cluster_ret = _sa.cluster_members_for_mirna(conn, canonical)
+        cluster_id, cluster_label, perturbed_members, _cluster_ret = _ec.cluster_members_for_mirna(conn, canonical)
         if cluster_label:
             extra_warnings.append(
                 f"ポリシストロニック・クラスター共発現 ({cluster_label}): 計{len(perturbed_members)}成熟鎖にモデル重みシェアを配分しました。"
@@ -934,7 +892,7 @@ def resolve_perturbation_plan_and_weights(
                 f"{canonical} は登録クラスター外のため、同一前駆体ローカス ({', '.join(perturbed_members)}) を対象としました。"
             )
     elif preset_mode == "lentiviral_occupancy":
-        perturbed_members = family_members if eff_perturb_family else _sa.stem_sister_arms_for_mirna(conn, canonical)
+        perturbed_members = family_members if eff_perturb_family else _ec.stem_sister_arms_for_mirna(conn, canonical)
     else:
         perturbed_members = family_members if eff_perturb_family else [canonical]
 
@@ -949,7 +907,7 @@ def resolve_perturbation_plan_and_weights(
     if preset_mode in {"mimic_occupancy", "lentiviral_occupancy", "cluster_occupancy"}:
         assert occupancy is not None and 0.0 < occupancy < 1.0
         perturbation_stage = "ago2_loaded_guide"
-        variant_weights, fallback_used = _sa.build_exogenous_pool_share_weights(
+        variant_weights, fallback_used = _ec.build_exogenous_pool_share_weights(
             base_weights,
             perturbed_members,
             canonical,
@@ -983,7 +941,7 @@ def resolve_perturbation_plan_and_weights(
         if target_accessible_fractions:
             for m_k, af_v in target_accessible_fractions.items():
                 eff_accessible_weights[m_k] = max(0.0, base_weights.get(m_k, 0.0)) * af_v
-        paralog_diagnostics = _sa.compute_paralog_diagnostics(
+        paralog_diagnostics = _ec.compute_paralog_diagnostics(
             base_weights,
             families,
             family_members,
@@ -997,7 +955,7 @@ def resolve_perturbation_plan_and_weights(
             if len(perturbed_members) > 1:
                 fam_cal_sum = sum(max(0.0, base_weights.get(m, 0.0)) for m in perturbed_members)
                 if fam_cal_sum <= 0:
-                    fb_cal = _sa.min_positive_expression(base_weights)
+                    fb_cal = _ec.min_positive_expression(base_weights)
                     variant_weights[canonical] = fb_cal * multiplier
                 else:
                     for member in perturbed_members:
@@ -1006,7 +964,7 @@ def resolve_perturbation_plan_and_weights(
             else:
                 b_cal = base_weights.get(canonical, 0.0)
                 if b_cal <= 0:
-                    b_cal = _sa.min_positive_expression(base_weights)
+                    b_cal = _ec.min_positive_expression(base_weights)
                 variant_weights[canonical] = b_cal * multiplier
         else:
             expressed_members = [m for m in perturbed_members if base_weights.get(m, 0.0) > 0.0]
@@ -1023,7 +981,7 @@ def resolve_perturbation_plan_and_weights(
                 )
                 if member in base_weights:
                     variant_weights[member] = max(0.0, base_weights[member]) * factor
-            paralog_diagnostics = _sa.compute_paralog_diagnostics(
+            paralog_diagnostics = _ec.compute_paralog_diagnostics(
                 base_weights,
                 families,
                 family_members,
@@ -1037,7 +995,7 @@ def resolve_perturbation_plan_and_weights(
         if len(perturbed_members) > 1:
             fam_base_sum = sum(max(0.0, raw_base_weights.get(m, 0.0)) for m in perturbed_members)
             if fam_base_sum <= 0:
-                fallback_base = _sa.min_positive_expression(raw_base_weights)
+                fallback_base = _ec.min_positive_expression(raw_base_weights)
                 perturbed_raw_subset[canonical] = fallback_base * multiplier
                 extra_warnings.append(
                     f"All members of seed family ({', '.join(families)}) were absent in the input profile; "
@@ -1050,12 +1008,12 @@ def resolve_perturbation_plan_and_weights(
         else:
             baseline = raw_base_weights.get(canonical, 0.0)
             if baseline <= 0:
-                baseline = _sa.min_positive_expression(raw_base_weights)
+                baseline = _ec.min_positive_expression(raw_base_weights)
                 extra_warnings.append(
                     f"{canonical} was absent in the input profile; lowest positive input expression ({baseline:g}) was used as baseline."
                 )
             perturbed_raw_subset[canonical] = baseline * multiplier
-        calibrated_subset = _sa.calibrate_mirna_weights_for_ago2(conn, perturbed_raw_subset, ago2_loading_mode)
+        calibrated_subset = _ec.calibrate_mirna_weights_for_ago2(conn, perturbed_raw_subset, ago2_loading_mode)
         for m_key, m_val in calibrated_subset.items():
             variant_weights[m_key] = m_val
     else:
@@ -1094,12 +1052,12 @@ def resolve_perturbation_plan_and_weights(
             else:
                 perturbed_raw_subset[canonical] = baseline * factor
 
-        calibrated_subset = _sa.calibrate_mirna_weights_for_ago2(conn, perturbed_raw_subset, ago2_loading_mode)
+        calibrated_subset = _ec.calibrate_mirna_weights_for_ago2(conn, perturbed_raw_subset, ago2_loading_mode)
         for m_key, m_val in calibrated_subset.items():
             if m_val > 0.0 or m_key in base_weights:
                 variant_weights[m_key] = m_val
 
-        paralog_diagnostics = _sa.compute_paralog_diagnostics(
+        paralog_diagnostics = _ec.compute_paralog_diagnostics(
             base_weights,
             families,
             family_members,
@@ -1147,14 +1105,14 @@ VALID_POST_AGO2_IP_DENOMINATOR_SCOPES: frozenset[str] = frozenset(
 def parse_ago2_ip_replicate_aggregation_mode(raw_mode: Any) -> str:
     """Normalize explicit AGO2-IP multi-column aggregation mode ('biological_replicates' vs 'technical_pool')."""
     if raw_mode in (None, ""):
-        return _sa.DEFAULT_AGO2_IP_REPLICATE_AGGREGATION_MODE
+        return DEFAULT_AGO2_IP_REPLICATE_AGGREGATION_MODE
     m_str = str(raw_mode).strip().lower()
     if m_str in {"biological_replicates", "equal_weight_biological_replicates", "per_library_normalized"}:
         return "biological_replicates"
     if m_str in {"technical_pool", "technical_lanes_pool", "pooled_reads", "sum_reads"}:
         return "technical_pool"
     raise ValueError(
-        f"AGO2-IP replicateAggregationMode must be one of {sorted(_sa.VALID_AGO2_IP_REPLICATE_AGGREGATION_MODES)}."
+        f"AGO2-IP replicateAggregationMode must be one of {sorted(_ec.VALID_AGO2_IP_REPLICATE_AGGREGATION_MODES)}."
     )
 
 
@@ -1163,7 +1121,8 @@ def _parse_ago2_ip_table_preserving_denominator(
     *,
     raw_counts: dict[str, Any] | None = None,
     raw_csv: str = "",
-    replicate_aggregation_mode: str = _sa.DEFAULT_AGO2_IP_REPLICATE_AGGREGATION_MODE,
+    replicate_aggregation_mode: str = DEFAULT_AGO2_IP_REPLICATE_AGGREGATION_MODE,
+    sample_column: str | None = None,
 ) -> dict[str, Any]:
     """Unified AGO2-IP guide table parser shared identically by Baseline A (`inputType='ago2_ip'`) and Post-Perturbation B (`postPerturbationAgo2Ip`).
 
@@ -1191,7 +1150,7 @@ def _parse_ago2_ip_table_preserving_denominator(
             col0.append((name_raw, fv))
         raw_col_vectors.append(col0)
     elif raw_csv:
-        dialect = _sa.sniff_dialect(raw_csv)
+        dialect = _ec.sniff_dialect(raw_csv)
         rows_c = [
             [cell.strip() for cell in row]
             for row in csv.reader(io.StringIO(raw_csv), dialect)
@@ -1200,11 +1159,24 @@ def _parse_ago2_ip_table_preserving_denominator(
         if not rows_c:
             raise ValueError("AGO2-IP table input is empty.")
         start_r = 0
-        if len(rows_c[0]) >= 2 and _sa.parse_float(rows_c[0][1]) is None:
+        header_cells: list[str] | None = None
+        if len(rows_c[0]) >= 2 and _ec.parse_float(rows_c[0][1]) is None:
             start_r = 1
+            header_cells = rows_c[0]
         data_rows = rows_c[start_r:]
         if not data_rows:
             raise ValueError("AGO2-IP table input has header only and zero count rows.")
+        selected_col_offset: int | None = None
+        if sample_column and sample_column.strip():
+            if header_cells is None:
+                raise ValueError(f"AGO2-IP sampleColumn '{sample_column}' requested on headerless table.")
+            hdr_tail = [c.strip() for c in header_cells[1:]]
+            matches_sc = [idx_h for idx_h, hc in enumerate(hdr_tail) if hc.lower() == sample_column.strip().lower()]
+            if len(matches_sc) != 1:
+                raise ValueError(
+                    f"AGO2-IP sampleColumn '{sample_column}' was not uniquely found in header {hdr_tail}."
+                )
+            selected_col_offset = matches_sc[0]
         expected_n_cols: int | None = None
         for r_idx, r_cells in enumerate(data_rows, start=start_r + 1):
             if len(r_cells) < 2:
@@ -1212,12 +1184,18 @@ def _parse_ago2_ip_table_preserving_denominator(
             nm_c = r_cells[0].strip()
             if not nm_c:
                 continue
-            vals_row = [_sa.parse_float(tok) for tok in r_cells[1:] if tok != ""]
+            vals_row = [_ec.parse_float(tok) for tok in r_cells[1:] if tok != ""]
             if not vals_row or any(vv is None for vv in vals_row):
                 raise ValueError(f"AGO2-IP table line {r_idx} contains non-numeric count value.")
             clean_vals = [float(vv) for vv in vals_row if vv is not None]
             if any((not math.isfinite(vv) or vv < 0.0) for vv in clean_vals):
                 raise ValueError(f"AGO2-IP table line {r_idx} counts must be finite and >= 0.")
+            if selected_col_offset is not None:
+                if selected_col_offset >= len(clean_vals):
+                    raise ValueError(
+                        f"AGO2-IP table line {r_idx} has {len(clean_vals)} count columns, missing sampleColumn '{sample_column}'."
+                    )
+                clean_vals = [clean_vals[selected_col_offset]]
             if expected_n_cols is None:
                 expected_n_cols = len(clean_vals)
                 raw_col_vectors = [[] for _ in range(expected_n_cols)]
@@ -1231,55 +1209,63 @@ def _parse_ago2_ip_table_preserving_denominator(
     if not raw_col_vectors:
         raise ValueError("AGO2-IP counts must have positive total sequenced count.")
 
-    alias_map = _sa.read_alias_map(conn)
+    alias_map = _ec.read_alias_map(conn)
     seq_idx: tuple[dict[str, list[str]], list[int]] | None = None
     seq_idx_loaded = False
-    label_resolution_cache: dict[str, str | None] = {}
+    label_resolution_cache: dict[str, tuple[str, ...]] = {}
+    table_raw_lower = {
+        _ec.name_key(nm_r)
+        for col_v in raw_col_vectors
+        for nm_r, _fv_r in col_v
+        if nm_r and not is_sequencing_qc_artifact_token(nm_r)
+    }
 
-    def _resolve_guide_label(raw_label: str) -> str | None:
+    def _resolve_guide_labels(raw_label: str) -> tuple[str, ...]:
         nonlocal seq_idx, seq_idx_loaded
-        if raw_label == _sa.INERT_UNANNOTATED_AGO2_IP_ID:
-            return None
+        if raw_label == _ec.INERT_UNANNOTATED_AGO2_IP_ID:
+            return ()
         if raw_label in label_resolution_cache:
             return label_resolution_cache[raw_label]
-        cands_m, matched_m = _sa.normalize_mirna_names(raw_label, alias_map)
-        can_m: str | None = None
-        ambig_cands: list[str] | None = None
-        if matched_m:
-            if len(cands_m) == 1:
-                can_m = cands_m[0]
-            else:
-                ambig_cands = list(cands_m)
+        cands_m, matched_m = resolve_human_mirna_token(
+            raw_label, alias_map, conn=conn, table_raw_lower=table_raw_lower
+        )
+        resolved_tup: tuple[str, ...] = ()
+        if matched_m and cands_m:
+            resolved_tup = tuple(cands_m)
         else:
             lbl_up = raw_label.strip().upper()
-            if len(lbl_up) >= _sa.MIN_SEQUENCE_MATCH_LENGTH and set(lbl_up) <= {"A", "C", "G", "U", "T", "N"}:
+            if len(lbl_up) >= _ec.MIN_SEQUENCE_MATCH_LENGTH and set(lbl_up) <= {"A", "C", "G", "U", "T", "N"}:
                 if not seq_idx_loaded:
                     seq_idx_loaded = True
                     try:
-                        seq_idx = _sa.mirna_sequence_index(conn)
+                        seq_idx = _ec.mirna_sequence_index(conn)
                     except ValueError:
                         seq_idx = None
                 if seq_idx is not None:
-                    seq_cands = _sa.assign_read_to_mirnas(raw_label, seq_idx)
-                    if len(seq_cands) == 1:
-                        can_m = seq_cands[0]
-                    elif len(seq_cands) > 1:
-                        ambig_cands = list(seq_cands)
-        if ambig_cands is not None:
-            raise ValueError(f"miRNA name/sequence maps to multiple miRBase IDs in AGO2-IP input: {raw_label}")
-        label_resolution_cache[raw_label] = can_m
-        return can_m
+                    seq_cands = _ec.assign_read_to_mirnas(raw_label, seq_idx)
+                    if seq_cands:
+                        resolved_tup = tuple(dict.fromkeys(seq_cands))
+        label_resolution_cache[raw_label] = resolved_tup
+        return resolved_tup
 
     panel_member_ids: set[str] = set()
     per_lib_parsed: list[dict[str, Any]] = []
+    qc_excluded_by_label_tot: dict[str, float] = {}
     for lib_idx, col_pairs in enumerate(raw_col_vectors, start=1):
         annot_c: dict[str, float] = {}
         unannot_c: dict[str, float] = {}
+        qc_c: dict[str, float] = {}
         for raw_label, fv in col_pairs:
-            can_m = _resolve_guide_label(raw_label)
-            if can_m is not None:
-                panel_member_ids.add(can_m)
-                annot_c[can_m] = annot_c.get(can_m, 0.0) + fv
+            if is_sequencing_qc_artifact_token(raw_label):
+                qc_c[raw_label] = qc_c.get(raw_label, 0.0) + fv
+                qc_excluded_by_label_tot[raw_label] = qc_excluded_by_label_tot.get(raw_label, 0.0) + fv
+                continue
+            cans_m = _resolve_guide_labels(raw_label)
+            if cans_m:
+                share_fv = fv / float(len(cans_m))
+                for can_m in cans_m:
+                    panel_member_ids.add(can_m)
+                    annot_c[can_m] = annot_c.get(can_m, 0.0) + share_fv
             else:
                 unannot_c[raw_label] = unannot_c.get(raw_label, 0.0) + fv
         pos_a_c = {cm: val for cm, val in annot_c.items() if val > 0.0}
@@ -1294,8 +1280,10 @@ def _parse_ago2_ip_table_preserving_denominator(
                 "annotatedByGuide": annot_c,
                 "positiveAnnotatedByGuide": pos_a_c,
                 "unannotatedByLabel": pos_u_c,
+                "qcExcludedByLabel": {k_q: v_q for k_q, v_q in qc_c.items() if v_q > 0.0},
                 "annotatedReads": ar_c,
                 "unannotatedReads": ur_c,
+                "qcExcludedReads": math.fsum(v_q for v_q in qc_c.values() if v_q > 0.0),
                 "totalReads": tr_c,
             }
         )
@@ -1360,12 +1348,16 @@ def _parse_ago2_ip_table_preserving_denominator(
     total_reads = annot_reads + unannot_reads
     if total_reads <= 0.0:
         raise ValueError("AGO2-IP counts must have positive total sequenced count.")
+    pos_qc_excluded = {k_q: v_q for k_q, v_q in qc_excluded_by_label_tot.items() if v_q > 0.0}
+    qc_excluded_reads = math.fsum(pos_qc_excluded.values())
     return {
         "panelMemberIds": all_guides_sorted,
         "zeroMeasuredPanelGuides": sorted(cm for cm in all_guides_sorted if annotated_by_guide.get(cm, 0.0) <= 0.0),
         "annotatedByGuide": annotated_by_guide,
         "positiveAnnotatedByGuide": pos_annotated,
         "unannotatedByLabel": pos_unannotated,
+        "qcExcludedArtifactByLabel": pos_qc_excluded,
+        "qcExcludedArtifactReads": qc_excluded_reads,
         "annotatedReads": annot_reads,
         "unannotatedReads": unannot_reads,
         "totalReads": total_reads,
@@ -1390,7 +1382,7 @@ def parse_baseline_ago2_ip_payload(
     raw_base_ip_spec: Any = None,
     transient_input_path: Path | None = None,
     transient_source_label: str | None = None,
-    default_cellular_occupancy: float = _sa.DEFAULT_ACTIVE_MIRNA_FRACTION,
+    default_cellular_occupancy: float = DEFAULT_ACTIVE_MIRNA_FRACTION,
     explicit_occupancy_measured: bool = False,
 ) -> dict[str, Any]:
     """Parse Baseline A (`inputType == 'ago2_ip'`) through the identical denominator-preserving AGO2-IP parser as Post-Perturbation B."""
@@ -1450,6 +1442,13 @@ def parse_baseline_ago2_ip_payload(
         else (spec.get("mirnaCounts") if spec.get("mirnaCounts") is not None else payload.get("guideCounts"))
     )
     raw_csv = str(spec.get("csvText") or "").strip()
+    sample_col_a = str(
+        spec.get("sampleColumn")
+        or payload.get("sampleColumn")
+        or payload.get("mirnaValueColumn")
+        or opts_in.get("mirnaValueColumn")
+        or ""
+    ).strip() or None
     source_label = str(spec.get("sampleId") or payload.get("fileName") or transient_source_label or "baseline_ago2_ip").strip()
     warn_list: list[str] = []
 
@@ -1519,38 +1518,38 @@ def parse_baseline_ago2_ip_payload(
         input_fmt = "ago2_ip_dict"
     elif raw_csv:
         tbl_parsed = _parse_ago2_ip_table_preserving_denominator(
-            conn, raw_csv=raw_csv, replicate_aggregation_mode=rep_agg_mode
+            conn, raw_csv=raw_csv, replicate_aggregation_mode=rep_agg_mode, sample_column=sample_col_a
         )
         input_fmt = "ago2_ip_table"
     else:
         # Extract inline CSV/table or FASTA/FASTQ from standard Step 1 payload fields
         table_text: str | None = None
         if transient_input_path is not None:
-            fmt_p = _sa.detect_text_input_format("", transient_input_path.name)
+            fmt_p = _ec.detect_text_input_format("", transient_input_path.name)
             if fmt_p == "table" and not "".join(transient_input_path.suffixes).lower().endswith(".zip"):
-                with _sa.open_sequence_text_path(transient_input_path) as fh_ip:
-                    table_text = fh_ip.read(_sa.MAX_INLINE_DECOMPRESSED_BYTES + 1)
+                with _ec.open_sequence_text_path(transient_input_path) as fh_ip:
+                    table_text = fh_ip.read(_ec.MAX_INLINE_DECOMPRESSED_BYTES + 1)
                 source_label = transient_source_label or str(transient_input_path)
         elif payload.get("fileContentBase64"):
             raw_b = base64.b64decode(str(payload["fileContentBase64"]), validate=True)
             fn_b = str(payload.get("fileName") or "")
             suf_b = "".join(Path(fn_b).suffixes).lower()
             if not suf_b.endswith(".zip"):
-                txt_b = _sa.gzip_decompress_limited(raw_b).decode("utf-8", errors="replace") if suf_b.endswith(".gz") else raw_b.decode("utf-8", errors="replace")
-                if _sa.detect_text_input_format(txt_b, fn_b) == "table":
+                txt_b = _ec.gzip_decompress_limited(raw_b).decode("utf-8", errors="replace") if suf_b.endswith(".gz") else raw_b.decode("utf-8", errors="replace")
+                if _ec.detect_text_input_format(txt_b, fn_b) == "table":
                     table_text = txt_b
-        elif not payload.get("demoInput") and not _sa.server_file_path_from_payload(payload):
+        elif not payload.get("demoInput") and not _ec.server_file_path_from_payload(payload):
             txt_in = str(payload.get("fileText") or payload.get("pastedText") or "")
-            if _sa.detect_text_input_format(txt_in, str(payload.get("fileName") or "")) == "table":
+            if _ec.detect_text_input_format(txt_in, str(payload.get("fileName") or "")) == "table":
                 table_text = txt_in
 
         if table_text is not None:
             tbl_parsed = _parse_ago2_ip_table_preserving_denominator(
-                conn, raw_csv=table_text, replicate_aggregation_mode=rep_agg_mode
+                conn, raw_csv=table_text, replicate_aggregation_mode=rep_agg_mode, sample_column=sample_col_a
             )
             input_fmt = "table"
         else:
-            seq_parsed = _sa.parse_mirna_payload(
+            seq_parsed = _ec.parse_mirna_payload(
                 conn,
                 payload,
                 transient_input_path=transient_input_path,
@@ -1605,7 +1604,7 @@ def parse_baseline_ago2_ip_payload(
         panel_pi = {cm: val / panel_denom for cm, val in sorted(pos_annot.items())}
         if unannot_reads > 0.0:
             un_sh = unannot_reads / panel_denom
-            panel_pi[_sa.INERT_UNANNOTATED_AGO2_IP_ID] = un_sh
+            panel_pi[_ec.INERT_UNANNOTATED_AGO2_IP_ID] = un_sh
             warn_list.append(
                 f"基準AGO2-IP未同定ガイド質量保持 [unannotated_ago2_ip_mass_retained]: 未登録ガイド {len(unannot_labels)}種 "
                 f"({unannot_reads:g}/{tot_reads:g} reads, {un_sh * 100.0:.2f}%) を測定分母から除外せず不活性装填AGO2質量として保存しました。"
@@ -1618,12 +1617,12 @@ def parse_baseline_ago2_ip_payload(
             outside_panel_sh = max(0.0, 1.0 - obs_panel_sh)
             pi_a = {cm: obs_panel_sh * p for cm, p in panel_pi.items()}
             if outside_panel_sh > 1e-15:
-                pi_a[_sa.INERT_OUTSIDE_PANEL_AGO2_IP_ID] = pi_a.get(_sa.INERT_OUTSIDE_PANEL_AGO2_IP_ID, 0.0) + outside_panel_sh
+                pi_a[_ec.INERT_OUTSIDE_PANEL_AGO2_IP_ID] = pi_a.get(_ec.INERT_OUTSIDE_PANEL_AGO2_IP_ID, 0.0) + outside_panel_sh
         else:
             outside_mass_unk = True
             outside_panel_sh = 0.50
             pi_a = {cm: 0.50 * p for cm, p in panel_pi.items()}
-            pi_a[_sa.INERT_OUTSIDE_PANEL_AGO2_IP_ID] = pi_a.get(_sa.INERT_OUTSIDE_PANEL_AGO2_IP_ID, 0.0) + 0.50
+            pi_a[_ec.INERT_OUTSIDE_PANEL_AGO2_IP_ID] = pi_a.get(_ec.INERT_OUTSIDE_PANEL_AGO2_IP_ID, 0.0) + 0.50
             warn_list.append(
                 "基準部分パネルAGO2-IP未同定質量注意 [partial_panel_outside_mass_unknown]: observedPanelLoadedShare が未指定のため "
                 "パネル外質量を公称 50% として保持しました。"
@@ -1663,8 +1662,10 @@ def parse_baseline_ago2_ip_payload(
         "totalSequencedReads": round(float(tbl_parsed.get("rawTotalSequencedReadsSum") or tot_reads), 6),
         "annotatedGuideReads": round(annot_reads, 6),
         "unannotatedGuideReads": round(unannot_reads, 6),
+        "qcExcludedArtifactReads": round(float(tbl_parsed.get("qcExcludedArtifactReads") or 0.0), 6),
+        "qcExcludedArtifactNames": sorted((tbl_parsed.get("qcExcludedArtifactByLabel") or {}).keys()),
         "unannotatedGuideNames": unannot_labels,
-        "unannotatedLoadedShare": round(float(pi_a.get(_sa.INERT_UNANNOTATED_AGO2_IP_ID, 0.0)), 6),
+        "unannotatedLoadedShare": round(float(pi_a.get(_ec.INERT_UNANNOTATED_AGO2_IP_ID, 0.0)), 6),
         "outsidePanelLoadedShare": round(outside_panel_sh, 6),
         "observedPanelLoadedShare": round(obs_panel_sh, 6) if obs_panel_sh is not None else None,
         "outsidePanelMassUnknown": outside_mass_unk,
@@ -1770,6 +1771,7 @@ def parse_post_perturbation_ago2_ip(
 
     raw_counts = raw_post_ip.get("guideCounts") if raw_post_ip.get("guideCounts") is not None else raw_post_ip.get("mirnaCounts")
     raw_csv = str(raw_post_ip.get("csvText") or "").strip()
+    sample_col_b = str(raw_post_ip.get("sampleColumn") or "").strip() or None
     raw_obs_share = raw_post_ip.get("observedPerturbedLoadedShare")
     raw_rep_tables = raw_post_ip.get("replicateGuideCounts")
     rep_agg_mode = parse_ago2_ip_replicate_aggregation_mode(raw_post_ip.get("replicateAggregationMode"))
@@ -1782,7 +1784,7 @@ def parse_post_perturbation_ago2_ip(
             conn, raw_counts=raw_counts, replicate_aggregation_mode=rep_agg_mode
         )
         t_csv = _parse_ago2_ip_table_preserving_denominator(
-            conn, raw_csv=raw_csv, replicate_aggregation_mode=rep_agg_mode
+            conn, raw_csv=raw_csv, replicate_aggregation_mode=rep_agg_mode, sample_column=sample_col_b
         )
         d_tot = t_dict["totalReads"]
         c_tot = t_csv["totalReads"]
@@ -1855,7 +1857,7 @@ def parse_post_perturbation_ago2_ip(
                 out_c[m_out] = out_c.get(m_out, 0.0) + rem_share * (w_out / outside_base_sum)
         else:
             # Even when baseline had no named outside-panel guides, preserve outside-panel loaded AGO2 mass!
-            out_c[_sa.INERT_OUTSIDE_PANEL_AGO2_IP_ID] = out_c.get(_sa.INERT_OUTSIDE_PANEL_AGO2_IP_ID, 0.0) + rem_share
+            out_c[_ec.INERT_OUTSIDE_PANEL_AGO2_IP_ID] = out_c.get(_ec.INERT_OUTSIDE_PANEL_AGO2_IP_ID, 0.0) + rem_share
         return out_c
 
     parsed_lib_cols = 1
@@ -1867,6 +1869,7 @@ def parse_post_perturbation_ago2_ip(
                 raw_counts=raw_counts if has_dict_counts else None,
                 raw_csv="" if has_dict_counts else raw_csv,
                 replicate_aggregation_mode=rep_agg_mode,
+                sample_column=None if has_dict_counts else sample_col_b,
             )
             parsed_lib_cols = int(tbl_parsed.get("parsedLibraryColumnCount") or 1)
             per_lib_reads_list = tbl_parsed.get("perLibraryTotalReads")
@@ -1962,7 +1965,7 @@ def parse_post_perturbation_ago2_ip(
             panel_pi = {cm: (val / panel_denom) for cm, val in sorted(annot_map.items()) if val > 0.0}
             if unannotated_guide_reads > 0.0:
                 un_sh_in_panel = unannotated_guide_reads / panel_denom
-                panel_pi[_sa.INERT_UNANNOTATED_AGO2_IP_ID] = un_sh_in_panel
+                panel_pi[_ec.INERT_UNANNOTATED_AGO2_IP_ID] = un_sh_in_panel
                 warn_list.append(
                     f"AGO2-IP未同定ガイド質量保持 [unannotated_ago2_ip_mass_retained]: 未登録ガイド {len(unannotated_labels)}種 "
                     f"({unannotated_guide_reads:g}/{total_sequenced_reads:g} reads, パネル内 {un_sh_in_panel * 100.0:.2f}%) を "
@@ -2015,7 +2018,7 @@ def parse_post_perturbation_ago2_ip(
             pi_b = dict(panel_pi)
             outside_panel_loaded_share = 0.0
 
-        unannotated_loaded_share = float(pi_b.get(_sa.INERT_UNANNOTATED_AGO2_IP_ID, 0.0))
+        unannotated_loaded_share = float(pi_b.get(_ec.INERT_UNANNOTATED_AGO2_IP_ID, 0.0))
         obs_pert_share = math.fsum(pi_b.get(m, 0.0) for m in perturbed_members)
         if raw_obs_share not in (None, ""):
             explicit_s_chk = float(raw_obs_share)
@@ -2054,7 +2057,7 @@ def parse_post_perturbation_ago2_ip(
         unpert_base_sum = math.fsum(unpert_base_map.values())
         if obs_pert_share < 1.0 - 1e-12 and unpert_base_sum <= 0.0:
             # Preserve `(1 - obs_pert_share)` in explicit outside/unannotated AGO2 mass if no other baseline guide is named
-            unpert_base_map = {_sa.INERT_OUTSIDE_PANEL_AGO2_IP_ID: 1.0}
+            unpert_base_map = {_ec.INERT_OUTSIDE_PANEL_AGO2_IP_ID: 1.0}
             unpert_base_sum = 1.0
         pi_b = {}
         if obs_pert_share > 1e-15:
@@ -2069,7 +2072,7 @@ def parse_post_perturbation_ago2_ip(
         if rem_other > 1e-15 and unpert_base_sum > 0.0:
             for m_o, w_o in unpert_base_map.items():
                 pi_b[m_o] = rem_other * (w_o / unpert_base_sum)
-        outside_panel_loaded_share = float(pi_b.get(_sa.INERT_OUTSIDE_PANEL_AGO2_IP_ID, 0.0))
+        outside_panel_loaded_share = float(pi_b.get(_ec.INERT_OUTSIDE_PANEL_AGO2_IP_ID, 0.0))
         measurement_mode = "empirical_post_ago2_ip_perturbed_share"
     else:
         raise ValueError(
@@ -2105,6 +2108,8 @@ def parse_post_perturbation_ago2_ip(
         "zeroMeasuredPanelGuides": zero_panel_guides_list if (has_dict_counts or has_csv_counts or parsed_reps is not None) else [],
         "unannotatedGuideReads": round(unannotated_guide_reads, 6) if unannotated_guide_reads is not None else None,
         "unannotatedGuideNames": unannotated_labels,
+        "qcExcludedArtifactReads": round(float(tbl_parsed.get("qcExcludedArtifactReads") or 0.0), 6) if (has_dict_counts or has_csv_counts or parsed_reps is not None) else 0.0,
+        "qcExcludedArtifactNames": sorted((tbl_parsed.get("qcExcludedArtifactByLabel") or {}).keys()) if (has_dict_counts or has_csv_counts or parsed_reps is not None) else [],
         "unannotatedLoadedShare": round(unannotated_loaded_share, 6),
         "outsidePanelLoadedShare": round(outside_panel_loaded_share, 6) if outside_panel_loaded_share is not None else None,
         "unknownMassTargetBindingMode": "inert_ago2_slot_holder_with_sensitivity_bounds",
@@ -2199,6 +2204,10 @@ def _reclassify_and_rebuild_perturbation_tables(
         "direction",
         "fold_change",
         "log2_fold_change",
+        "calibrated_log2_fold_change",
+        "calibrated_candidate_1_5x",
+        "fractional_derepression_eta",
+        "competition_hijack_z_score",
         "compositional_tpm_log2fc",
         "mechanism_class",
         "zero_effect_reason",
@@ -2395,3 +2404,6 @@ def _reclassify_and_rebuild_perturbation_tables(
         },
     }
     return changed_1_5x_new, changed_2_0x_new, recommendations
+
+
+from mirage_core import engine_core as _ec  # noqa: E402

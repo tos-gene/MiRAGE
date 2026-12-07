@@ -1,5 +1,6 @@
 """Replay the frozen external comparison on GSE52530 and GSE197483."""
 import argparse
+import contextlib
 import csv
 import gzip
 import json
@@ -11,7 +12,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from mirage_core.presets import CALIBRATION_COEFFICIENT_PROVENANCE
+from mirage_core.atlas_sidecar import SIDECAR_FILENAME
+from mirage_core.presets import (
+    CALIBRATION_COEFFICIENT_PROVENANCE,
+    DEFAULT_CANONICAL_PRESET_ID,
+)
 from scripts import run_benchmark_evaluation as B
 from scripts import benchmark_rank_contrast as R
 from scripts import prepare_geo_hek293t as prepare
@@ -131,15 +136,30 @@ def render_study_table(doc, *, include_mirbooking=None):
             lines.append(f"| {study} | {cells} |")
         return "\n".join(lines) + "\n"
 
-    lines = [
-        "# External comparisons of directional Hits@20 (including Stoichiometric miRBooking)",
-        "",
-        "Extra observed 1.5-fold hits per 20 candidates versus AGO2-calibrated linear TargetScan.",
-        "Each cell averages the guide contrasts within a study; the contrasts share controls.",
-        "",
-        "| Study | Loading only, up | Full model, up | Aligned miRBooking, up | Loading only, down | Full model, down | Aligned miRBooking, down |",
-        "|---|---:|---:|---:|---:|---:|---:|",
-    ]
+    has_legacy_uncal = any(
+        "legacy_v1_22_uncalibrated_cl" in (c.get("metrics") or {})
+        for c in cohorts
+    )
+    if has_legacy_uncal:
+        lines = [
+            "# External comparisons of directional Hits@20 (Canonical Full Model vs Legacy Uncalibrated CL & Stoichiometric miRBooking)",
+            "",
+            "Extra observed 1.5-fold hits per 20 candidates versus AGO2-calibrated linear TargetScan.",
+            "Each cell averages the guide contrasts within a study; the contrasts share controls.",
+            "",
+            "| Study | Loading only, up | Full model (Canonical), up | Legacy v1.22 uncal CL, up | Aligned miRBooking, up | Loading only, down | Full model (Canonical), down | Legacy v1.22 uncal CL, down | Aligned miRBooking, down |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+        ]
+    else:
+        lines = [
+            "# External comparisons of directional Hits@20 (including Stoichiometric miRBooking)",
+            "",
+            "Extra observed 1.5-fold hits per 20 candidates versus AGO2-calibrated linear TargetScan.",
+            "Each cell averages the guide contrasts within a study; the contrasts share controls.",
+            "",
+            "| Study | Loading only, up | Full model, up | Aligned miRBooking, up | Loading only, down | Full model, down | Aligned miRBooking, down |",
+            "|---|---:|---:|---:|---:|---:|---:|",
+        ]
     for study in studies:
         st_rows = [c for c in cohorts if c.get("studyAccession") == study and c.get("cohortStatus") == "evaluated"]
         mb_up = sum(
@@ -152,20 +172,38 @@ def render_study_table(doc, *, include_mirbooking=None):
             - float(c["metrics"][R.LINEAR]["hits_down_at_20"])
             for c in st_rows
         ) / max(1, len(st_rows))
-        lines.append(
-            f"| {study} | {means['loading_competition_only/hits_up_at_20'][study]:+.2f} "
-            f"| {means['continuous_langmuir/hits_up_at_20'][study]:+.2f} | {mb_up:+.2f} "
-            f"| {means['loading_competition_only/hits_down_at_20'][study]:+.2f} "
-            f"| {means['continuous_langmuir/hits_down_at_20'][study]:+.2f} | {mb_dn:+.2f} |"
-        )
+        if has_legacy_uncal:
+            leg_up = sum(
+                float((c["metrics"].get("legacy_v1_22_uncalibrated_cl") or {}).get("hits_up_at_20", 0.0))
+                - float(c["metrics"][R.LINEAR]["hits_up_at_20"])
+                for c in st_rows
+            ) / max(1, len(st_rows))
+            leg_dn = sum(
+                float((c["metrics"].get("legacy_v1_22_uncalibrated_cl") or {}).get("hits_down_at_20", 0.0))
+                - float(c["metrics"][R.LINEAR]["hits_down_at_20"])
+                for c in st_rows
+            ) / max(1, len(st_rows))
+            lines.append(
+                f"| {study} | {means['loading_competition_only/hits_up_at_20'][study]:+.2f} "
+                f"| {means['continuous_langmuir/hits_up_at_20'][study]:+.2f} | {leg_up:+.2f} | {mb_up:+.2f} "
+                f"| {means['loading_competition_only/hits_down_at_20'][study]:+.2f} "
+                f"| {means['continuous_langmuir/hits_down_at_20'][study]:+.2f} | {leg_dn:+.2f} | {mb_dn:+.2f} |"
+            )
+        else:
+            lines.append(
+                f"| {study} | {means['loading_competition_only/hits_up_at_20'][study]:+.2f} "
+                f"| {means['continuous_langmuir/hits_up_at_20'][study]:+.2f} | {mb_up:+.2f} "
+                f"| {means['loading_competition_only/hits_down_at_20'][study]:+.2f} "
+                f"| {means['continuous_langmuir/hits_down_at_20'][study]:+.2f} | {mb_dn:+.2f} |"
+            )
     has_v124_ab = any(isinstance(c.get("paperPresetSensitivityV1_24_0"), dict) and "ablationByMode" in c["paperPresetSensitivityV1_24_0"] for c in cohorts)
     if has_v124_ab:
         lines.extend([
             "",
-            "## Held-Out Layer Ablation Ladder (`paper_benchmark_v1_24_0` & Drop-One LOLO)",
+            f"## Held-Out Layer Ablation Ladder (`{DEFAULT_CANONICAL_PRESET_ID}` & Drop-One LOLO)",
             "",
-            "| Cohort | `L2` Loading-Only (Up/Down Hits@20) | `L6` Uncal Raw (Up/Down Hits@20, Up >=1.5x Cands) | `L7` Canonical `v1.24.0` (Up/Down Hits@20, Up >=1.5x Cands) | `L7 - CDS` (Up/Down) | `L7 - S3` (Up/Down) | `L7 - S1` (Up/Down) | `L8` Ribosome Probe (Up/Down) |",
-            "|---|---:|---:|---:|---:|---:|---:|---:|",
+            "| Cohort | `L2` Loading-Only (Up/Down Hits@20) | `L6` Uncal Raw (Up/Down Hits@20, Up >=1.5x Cands) | `L7` Canonical (Up/Down Hits@20, Up >=1.5x Cands) | `L7 - CDS` (Up/Down) | `L7 - S3` (Up/Down) | `L7 - S1` (Up/Down) | `L8` Ribosome Probe (Up/Down) | `L9` Lineage Stoich (Up/Down) |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
         ])
         for c in cohorts:
             if c.get("cohortStatus") != "evaluated":
@@ -173,11 +211,12 @@ def render_study_table(doc, *, include_mirbooking=None):
             ab_m = (c.get("paperPresetSensitivityV1_24_0") or {}).get("ablationByMode") or {}
             lc_m = (c.get("metrics") or {}).get("loading_competition_only") or {}
             l6_m = ab_m.get("L6_Plus_Nonconserved_Sponge_S1_Raw") or {}
-            l7_m = ab_m.get("continuous_langmuir_v1_24_0") or {}
+            l7_m = ab_m.get("continuous_langmuir_v1_24_1") or ab_m.get("continuous_langmuir_v1_24_0") or {}
             no_cds = ab_m.get("L7_minus_CDS") or {}
             no_s3 = ab_m.get("L7_minus_S3") or {}
             no_s1 = ab_m.get("L7_minus_S1") or {}
             l8_m = ab_m.get("L8_Plus_Ribosome_Shielding_Probe") or {}
+            l9_m = ab_m.get("L9_Plus_Lineage_Stoichiometry_Probe") or l7_m
             lines.append(
                 f"| `{c['cohortId']}` ({c['studyAccession']}) "
                 f"| {float(lc_m.get('hits_up_at_20') or 0):.2f} / {float(lc_m.get('hits_down_at_20') or 0):.2f} "
@@ -186,7 +225,8 @@ def render_study_table(doc, *, include_mirbooking=None):
                 f"| {float(no_cds.get('hits_up_at_20') or 0):.2f} / {float(no_cds.get('hits_down_at_20') or 0):.2f} "
                 f"| {float(no_s3.get('hits_up_at_20') or 0):.2f} / {float(no_s3.get('hits_down_at_20') or 0):.2f} "
                 f"| {float(no_s1.get('hits_up_at_20') or 0):.2f} / {float(no_s1.get('hits_down_at_20') or 0):.2f} "
-                f"| {float(l8_m.get('hits_up_at_20') or 0):.2f} / {float(l8_m.get('hits_down_at_20') or 0):.2f} |"
+                f"| {float(l8_m.get('hits_up_at_20') or 0):.2f} / {float(l8_m.get('hits_down_at_20') or 0):.2f} "
+                f"| {float(l9_m.get('hits_up_at_20') or 0):.2f} / {float(l9_m.get('hits_down_at_20') or 0):.2f} |"
             )
     return "\n".join(lines) + "\n"
 
@@ -198,6 +238,8 @@ def execute(db, bench, geo, out, hek_input=None, compare_with=None, table_out=No
     hashes = {p.name:B._sha256_file(p) for p in sources}
     ver_slug = B.MODEL_VERSION.replace(".", "_")
     cand_protocol = ROOT / f"data/validation/v{ver_slug}_external_protocol.json"
+    if not cand_protocol.is_file():
+        cand_protocol = ROOT / "data/validation/v1_24_0_external_protocol.json"
     protocol_path = cand_protocol if cand_protocol.is_file() else (ROOT / "data/validation/v1_22_6_external_protocol.json")
     protocol = json.loads(protocol_path.read_text())
     required = {study["studyAccession"]: study for study in protocol["studies"]}
@@ -218,6 +260,7 @@ def execute(db, bench, geo, out, hek_input=None, compare_with=None, table_out=No
         "mirage_core/disambiguation.py",
         "mirage_core/dose_nlme.py",
         "mirage_core/dose_series.py",
+        "mirage_core/engine_core.py",
         "mirage_core/equilibrium.py",
         "mirage_core/ext03_trial.py",
         "mirage_core/io_sqlite.py",
@@ -225,6 +268,7 @@ def execute(db, bench, geo, out, hek_input=None, compare_with=None, table_out=No
         "mirage_core/isomir_and_stoichiometry.py",
         "mirage_core/mediation.py",
         "mirage_core/mediation_pathway.py",
+        "mirage_core/mirna_token_resolver.py",
         "mirage_core/pipeline.py",
         "mirage_core/presets.py",
         "mirage_core/protocol_card.py",
@@ -233,7 +277,9 @@ def execute(db, bench, geo, out, hek_input=None, compare_with=None, table_out=No
         "mirage_core/sc_rewiring.py",
         "mirage_core/sdk.py",
         "mirage_core/site_store_csr.py",
-        "data/sidecars/mirage_biophysical_atlas_v1_24_0.npz",
+        "mirage_core/tf_regulon_curated.py",
+        "mirage_core/types_and_constants.py",
+        f"data/sidecars/{SIDECAR_FILENAME}",
     )
     code_hashes = {p: B._sha256_file(ROOT / p) for p in sources_used}
     units = {}
@@ -337,9 +383,10 @@ def execute(db, bench, geo, out, hek_input=None, compare_with=None, table_out=No
         manifest.write_text(json.dumps({
             "cohorts": cohorts,
             "emitFrozenTwoByTwoEvidence": True,
+            "fullModelPreset": DEFAULT_CANONICAL_PRESET_ID,
             "isoformCooccurrenceAssumption": protocol["isoformCooccurrenceAssumption"],
         }, sort_keys=True))
-        with sqlite3.connect(db.as_uri()+"?mode=ro",uri=True) as conn:
+        with contextlib.closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True)) as conn:
             conn.row_factory = sqlite3.Row
             result = B.evaluate_external_mock_validation_manifest(manifest,conn,db,tmp,dbhash)
         for cohort in result["cohortResults"]:

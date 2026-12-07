@@ -1,64 +1,17 @@
 """Precursor-conserving 5'-isomiR seed rewiring, 3'UTR sequence scanning, stoichiometry sweeps & tie-aware rank metrics."""
 from __future__ import annotations
 
-import base64
-from collections import Counter, deque
-from collections.abc import Iterator
-import contextlib
+from collections import Counter
 import csv
-from dataclasses import dataclass
-from datetime import datetime, timezone
-import gzip
 import hashlib
-import heapq
-import inspect
 import io
-import itertools
 import json
 import math
-import os
 from pathlib import Path
-import random
 import re
 import sqlite3
-import sys
-import threading
 from typing import Any
 import uuid
-from zipfile import BadZipFile, ZipFile
-import zlib
-
-
-_BOOT_DEFAULTS: dict[str, Any] = {
-    "DEFAULT_ACTIVE_MIRNA_FRACTION": 0.5,
-    "DEFAULT_AGO2_IP_REPLICATE_AGGREGATION_MODE": "biological_replicates",
-    "DEFAULT_CLOSE_SITE_INTERACTION_MODE": "none",
-    "DEFAULT_CONTINUOUS_SURVIVAL_FORMULA": "additive_log_efficacy",
-    "DEFAULT_COUPLED_KINETIC_CALIBRATION_MODE": "baseline_calibrated",
-    "MAX_EXACT_ISOFORM_LFP_AMBIGUOUS_SITES": 8,
-}
-
-
-class _ServerAnalysisLazyProxy:
-    __slots__ = ()
-
-    def __getattr__(self, name: str) -> Any:
-        mod = sys.modules.get("server.analysis")
-        if mod is not None and hasattr(mod, name):
-            return getattr(mod, name)
-        if name in _BOOT_DEFAULTS:
-            return _BOOT_DEFAULTS[name]
-        if mod is None:
-            import server.analysis as mod  # type: ignore
-        return getattr(mod, name)
-
-
-_sa: Any = _ServerAnalysisLazyProxy()
-
-
-def _bind_server_analysis_module(mod: Any) -> None:
-    global _sa
-    _sa = mod
 
 __all__ = [
     '_EXPERIMENTAL_SITE_TYPE_PRIORS',
@@ -201,10 +154,10 @@ def verify_5p_isomir_relationship(
             f"{candidate_canonical} has the same 2-8 nt seed ({seed_orig}) as {original_canonical} and is not a 5' seed-shifted isomiR."
         )
 
-    bias_orig = _sa.AGO2_5P_NT_AFFINITY.get(s0[0], 0.85)
-    bias_cand = _sa.AGO2_5P_NT_AFFINITY.get(sc[0], 0.85)
-    db_bias_orig = _sa.AGO2_5P_NT_AFFINITY.get(s0_db[0], 0.85) if s0_db else bias_orig
-    db_bias_cand = _sa.AGO2_5P_NT_AFFINITY.get(sc_db[0], 0.85) if sc_db else bias_cand
+    bias_orig = _ec.AGO2_5P_NT_AFFINITY.get(s0[0], 0.85)
+    bias_cand = _ec.AGO2_5P_NT_AFFINITY.get(sc[0], 0.85)
+    db_bias_orig = _ec.AGO2_5P_NT_AFFINITY.get(s0_db[0], 0.85) if s0_db else bias_orig
+    db_bias_cand = _ec.AGO2_5P_NT_AFFINITY.get(sc_db[0], 0.85) if sc_db else bias_cand
     return {
         "original": original_canonical,
         "isomir": candidate_canonical,
@@ -318,7 +271,7 @@ def isomir_weights(
     iso_keys = [k for k in (original, isomir_a, isomir_b) if k]
     source_total = sum(max(0.0, float(base_weights.get(k, 0.0))) for k in iso_keys)
     if source_total <= 0:
-        source_total = _sa.min_positive_expression(base_weights)
+        source_total = _ec.min_positive_expression(base_weights)
     original_percent = 100 - percent_a - percent_b
     weights = dict(base_weights)
     weights[original] = source_total * original_percent / 100.0
@@ -384,7 +337,7 @@ def _resolve_experimental_site_affinity(
         return min(-0.01, exp_cs), exp_ka, "calibrated_experimental_kd"
     if cs_raw is not None:
         cs_val = min(-0.01, float(cs_raw))
-        exp_ka = math.exp(min(6.5, max(-3.0, -_sa._fallback_ln_kd_from_context_score(stype_raw, cs_val))))
+        exp_ka = math.exp(min(6.5, max(-3.0, -_ec._fallback_ln_kd_from_context_score(stype_raw, cs_val))))
         return cs_val, exp_ka, "sequence_context_experimental_site"
     if stype_raw and stype_raw in _EXPERIMENTAL_SITE_TYPE_PRIORS:
         cs_p, ka_p = _EXPERIMENTAL_SITE_TYPE_PRIORS[stype_raw]
@@ -418,7 +371,7 @@ def _classify_db_gene_affinity_source(
     prefix = "shifted_seed_attenuated" if shifted_mode is not None else "targetscan"
     if not site_bundle.get("has_sites"):
         return f"{prefix}_aggregate_context_fallback"
-    resolved_recs, _had_raw = _sa._resolve_canonical_guide_gene_db_site_records(
+    resolved_recs, _had_raw = _ec._resolve_canonical_guide_gene_db_site_records(
         site_bundle, canonical_name, families, gene_symbol
     )
     all_recs: list[tuple[Any, ...]] = []
@@ -434,7 +387,7 @@ def _classify_db_gene_affinity_source(
         if cs_cutoff is not None and unadj_cs > cs_cutoff:
             continue
         all_recs.append(rec)
-        u_gs, _ = _sa.resolve_site_availability_for_gene(
+        u_gs, _ = _ec.resolve_site_availability_for_gene(
             gene_symbol,
             int(rec[2]),
             int(rec[3]),
@@ -444,7 +397,7 @@ def _classify_db_gene_affinity_source(
             utr_isoform_profiles=utr_isoform_profiles,
             site_isoform_ratios=site_isoform_ratios,
         )
-        if u_gs > _sa.ACTIVE_SITE_AVAILABILITY_MIN:
+        if u_gs > _ec.ACTIVE_SITE_AVAILABILITY_MIN:
             active_recs.append(rec)
     used_recs = active_recs if active_recs else all_recs
     if not used_recs:
@@ -474,7 +427,7 @@ def _parse_optional_chimera_reads(raw_val: Any, context_desc: str) -> float | No
         s_trim = raw_val.strip()
         if not s_trim:
             return None
-        fval = _sa.parse_float(s_trim)
+        fval = _ec.parse_float(s_trim)
         if fval is None or not math.isfinite(fval) or fval <= 0.0:
             raise ValueError(
                 f"Invalid chimeraReads={raw_val!r} in {context_desc}: experimental binding read count must be finite and > 0 (or omitted)."
@@ -515,7 +468,7 @@ def _parse_experimental_isomir_sites(
                 raise ValueError("Invalid JSON in experimentalBindingSites.") from exc
         else:
             list_exp: list[dict[str, Any]] = []
-            d_exp = _sa.sniff_dialect(s_exp)
+            d_exp = _ec.sniff_dialect(s_exp)
             r_exp = [r for r in csv.reader(io.StringIO(s_exp), d_exp) if any(c.strip() for c in r)]
             st_e = 1 if r_exp and r_exp[0][0].strip().lower() in {"mirna", "mirna_name", "isoform"} else 0
             hdr_map = {c.strip().lower(): idx for idx, c in enumerate(r_exp[0])} if st_e == 1 else {}
@@ -555,7 +508,7 @@ def _parse_experimental_isomir_sites(
                         ("contextscore", "contextScore"),
                     ):
                         if hk in hdr_map and hdr_map[hk] < len(row_e) and row_e[hdr_map[hk]].strip() != "":
-                            fv = _sa.parse_float(row_e[hdr_map[hk]])
+                            fv = _ec.parse_float(row_e[hdr_map[hk]])
                             if fv is None or not math.isfinite(fv):
                                 raise ValueError(
                                     f"Invalid numeric value {row_e[hdr_map[hk]]!r} for {hk} on experimentalSitesText line {r_line_idx}."
@@ -567,8 +520,8 @@ def _parse_experimental_isomir_sites(
                             row_e[2], f"experimentalSitesText line {r_line_idx}"
                         )
                 elif len(row_e) >= 4:
-                    c2_f = _sa.parse_float(row_e[2])
-                    c3_f = _sa.parse_float(row_e[3])
+                    c2_f = _ec.parse_float(row_e[2])
+                    c3_f = _ec.parse_float(row_e[3])
                     if c2_f is not None and c3_f is not None:
                         item_e["utrStart"] = int(round(c2_f))
                         item_e["utrEnd"] = int(round(c3_f))
@@ -579,8 +532,8 @@ def _parse_experimental_isomir_sites(
                     elif len(row_e) >= 5:
                         # Format: mirna, gene, transcript_id, start, end[, reads]
                         item_e["transcriptId"] = row_e[2].strip()
-                        s_f = _sa.parse_float(row_e[3])
-                        e_f = _sa.parse_float(row_e[4])
+                        s_f = _ec.parse_float(row_e[3])
+                        e_f = _ec.parse_float(row_e[4])
                         if s_f is not None and e_f is not None:
                             item_e["utrStart"] = int(round(s_f))
                             item_e["utrEnd"] = int(round(e_f))
@@ -598,7 +551,7 @@ def _parse_experimental_isomir_sites(
             if k in obj and obj[k] is not None and str(obj[k]).strip() != "":
                 if isinstance(obj[k], bool):
                     raise ValueError(f"Invalid boolean value for {k} in experimentalBindingSites.")
-                fv = _sa.parse_float(str(obj[k])) if isinstance(obj[k], str) else float(obj[k])
+                fv = _ec.parse_float(str(obj[k])) if isinstance(obj[k], str) else float(obj[k])
                 if fv is None or not math.isfinite(fv):
                     raise ValueError(f"Invalid non-finite value {obj[k]!r} for {k} in experimentalBindingSites.")
                 return float(fv)
@@ -628,7 +581,7 @@ def _parse_experimental_isomir_sites(
             )
         tx_str = str(tx_raw or "").strip()
         tx_base = tx_str.split(".", 1)[0] if tx_str else ""
-        tx_key = _sa._normalize_site_override_tx_selector(tx_str) if tx_str else ""
+        tx_key = _ec._normalize_site_override_tx_selector(tx_str) if tx_str else ""
         us_c = int(us_raw)
         ue_c = int(ue_raw)
         if ue_c > 0 and us_c > ue_c:
@@ -676,9 +629,9 @@ def _parse_experimental_isomir_sites(
             m_can = (
                 allowed_custom_names[m_raw.strip().lower()]
                 if (allowed_custom_names and m_raw.strip().lower() in allowed_custom_names)
-                else _sa.canonical_from_payload(conn, m_raw)
+                else _ec.canonical_from_payload(conn, m_raw)
             )
-            gnorm = _sa.normalize_gene_symbol(g_raw)
+            gnorm = _ec.normalize_gene_symbol(g_raw)
             if not gnorm:
                 continue
             reads = _extract_opt_reads_from_dict(item, f"experimentalBindingSites[{idx_it}]")
@@ -703,10 +656,10 @@ def _parse_experimental_isomir_sites(
             m_can = (
                 allowed_custom_names[str(m_raw).strip().lower()]
                 if (allowed_custom_names and str(m_raw).strip().lower() in allowed_custom_names)
-                else _sa.canonical_from_payload(conn, str(m_raw))
+                else _ec.canonical_from_payload(conn, str(m_raw))
             )
             for g_raw, val in gdict.items():
-                gnorm = _sa.normalize_gene_symbol(str(g_raw))
+                gnorm = _ec.normalize_gene_symbol(str(g_raw))
                 if not gnorm:
                     continue
                 if isinstance(val, list):
@@ -788,10 +741,10 @@ def _derive_shifted_seed_sites_for_pair(
     """
     if shift_src_to_dst not in {-1, 1}:
         return [], []
-    src_fams = _sa.target_families_for_mirna(conn, src_mirna)
+    src_fams = _ec.target_families_for_mirna(conn, src_mirna)
     if not src_fams:
         return [], []
-    dst_fams = _sa.target_families_for_mirna(conn, dst_mirna)
+    dst_fams = _ec.target_families_for_mirna(conn, dst_mirna)
     dst_fam_label = dst_fams[0] if dst_fams else f"shifted:{dst_mirna}"
 
     # Verify exact 6-nt shifted seed alignment between reference mature sequences (or explicit overrides)
@@ -809,7 +762,7 @@ def _derive_shifted_seed_sites_for_pair(
         if shift_src_to_dst == -1 and dst_seq[2:8] != src_seq[1:7]:
             return [], []
 
-    site_bundle = _sa._get_db_binding_site_bundle(conn)
+    site_bundle = _ec._get_db_binding_site_bundle(conn)
     if not site_bundle["has_sites"]:
         return [], []
 
@@ -819,7 +772,7 @@ def _derive_shifted_seed_sites_for_pair(
         dst_ivs_map = dst_existing_intervals_by_gene
     else:
         dst_ivs_map = {}
-        for dst_list in _sa._resolve_canonical_guide_db_site_records(site_bundle, dst_mirna, dst_fams):
+        for dst_list in _ec._resolve_canonical_guide_db_site_records(site_bundle, dst_mirna, dst_fams):
             for gn_d, tx_d, us_d, ue_d, *_rest_d in dst_list:
                 if ue_d > 0:
                     txb_d = tx_d.split(".", 1)[0] if tx_d else ""
@@ -830,7 +783,7 @@ def _derive_shifted_seed_sites_for_pair(
     ln_kd_penalty = 1.55 if shift_src_to_dst == 1 else 2.40
     derived_type = "6mer_shifted_from_8mer" if shift_src_to_dst == 1 else "offset6mer_shifted_from_8mer"
 
-    src_site_lists = _sa._resolve_canonical_guide_db_site_records(site_bundle, src_mirna, src_fams)
+    src_site_lists = _ec._resolve_canonical_guide_db_site_records(site_bundle, src_mirna, src_fams)
     extra_sites_by_gene: dict[str, list[tuple[str, str, int, int, str, float, float, float]]] = {}
     seen_cand_coords: set[tuple[str, str, int, int]] = set()
     for src_list in src_site_lists:
@@ -861,7 +814,7 @@ def _derive_shifted_seed_sites_for_pair(
                 continue
             if unadj_cs > cs_cutoff:
                 continue
-            u_gs, _ = _sa.resolve_site_availability_for_gene(
+            u_gs, _ = _ec.resolve_site_availability_for_gene(
                 gn,
                 us,
                 ue,
@@ -871,7 +824,7 @@ def _derive_shifted_seed_sites_for_pair(
                 utr_isoform_profiles=utr_isoform_profiles,
                 site_isoform_ratios=site_isoform_ratios,
             )
-            if u_gs <= _sa.ACTIVE_SITE_AVAILABILITY_MIN:
+            if u_gs <= _ec.ACTIVE_SITE_AVAILABILITY_MIN:
                 continue
             seen_cand_coords.add(ck_cand)
             att_cs = unadj_cs * cs_atten
@@ -891,7 +844,7 @@ def _derive_shifted_seed_sites_for_pair(
         u_vals: list[float] = []
         spans: list[str] = []
         for _g, _tx, us, ue, _st, acs, dair, _aka in gs_list:
-            u_gs, _ = _sa.resolve_site_availability_for_gene(
+            u_gs, _ = _ec.resolve_site_availability_for_gene(
                 gn,
                 us,
                 ue,
@@ -901,14 +854,14 @@ def _derive_shifted_seed_sites_for_pair(
                 utr_isoform_profiles=utr_isoform_profiles,
                 site_isoform_ratios=site_isoform_ratios,
             )
-            tot_w += _sa.compute_weighted_cs_from_air(acs, u_gs)
+            tot_w += _ec.compute_weighted_cs_from_air(acs, u_gs)
             u_vals.append(u_gs)
             if ue > 0:
                 spans.append(f"{us}-{ue}")
         if tot_w >= -1e-6:
             continue
         cands_out.append(
-            _sa.TargetCandidate(
+            _ec.TargetCandidate(
                 gene_symbol=gn,
                 targetscan_family=dst_fam_label,
                 context_score=round(tot_unadj, 6),
@@ -941,7 +894,7 @@ def parse_utr_sequences_payload(raw_utr: Any) -> list[dict[str, str]]:
     valid_chars = {"A", "C", "G", "U", "T", "N"}
 
     def _add_entry(gene_raw: str, tx_raw: str, seq_raw: str, share_raw: float | None = None) -> None:
-        gnorm = _sa.normalize_gene_symbol(gene_raw)
+        gnorm = _ec.normalize_gene_symbol(gene_raw)
         if not gnorm:
             return
         sclean = re.sub(r"\s+", "", str(seq_raw or "")).upper()
@@ -1047,7 +1000,7 @@ def parse_utr_sequences_payload(raw_utr: Any) -> list[dict[str, str]]:
             _add_entry(cur_gene, cur_tx, "".join(cur_chunks), cur_share)
         return entries
 
-    dialect = _sa.sniff_dialect(txt)
+    dialect = _ec.sniff_dialect(txt)
     rows = [r for r in csv.reader(io.StringIO(txt), dialect) if any(c.strip() for c in r)]
     if not rows:
         return []
@@ -1591,7 +1544,7 @@ def _annotate_verified_db_sites_on_utr_profiles(
                 ot_f = f"fam:{fk}"
                 fk_seqs = _get_owner_seqs(ot_f)
                 _gn_r, tx_s, us_s, ue_s, st_s, ucs_s, wcs_s, dair_s, ka_s = r_db[:9]
-                if site_bundle.get("has_guide_sites") and _sa._is_guide_specific_3prime_compensatory_site(str(st_s or "")):
+                if site_bundle.get("has_guide_sites") and _ec._is_guide_specific_3prime_compensatory_site(str(st_s or "")):
                     continue
                 lnkd_s = float(r_db[9]) if (len(r_db) >= 10 and r_db[9] is not None) else None
                 aff_src_s = str(r_db[10] or "").strip() if (len(r_db) >= 11 and r_db[10] is not None) else ""
@@ -1650,7 +1603,7 @@ def _annotate_verified_db_sites_on_utr_profiles(
             fk_seqs = _get_owner_seqs(ot_f)
             for r_db in f_rows:
                 gn_s, tx_s, us_s, ue_s, st_s, ucs_s, wcs_s, dair_s, ka_s = r_db[:9]
-                if site_bundle.get("has_guide_sites") and _sa._is_guide_specific_3prime_compensatory_site(str(st_s or "")):
+                if site_bundle.get("has_guide_sites") and _ec._is_guide_specific_3prime_compensatory_site(str(st_s or "")):
                     continue
                 lnkd_s = float(r_db[9]) if (len(r_db) >= 10 and r_db[9] is not None) else None
                 aff_src_s = str(r_db[10] or "").strip() if (len(r_db) >= 11 and r_db[10] is not None) else ""
@@ -1837,7 +1790,7 @@ def _annotate_verified_db_sites_on_utr_profiles(
                     ):
                         aligned_hits.append((h_us, h_ue, h_st))
 
-                is_3p_comp_db = _sa._is_guide_specific_3prime_compensatory_site(raw_db_st)
+                is_3p_comp_db = _ec._is_guide_specific_3prime_compensatory_site(raw_db_st)
                 if is_3p_comp_db:
                     norm_3p_lbl = "3prime_comp_3" if str(raw_db_st).strip().endswith("3") else "3prime_comp_2"
                     # NEVER transfer 3'-compensatory DB contextScore/kaRel onto a core canonical seed hit (`8mer`, `7mer-m8`, `7mer-A1`, `6mer`),
@@ -1886,12 +1839,12 @@ def _annotate_verified_db_sites_on_utr_profiles(
                             if tx_b:
                                 ow_set.add(f"{tx_b}:{ck}")
                                 v_all_legacy.add(f"{tx_b}:{ck}")
-                        if syn_tx_id and sh_e > _sa.ACTIVE_SITE_AVAILABILITY_MIN:
+                        if syn_tx_id and sh_e > _ec.ACTIVE_SITE_AVAILABILITY_MIN:
                             iv_list = mapped_class_intervals.setdefault((owner_tag, gn), [])
                             iv_tup = (syn_tx_id, phys_us, phys_ue)
                             if iv_tup not in iv_list:
                                 iv_list.append(iv_tup)
-                    elif aligned_hits and syn_tx_id and sh_e > _sa.ACTIVE_SITE_AVAILABILITY_MIN:
+                    elif aligned_hits and syn_tx_id and sh_e > _ec.ACTIVE_SITE_AVAILABILITY_MIN:
                         rc_list = eff_reclass_out.setdefault((owner_tag, gn), [])
                         for h_us, h_ue, h_st in aligned_hits:
                             rc_tup = (syn_tx_id, min(max(1, h_us), h_ue), h_ue, norm_3p_lbl, h_st)
@@ -1938,12 +1891,12 @@ def _annotate_verified_db_sites_on_utr_profiles(
                         if tx_b:
                             ow_set.add(f"{tx_b}:{ck}")
                             v_all_legacy.add(f"{tx_b}:{ck}")
-                    if syn_tx_id and sh_e > _sa.ACTIVE_SITE_AVAILABILITY_MIN:
+                    if syn_tx_id and sh_e > _ec.ACTIVE_SITE_AVAILABILITY_MIN:
                         iv_list = mapped_class_intervals.setdefault((owner_tag, gn), [])
                         iv_tup = (syn_tx_id, phys_us, phys_ue)
                         if iv_tup not in iv_list:
                             iv_list.append(iv_tup)
-                elif syn_tx_id and sh_e > _sa.ACTIVE_SITE_AVAILABILITY_MIN and db_st_norm is not None:
+                elif syn_tx_id and sh_e > _ec.ACTIVE_SITE_AVAILABILITY_MIN and db_st_norm is not None:
                     rc_list = eff_reclass_out.setdefault((owner_tag, gn), [])
                     for h_us, h_ue, h_st in aligned_hits:
                         rc_tup = (syn_tx_id, min(max(1, h_us), h_ue), h_ue, db_st_norm, h_st)
@@ -2011,7 +1964,7 @@ def _annotate_verified_db_sites_on_utr_profiles(
                 if max(ucs_vals) - min(ucs_vals) <= 1e-12:
                     adopted_ucs = ucs_vals[0]
                 else:
-                    adopted_ucs = _sa._median_float(ucs_vals)
+                    adopted_ucs = _ec._median_float(ucs_vals)
                 adopted_dair = max(dair_vals) if dair_vals else 1.0
                 if biochem_pool:
                     lnkd_vals = [float(r_a["predictedLnKd"]) for r_a in biochem_pool if r_a["predictedLnKd"] is not None]
@@ -2227,7 +2180,7 @@ def scan_utr_sequences_for_mirna_sites(
         found_for_entry: list[tuple[int, int, str, float, float]] = []
         for us_1, ue_1, stype in hits_1based:
             if stype != "3prime_comp" and len(g_seq) >= 19:
-                td_chk = _sa.detect_tdmd_susceptible_pairing(seq, g_seq, us_1, ue_1)
+                td_chk = _ec.detect_tdmd_susceptible_pairing(seq, g_seq, us_1, ue_1)
                 if td_chk is not None and td_chk.get("tdmdSusceptible"):
                     tdmd_sites_out.append(
                         {
@@ -2251,7 +2204,7 @@ def scan_utr_sequences_for_mirna_sites(
                     enclosed_in_db = True
                     break
             if enclosed_in_db:
-                u_cor, _ = _sa.resolve_site_availability_for_gene(
+                u_cor, _ = _ec.resolve_site_availability_for_gene(
                     gn,
                     us_1,
                     ue_1,
@@ -2261,7 +2214,7 @@ def scan_utr_sequences_for_mirna_sites(
                     utr_isoform_profiles=utr_isoform_profiles,
                     site_isoform_ratios=site_isoform_ratios,
                 )
-                if u_cor > _sa.ACTIVE_SITE_AVAILABILITY_MIN:
+                if u_cor > _ec.ACTIVE_SITE_AVAILABILITY_MIN:
                     corroborated_site_cnt += 1
                     corroborated_genes.add(gn)
             else:
@@ -2286,7 +2239,7 @@ def scan_utr_sequences_for_mirna_sites(
 
         found_for_entry.sort(key=lambda x: (x[0], x[1], x[2]))
         for us_1, ue_1, stype, eff_cs, eff_ka in found_for_entry:
-            u_gs, _ = _sa.resolve_site_availability_for_gene(
+            u_gs, _ = _ec.resolve_site_availability_for_gene(
                 gn,
                 us_1,
                 ue_1,
@@ -2296,7 +2249,7 @@ def scan_utr_sequences_for_mirna_sites(
                 utr_isoform_profiles=utr_isoform_profiles,
                 site_isoform_ratios=site_isoform_ratios,
             )
-            if u_gs <= _sa.ACTIVE_SITE_AVAILABILITY_MIN:
+            if u_gs <= _ec.ACTIVE_SITE_AVAILABILITY_MIN:
                 continue
             scanned_sites_by_gene.setdefault(gn, []).append(
                 (gn, tx, us_1, ue_1, stype, round(eff_cs, 6), 1.0, round(eff_ka, 8))
@@ -2312,7 +2265,7 @@ def scan_utr_sequences_for_mirna_sites(
         spans: list[str] = []
         stypes_seen: list[str] = []
         for _g, _tx, us_1, ue_1, stype, acs, dair, _aka in gs_list:
-            u_gs, _ = _sa.resolve_site_availability_for_gene(
+            u_gs, _ = _ec.resolve_site_availability_for_gene(
                 gn,
                 us_1,
                 ue_1,
@@ -2322,7 +2275,7 @@ def scan_utr_sequences_for_mirna_sites(
                 utr_isoform_profiles=utr_isoform_profiles,
                 site_isoform_ratios=site_isoform_ratios,
             )
-            tot_w += _sa.compute_weighted_cs_from_air(acs, u_gs)
+            tot_w += _ec.compute_weighted_cs_from_air(acs, u_gs)
             u_vals.append(u_gs)
             spans.append(f"{us_1}-{ue_1}")
             if stype not in stypes_seen:
@@ -2330,7 +2283,7 @@ def scan_utr_sequences_for_mirna_sites(
         if tot_w >= -1e-6:
             continue
         cands_out.append(
-            _sa.TargetCandidate(
+            _ec.TargetCandidate(
                 gene_symbol=gn,
                 targetscan_family=f"utr_scan:{mirna_name}",
                 context_score=round(tot_unadj, 6),
@@ -2397,14 +2350,14 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
     utr_seq_entries = parse_utr_sequences_payload(raw_utr_seq_input)
     option_run_id = uuid.uuid4().hex[:10]
 
-    state = _sa.load_analysis_state(results_root, job_id)
+    state = _ec.load_analysis_state(results_root, job_id)
     if not utr_seq_entries and isinstance(state.get("utrSequenceEntries"), list) and state["utrSequenceEntries"]:
         utr_seq_entries = [dict(x) for x in state["utrSequenceEntries"] if isinstance(x, dict)]
     if cand_mode in {"db_plus_utr_sequence_scan", "utr_sequence_scan"} and not utr_seq_entries:
         raise ValueError(f"isomirCandidateMode={cand_mode!r} requires non-empty utrSequences or utrSequencesText.")
-    with _sa._open_pinned_reference_snapshot(db_path) as (conn, _pinned_bundle, pinned_db_hash):
-        _sa._check_state_with_pinned_conn(state, db_path, conn, pinned_db_hash)
-        ctx_iso = _sa.resolve_step2_execution_context(conn, state, payload)
+    with _ec._open_pinned_reference_snapshot(db_path) as (conn, _pinned_bundle, pinned_db_hash):
+        _ec._check_state_with_pinned_conn(state, db_path, conn, pinned_db_hash)
+        ctx_iso = _ec.resolve_step2_execution_context(conn, state, payload)
         eff_cfg_iso = ctx_iso["eff_cfg"]
         eff_hash_iso = str(ctx_iso["eff_hash"])
         saved_hash_iso = str(ctx_iso["saved_hash"])
@@ -2440,7 +2393,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
             utr_isoform_profiles=user_utr_isoform_profiles,
             gene_isoform_ratios=gene_isoform_ratios,
         )
-        _sa.validate_site_affinity_overrides_against_utr_profiles(
+        _ec.validate_site_affinity_overrides_against_utr_profiles(
             user_site_aff_overrides,
             utr_isoform_profiles,
             utr_consolidation_meta,
@@ -2456,11 +2409,11 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                 )
             )
         elif (
-            ago2_loading_mode != _sa.parse_ago2_loading_mode(state["ago2LoadingMode"])
+            ago2_loading_mode != _ec.parse_ago2_loading_mode(state["ago2LoadingMode"])
             and isinstance(raw_state_weights_init, dict)
             and raw_state_weights_init
         ):
-            recal_base_iso = _sa.calibrate_mirna_weights_for_ago2(
+            recal_base_iso = _ec.calibrate_mirna_weights_for_ago2(
                 conn,
                 {str(k): float(v) for k, v in raw_state_weights_init.items()},
                 ago2_loading_mode,
@@ -2492,10 +2445,10 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
             or payload.get("experimentalSites") is not None
             or str(payload.get("experimentalSitesText") or "").strip()
         )
-        original = _sa.canonical_from_payload(conn, raw_original)
-        orig_in_db_iso = _sa.is_targetscan_registered(conn, original)
+        original = _ec.canonical_from_payload(conn, raw_original)
+        orig_in_db_iso = _ec.is_targetscan_registered(conn, original)
         try:
-            isomir_a = _sa.canonical_from_payload(conn, raw_isomir_a)
+            isomir_a = _ec.canonical_from_payload(conn, raw_isomir_a)
         except ValueError:
             if (has_external_site_evidence or orig_in_db_iso) and iso_a_seq_override:
                 isomir_a = raw_isomir_a.strip()
@@ -2503,7 +2456,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                 raise
         if raw_isomir_b:
             try:
-                isomir_b = _sa.canonical_from_payload(conn, raw_isomir_b)
+                isomir_b = _ec.canonical_from_payload(conn, raw_isomir_b)
             except ValueError:
                 if (has_external_site_evidence or orig_in_db_iso) and iso_b_seq_override:
                     isomir_b = raw_isomir_b.strip()
@@ -2515,14 +2468,14 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
         chosen = [original, isomir_a] + ([isomir_b] if isomir_b else [])
         if len(set(chosen)) != len(chosen):
             raise ValueError("originalMirna and 5' isomiR isoform(s) must be distinct.")
-        if not _sa.is_targetscan_registered(conn, original) and not utr_seq_entries:
+        if not _ec.is_targetscan_registered(conn, original) and not utr_seq_entries:
             raise ValueError(
                 f"Original miRNA has no TargetScan default predictions in the reference DB: {original}"
             )
         allow_virtual_seq_a = bool(has_external_site_evidence or (orig_in_db_iso and cand_mode != "db_only" and iso_a_seq_override))
         allow_virtual_seq_b = bool(has_external_site_evidence or (orig_in_db_iso and cand_mode != "db_only" and iso_b_seq_override))
         for idx_iso_c, item in enumerate(chosen[1:]):
-            if not _sa.is_targetscan_registered(conn, item):
+            if not _ec.is_targetscan_registered(conn, item):
                 allow_this_v = allow_virtual_seq_a if idx_iso_c == 0 else allow_virtual_seq_b
                 if not allow_this_v or cand_mode == "db_only":
                     raise ValueError(f"5' isomiR has no TargetScan default predictions: {item}")
@@ -2598,7 +2551,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
         )
         expressed_genes = {g for g, v in baseline_tpm.items() if float(v) > 0.0}
         gene_ranks = {g: idx + 1 for idx, g in enumerate(sorted(baseline_tpm, key=lambda k: (-baseline_tpm[k], k)))}
-        site_bundle = _sa._get_db_binding_site_bundle(conn)
+        site_bundle = _ec._get_db_binding_site_bundle(conn)
         utr_scanned_genes = {str(ent["gene"]) for ent in utr_seq_entries}
 
         # Tier 1: Reference DB conserved targets per isoform (skipped only when pure utr_sequence_scan is requested)
@@ -2612,7 +2565,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
         }
         extra_cands_by_mirna: dict[str, list[TargetCandidate]] = {}
         extra_sites_by_mirna: dict[str, list[tuple[Any, ...]]] = {}
-        fams_by_iso: dict[str, list[str]] = {m_iso: _sa.target_families_for_mirna(conn, m_iso) for m_iso in chosen}
+        fams_by_iso: dict[str, list[str]] = {m_iso: _ec.target_families_for_mirna(conn, m_iso) for m_iso in chosen}
 
         verified_db_class_ivs: dict[tuple[str, str], list[tuple[str, int, int]]] = {}
         reclass_db_class_ivs: dict[tuple[str, str], list[tuple[str, int, int, str, str]]] = {}
@@ -2631,7 +2584,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
 
         if cand_mode != "utr_sequence_scan":
             for m_iso in chosen:
-                db_cands = _sa.load_candidates(
+                db_cands = _ec.load_candidates(
                     conn,
                     m_iso,
                     gene_ranks,
@@ -2657,7 +2610,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                         site_isoform_ratios=site_isoform_ratios,
                     )
                 if site_bundle["has_sites"]:
-                    iso_site_lists = _sa._resolve_canonical_guide_db_site_records(site_bundle, m_iso, iso_fams)
+                    iso_site_lists = _ec._resolve_canonical_guide_db_site_records(site_bundle, m_iso, iso_fams)
                     for s_list_iso in iso_site_lists:
                         for gn_s, tx_s, us_s, ue_s, *_rest in s_list_iso:
                             if gn_s in expressed_genes and ue_s > 0:
@@ -2688,7 +2641,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
             if m_u["shareStatus"] == "unknown_shares_admissible_range" and gn_u in expressed_genes
         )
         iso_share_guarantee_labels_ext = {
-            **_sa.ISOFORM_SHARE_BOUND_GUARANTEE_LABELS,
+            **_ec.ISOFORM_SHARE_BOUND_GUARANTEE_LABELS,
             "coupled_antisymmetric_and_vertex_inner_range": (
                 "連成系・反位相＋頂点探索による達成内界（外側保証なし・同符号時は未確定）"
             ),
@@ -2953,7 +2906,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                     else:
                         # Distinct physical binding site (including partially overlapping distinct coordinates, which
                         # sterically compete via the 1D interval transfer-matrix partition function!)
-                        u_gs, _ = _sa.resolve_site_availability_for_gene(
+                        u_gs, _ = _ec.resolve_site_availability_for_gene(
                             g_exp,
                             us_v,
                             ue_v,
@@ -2963,7 +2916,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                             utr_isoform_profiles=utr_isoform_profiles,
                             site_isoform_ratios=site_isoform_ratios,
                         )
-                        if u_gs <= _sa.ACTIVE_SITE_AVAILABILITY_MIN:
+                        if u_gs <= _ec.ACTIVE_SITE_AVAILABILITY_MIN:
                             continue
                         exp_cs, exp_ka, exp_aff_src = _resolve_experimental_site_affinity(
                             exp_meta,
@@ -2997,11 +2950,11 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
 
                 for g_exp, site_items in sorted(new_exp_cands_by_gene.items()):
                     tot_cs = math.fsum(it[3] for it in site_items)
-                    tot_wcs = math.fsum(_sa.compute_weighted_cs_from_air(it[3], it[4]) for it in site_items)
+                    tot_wcs = math.fsum(_ec.compute_weighted_cs_from_air(it[3], it[4]) for it in site_items)
                     mean_u = sum(it[4] for it in site_items) / len(site_items)
                     spans_e = [f"{it[1]}-{it[2]}" for it in site_items if it[2] > 0]
                     extra_cands_by_mirna.setdefault(m_iso, []).append(
-                        _sa.TargetCandidate(
+                        _ec.TargetCandidate(
                             gene_symbol=g_exp,
                             targetscan_family=f"exp:{m_iso}",
                             context_score=round(tot_cs, 6),
@@ -3052,7 +3005,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                     + ") で配分しました。"
                 )
         else:
-            imputed_val = _sa.min_positive_expression(source_weights)
+            imputed_val = _ec.min_positive_expression(source_weights)
             measured_iso_share_pct = None
             abundance_source_mode = "imputed_from_absent_baseline"
             pre_warnings.append(
@@ -3077,10 +3030,10 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
         replace_db_mirnas_set = set(chosen) if cand_mode == "utr_sequence_scan" else None
         eff_site_ov_iso = (
             str(eff_cfg_iso["siteOverlapMode"])
-            if eff_cfg_iso.get("siteOverlapMode") in _sa.VALID_SITE_OVERLAP_MODES
+            if eff_cfg_iso.get("siteOverlapMode") in _ec.VALID_SITE_OVERLAP_MODES
             else None
         )
-        phys_cfg_iso = _sa.resolve_continuous_physics_config(
+        phys_cfg_iso = _ec.resolve_continuous_physics_config(
             eff_mm_iso,
             site_overlap_mode=eff_site_ov_iso,
             continuous_survival_formula=continuous_survival_formula,
@@ -3118,7 +3071,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                 scenario_name,
             )
             if use_raw_calibration:
-                eff_weights = _sa.calibrate_mirna_weights_for_ago2(
+                eff_weights = _ec.calibrate_mirna_weights_for_ago2(
                     conn,
                     split_w,
                     ago2_loading_mode,
@@ -3133,16 +3086,16 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                 ):
                     iso_active_keys = [k_i for k_i in (original, isomir_a, isomir_b) if k_i and split_w.get(k_i, 0.0) > 0.0]
                     if len(iso_active_keys) >= 2:
-                        full_hairpin_mag = math.pow(meas_total, _sa.DEFAULT_AGO2_LOADING_GAMMA)
+                        full_hairpin_mag = math.pow(meas_total, _ec.DEFAULT_AGO2_LOADING_GAMMA)
                         for k_i in iso_active_keys:
                             raw_share_k = float(split_w[k_i]) / meas_total
                             seq_k = (seq_overrides_map.get(k_i) if seq_overrides_map else None) or resolved_mature_seq_by_iso.get(k_i, "")
-                            bias_k = _sa.AGO2_5P_NT_AFFINITY.get(seq_k[:1], 0.85) if seq_k else 0.85
+                            bias_k = _ec.AGO2_5P_NT_AFFINITY.get(seq_k[:1], 0.85) if seq_k else 0.85
                             eff_weights[k_i] = full_hairpin_mag * raw_share_k * bias_k
             else:
                 eff_weights = dict(split_w)
                 eff_iso_lm = (
-                    _sa.parse_ago2_loading_mode(payload["ago2LoadingMode"])
+                    _ec.parse_ago2_loading_mode(payload["ago2LoadingMode"])
                     if payload.get("ago2LoadingMode") not in (None, "")
                     else ago2_loading_mode
                 )
@@ -3169,14 +3122,14 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                             for cd_x in cleavage_diagnostics
                         ):
                             orig_seq_ref = resolved_mature_seq_by_iso.get(original, "")
-                            ref_b_o = _sa.AGO2_5P_NT_AFFINITY.get(orig_seq_ref[:1], 0.85) if orig_seq_ref else 0.85
-                            app_b_i = _sa.AGO2_5P_NT_AFFINITY.get(seq_ov_s[:1], 0.85) if seq_ov_s else 0.85
+                            ref_b_o = _ec.AGO2_5P_NT_AFFINITY.get(orig_seq_ref[:1], 0.85) if orig_seq_ref else 0.85
+                            app_b_i = _ec.AGO2_5P_NT_AFFINITY.get(seq_ov_s[:1], 0.85) if seq_ov_s else 0.85
                             eff_weights[m_nm] *= app_b_i / max(0.01, ref_b_o)
             eff_sum_now_iso = math.fsum(max(0.0, float(v_w)) for v_w in eff_weights.values())
             eff_base_w_sum_iso = (
                 eff_sum_now_iso if (is_base_iso and not is_ago2_ip_iso and eff_sum_now_iso > 0.0) else base_mirna_weight_sum
             )
-            return _sa.simulate_expression_profile(
+            return _ec.simulate_expression_profile(
                 conn,
                 profile_id=int(state["profileId"]),
                 input_type=str(state["inputType"]),
@@ -3215,7 +3168,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                 physical_site_affinity_bound_mode=affinity_bound_mode,
                 physical_site_affinity_overrides=eff_aff_ov_iso,
                 auto_scan_utr_sequences=False,
-                apo_ago2_turnover_ratio=float(eff_cfg_iso.get("apoAgo2TurnoverRatio", _sa.DEFAULT_APO_AGO2_TURNOVER_RATIO)),
+                apo_ago2_turnover_ratio=float(eff_cfg_iso.get("apoAgo2TurnoverRatio", _ec.DEFAULT_APO_AGO2_TURNOVER_RATIO)),
                 cds_decoy_demand_fraction=float(eff_cfg_iso.get("cdsDecoyDemandFraction", 0.0)),
                 nonconserved_seed_sponge_fraction=float(eff_cfg_iso.get("nonconservedSeedSpongeFraction", 0.0)),
                 tissue_code=str(state.get("tissue") or "") or None,
@@ -3405,7 +3358,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
             if m_nm_cf not in cf_owner_keys_cache:
                 fms_cf = fams_by_iso.get(m_nm_cf)
                 if fms_cf is None:
-                    fms_cf = _sa.target_families_for_mirna(conn, m_nm_cf)
+                    fms_cf = _ec.target_families_for_mirna(conn, m_nm_cf)
                 cf_owner_keys_cache[m_nm_cf] = (f"guide:{m_nm_cf}", *(f"fam:{fk}" for fk in fms_cf))
             return cf_owner_keys_cache[m_nm_cf]
 
@@ -3447,9 +3400,9 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
             conv_t, ago2_res_t, mrna_res_t = _scenario_convergence_tuple(
                 t_sims, ("coexist", "neither", "only_original", "only_isomir_a")
             )
-            _, nr_t, nda_t, _ = _sa.compute_correction_and_data_a(sim_n_t["expression_rows"])
+            _, nr_t, nda_t, _ = _ec.compute_correction_and_data_a(sim_n_t["expression_rows"])
             nv_t = float(sim_n_t["summary"]["correctedVirtualMrnaMolecules"])
-            oo_r, _, _, _ = _sa.apply_correction_for_data_b(
+            oo_r, _, _, _ = _ec.apply_correction_for_data_b(
                 sim_o_t["expression_rows"],
                 nr_t,
                 nda_t,
@@ -3457,7 +3410,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                 corrected_virtual_mrna_a=nv_t,
                 repression_data_a=sim_n_t["repression_sums_by_gene"],
             )
-            oa_r, _, _, _ = _sa.apply_correction_for_data_b(
+            oa_r, _, _, _ = _ec.apply_correction_for_data_b(
                 sim_a_t["expression_rows"],
                 nr_t,
                 nda_t,
@@ -3565,7 +3518,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                 for c_i, ce_100 in enumerate(cls_entries_100):
                     sc_o = 0.0
                     for ent_u in (nom_cf_orig.get(gn_u) or ()):
-                        if str(ent_u[0]) in orig_cf_set and _sa._isoform_entry_retains_site(
+                        if str(ent_u[0]) in orig_cf_set and _ec._isoform_entry_retains_site(
                             ce_100,
                             int(ent_u[2]),
                             int(ent_u[3]),
@@ -3575,7 +3528,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                             sc_o += float(ent_u[5])
                     sc_i = 0.0
                     for ent_u in (nom_cf_iso_a.get(gn_u) or ()):
-                        if str(ent_u[0]) in iso_cf_set and _sa._isoform_entry_retains_site(
+                        if str(ent_u[0]) in iso_cf_set and _ec._isoform_entry_retains_site(
                             ce_100,
                             int(ent_u[2]),
                             int(ent_u[3]),
@@ -3585,7 +3538,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                             sc_i += float(ent_u[5])
                     sc_oth = 0.0
                     for ent_u in (nom_cf_neither.get(gn_u) or ()):
-                        if _sa._isoform_entry_retains_site(
+                        if _ec._isoform_entry_retains_site(
                             ce_100,
                             int(ent_u[2]),
                             int(ent_u[3]),
@@ -3684,7 +3637,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                                         int(ent[7]) >= 1 if len(ent) >= 8 else False,
                                     )
                                     for ent in raw_cf_q
-                                    if _sa._isoform_entry_retains_site(
+                                    if _ec._isoform_entry_retains_site(
                                         pe_u,
                                         int(ent[2]),
                                         int(ent[3]),
@@ -3694,7 +3647,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                                 ]
                                 if not act_q:
                                     return 1.0
-                                s_q, _ = _sa._eval_subpop_survival_and_thetas_from_activities(
+                                s_q, _ = _ec._eval_subpop_survival_and_thetas_from_activities(
                                     act_q,
                                     overlap_mode=eff_ov_iso,
                                     steric_gap_nt=eff_gap_iso,
@@ -3736,7 +3689,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                 has_g_sites_iso = bool(site_bundle.get("has_guide_sites"))
                 by_g_map_iso = site_bundle.get("by_guide") or {}
                 for m_act_i in sorted(set((state.get("mirnaWeights") or {}).keys()) | set(chosen)):
-                    fams_act_i = tuple(_sa.target_families_for_mirna(conn, m_act_i))
+                    fams_act_i = tuple(_ec.target_families_for_mirna(conn, m_act_i))
                     if has_g_sites_iso and m_act_i in by_g_map_iso:
                         active_owner_tags_iso.add(f"guide:{m_act_i}")
                         guide_fams_by_act_iso[f"guide:{m_act_i}"] = tuple(f"fam:{fk_i}" for fk_i in fams_act_i)
@@ -3778,7 +3731,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                                 continue
                             us_iv = int(pr_iv["utrStart"])
                             ue_iv = int(pr_iv["utrEnd"])
-                            if _sa._lookup_site_affinity_override(
+                            if _ec._lookup_site_affinity_override(
                                 user_site_aff_overrides,
                                 str(gn_iv),
                                 tx_cls_iv,
@@ -3809,18 +3762,18 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                             sk_iv: SiteAffinityOverrideKey = (
                                 str(gn_iv),
                                 str(tx_tok_iv or "*"),
-                                _sa._normalize_site_override_owner(ok_iv),
+                                _ec._normalize_site_override_owner(ok_iv),
                                 "utr_1based",
                                 us_iv,
                                 ue_iv,
                             )
                             if aff_corr_mode_iso == "shared_across_common_prefix":
-                                phys_var_key: tuple[Any, ...] = (str(gn_iv), _sa._normalize_site_override_owner(ok_iv), us_iv, ue_iv)
+                                phys_var_key: tuple[Any, ...] = (str(gn_iv), _ec._normalize_site_override_owner(ok_iv), us_iv, ue_iv)
                             else:
                                 phys_var_key = (
                                     str(gn_iv),
                                     str(tx_cls_iv or tx_tok_iv or "*"),
-                                    _sa._normalize_site_override_owner(ok_iv),
+                                    _ec._normalize_site_override_owner(ok_iv),
                                     "utr_1based",
                                     us_iv,
                                     ue_iv,
@@ -3849,7 +3802,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                                     seen_phys_var_keys.add(phys_var_key)
                                     iso_site_vars.append(
                                         {
-                                            "varId": _sa._format_canonical_site_override_key(sk_iv),
+                                            "varId": _ec._format_canonical_site_override_key(sk_iv),
                                             "physKey": phys_var_key,
                                             "genes": {str(gn_iv)},
                                             "sites": [(sk_iv, cands_iv, str(ok_iv))],
@@ -3859,14 +3812,14 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
             iso_site_vars.extend(shared_cal_groups_iso.values())
 
         def _desc_key_for_site(sk_d: tuple[Any, ...], _ow_d: str) -> str:
-            return _sa._format_canonical_site_override_key(sk_d)
+            return _ec._format_canonical_site_override_key(sk_d)
 
         aff_trials_iso: list[dict[str, Any]] = []
         iso_aff_certified_global = True
         iso_aff_certified_by_gene: dict[str, bool] = {}
         iso_aff_guarantee_label = "not_applicable_single_affinity"
         joint_utr_aff_cartesian_complete = True
-        base_user_aff_serialized_iso = _sa._serialize_site_affinity_overrides(user_site_aff_overrides) or {}
+        base_user_aff_serialized_iso = _ec._serialize_site_affinity_overrides(user_site_aff_overrides) or {}
         if iso_site_vars:
             def _eval_iso_aff_trial(
                 lbl_af: str,
@@ -3893,29 +3846,29 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                     },
                     ("coexist", "neither", "only_original", "only_isomir_a"),
                 )
-                _, nr_af, nda_af, _ = _sa.compute_correction_and_data_a(sim_n_af["expression_rows"])
+                _, nr_af, nda_af, _ = _ec.compute_correction_and_data_a(sim_n_af["expression_rows"])
                 nv_af = float(sim_n_af["summary"]["correctedVirtualMrnaMolecules"])
-                _, cr_af, cda_af, _ = _sa.compute_correction_and_data_a(sim_c_af["expression_rows"])
+                _, cr_af, cda_af, _ = _ec.compute_correction_and_data_a(sim_c_af["expression_rows"])
                 cv_af = float(sim_c_af["summary"]["correctedVirtualMrnaMolecules"])
-                oo_af, _, _, _ = _sa.apply_correction_for_data_b(
+                oo_af, _, _, _ = _ec.apply_correction_for_data_b(
                     sim_o_af["expression_rows"], nr_af, nda_af,
                     matched_data_a=sim_n_af["matched_counts_by_gene"],
                     corrected_virtual_mrna_a=nv_af,
                     repression_data_a=sim_n_af["repression_sums_by_gene"],
                 )
-                oa_af, _, _, _ = _sa.apply_correction_for_data_b(
+                oa_af, _, _, _ = _ec.apply_correction_for_data_b(
                     sim_a_af["expression_rows"], nr_af, nda_af,
                     matched_data_a=sim_n_af["matched_counts_by_gene"],
                     corrected_virtual_mrna_a=nv_af,
                     repression_data_a=sim_n_af["repression_sums_by_gene"],
                 )
-                noo_af, _, _, _ = _sa.apply_correction_for_data_b(
+                noo_af, _, _, _ = _ec.apply_correction_for_data_b(
                     sim_no_o_af["expression_rows"], cr_af, cda_af,
                     matched_data_a=sim_c_af["matched_counts_by_gene"],
                     corrected_virtual_mrna_a=cv_af,
                     repression_data_a=sim_c_af["repression_sums_by_gene"],
                 )
-                noa_af, _, _, _ = _sa.apply_correction_for_data_b(
+                noa_af, _, _, _ = _ec.apply_correction_for_data_b(
                     sim_no_a_af["expression_rows"], cr_af, cda_af,
                     matched_data_a=sim_c_af["matched_counts_by_gene"],
                     corrected_virtual_mrna_a=cv_af,
@@ -4190,11 +4143,11 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
             if cache_k_rep in witness_replay_cache:
                 return witness_replay_cache[cache_k_rep]
             if "utrIsoformProfiles" in repro_payload_overrides:
-                eff_w_utr = _sa.parse_utr_isoform_profiles(repro_payload_overrides["utrIsoformProfiles"])
+                eff_w_utr = _ec.parse_utr_isoform_profiles(repro_payload_overrides["utrIsoformProfiles"])
             else:
                 eff_w_utr = user_utr_isoform_profiles
             if "siteAffinityOverrides" in repro_payload_overrides:
-                eff_w_aff = _sa.parse_site_affinity_overrides(repro_payload_overrides["siteAffinityOverrides"])
+                eff_w_aff = _ec.parse_site_affinity_overrides(repro_payload_overrides["siteAffinityOverrides"])
             else:
                 eff_w_aff = user_site_aff_overrides
             _, rebuilt_prof_w, rebuilt_meta_w = consolidate_gene_utr_sequence_isoforms(
@@ -4202,7 +4155,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                 utr_isoform_profiles=eff_w_utr,
                 gene_isoform_ratios=gene_isoform_ratios,
             )
-            with _sa._open_pinned_reference_snapshot(db_path) as (conn_rep, _, _):
+            with _ec._open_pinned_reference_snapshot(db_path) as (conn_rep, _, _):
                 prev_conn_rep = conn
                 conn = conn_rep
                 try:
@@ -4225,13 +4178,13 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
             witness_replay_cache[cache_k_rep] = res_rep
             return res_rep
 
-    _coexist_rows, coexist_r, coexist_data_a, _ = _sa.compute_correction_and_data_a(
+    _coexist_rows, coexist_r, coexist_data_a, _ = _ec.compute_correction_and_data_a(
         simulations["coexist"]["expression_rows"]
     )
     coexist_matched = simulations["coexist"]["matched_counts_by_gene"]
     coexist_rep = simulations["coexist"]["repression_sums_by_gene"]
     coexist_virtual_mrna = float(simulations["coexist"]["summary"]["correctedVirtualMrnaMolecules"])
-    _, no_orig_1_5x, no_orig_2_0x, _no_original_data_b = _sa.apply_correction_for_data_b(
+    _, no_orig_1_5x, no_orig_2_0x, _no_original_data_b = _ec.apply_correction_for_data_b(
         simulations["no_original"]["expression_rows"],
         coexist_r,
         coexist_data_a,
@@ -4239,7 +4192,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
         corrected_virtual_mrna_a=coexist_virtual_mrna,
         repression_data_a=coexist_rep,
     )
-    _, no_iso_1_5x, no_iso_2_0x, _no_isomir_data_b = _sa.apply_correction_for_data_b(
+    _, no_iso_1_5x, no_iso_2_0x, _no_isomir_data_b = _ec.apply_correction_for_data_b(
         simulations["no_isomir"]["expression_rows"],
         coexist_r,
         coexist_data_a,
@@ -4249,13 +4202,13 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
     )
 
     # Individual isoform repression curves relative to hairpin-free ("neither") state
-    _neither_rows, neither_r, neither_data_a, _ = _sa.compute_correction_and_data_a(
+    _neither_rows, neither_r, neither_data_a, _ = _ec.compute_correction_and_data_a(
         simulations["neither"]["expression_rows"]
     )
     neither_matched = simulations["neither"]["matched_counts_by_gene"]
     neither_rep = simulations["neither"]["repression_sums_by_gene"]
     neither_virtual_mrna = float(simulations["neither"]["summary"]["correctedVirtualMrnaMolecules"])
-    only_orig_rows, _, _, _ = _sa.apply_correction_for_data_b(
+    only_orig_rows, _, _, _ = _ec.apply_correction_for_data_b(
         simulations["only_original"]["expression_rows"],
         neither_r,
         neither_data_a,
@@ -4263,7 +4216,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
         corrected_virtual_mrna_a=neither_virtual_mrna,
         repression_data_a=neither_rep,
     )
-    only_iso_a_rows, _, _, _ = _sa.apply_correction_for_data_b(
+    only_iso_a_rows, _, _, _ = _ec.apply_correction_for_data_b(
         simulations["only_isomir_a"]["expression_rows"],
         neither_r,
         neither_data_a,
@@ -4349,7 +4302,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
             out_b[tk] = {
                 "candidateCount": len(vals),
                 "meanPredictedLog2FC": round(math.fsum(vals) / len(vals), 4) if vals else 0.0,
-                "medianPredictedLog2FC": round(_sa._median_float(vals), 4) if vals else 0.0,
+                "medianPredictedLog2FC": round(_ec._median_float(vals), 4) if vals else 0.0,
                 "repressedAtLeast1_15xCount": sum(1 for v in vals if v <= -math.log2(1.15)),
             }
         return out_b
@@ -4381,7 +4334,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
             tx_e = str(ent[1] or "")
             us_e = int(ent[2])
             ue_e = int(ent[3])
-            if _sa._isoform_entry_retains_site(
+            if _ec._isoform_entry_retains_site(
                 iso_cls_e,
                 us_e,
                 ue_e,
@@ -4401,7 +4354,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                 )
         if not act_items:
             return 1.0
-        s_cls, _ = _sa._eval_subpop_survival_and_thetas_from_activities(
+        s_cls, _ = _ec._eval_subpop_survival_and_thetas_from_activities(
             act_items,
             overlap_mode=eff_ov_iso,
             steric_gap_nt=eff_gap_iso,
@@ -4894,12 +4847,12 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
     panel_gene_comparison: list[dict[str, Any]] = []
     if isinstance(raw_panel_genes, (list, tuple)):
         for pg_raw in raw_panel_genes:
-            pg_norm = _sa.normalize_gene_symbol(str(pg_raw))
+            pg_norm = _ec.normalize_gene_symbol(str(pg_raw))
             if pg_norm:
                 panel_gene_comparison.append(_build_gene_comp_record(pg_norm))
     elif isinstance(raw_panel_genes, str) and raw_panel_genes.strip():
         for pg_raw in re.split(r"[,;\s]+", raw_panel_genes.strip()):
-            pg_norm = _sa.normalize_gene_symbol(pg_raw)
+            pg_norm = _ec.normalize_gene_symbol(pg_raw)
             if pg_norm:
                 panel_gene_comparison.append(_build_gene_comp_record(pg_norm))
     if not panel_gene_comparison and gene_level_comparison:
@@ -4941,14 +4894,14 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
         row["abundance_source_mode"] = abundance_source_mode
         row["effective_model_config_hash"] = eff_hash_iso
 
-    iso_b_slug = _sa.safe_slug(isomir_b) if isomir_b else "none"
+    iso_b_slug = _ec.safe_slug(isomir_b) if isomir_b else "none"
     filename = (
-        f"option_5p_isomir_{_sa.safe_slug(original)}_"
-        f"{_sa.safe_slug(isomir_a)}_{percent_a}_{iso_b_slug}_{percent_b}_{option_run_id}.csv"
+        f"option_5p_isomir_{_ec.safe_slug(original)}_"
+        f"{_ec.safe_slug(isomir_a)}_{percent_a}_{iso_b_slug}_{percent_b}_{option_run_id}.csv"
     )
     gene_comp_filename = (
-        f"option_5p_isomir_gene_comparison_{_sa.safe_slug(original)}_"
-        f"{_sa.safe_slug(isomir_a)}_{option_run_id}.csv"
+        f"option_5p_isomir_gene_comparison_{_ec.safe_slug(original)}_"
+        f"{_ec.safe_slug(isomir_a)}_{option_run_id}.csv"
     )
     iso_csv_rows_out = []
     for r_csv in gene_level_comparison:
@@ -4971,7 +4924,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
             json.dumps(w_bundle_iso, ensure_ascii=False, sort_keys=True) if w_bundle_iso else ""
         )
         iso_csv_rows_out.append(r_copy)
-    _sa.write_csv(
+    _ec.write_csv(
         results_root / job_id / gene_comp_filename,
         [
             "Gene_Symbol",
@@ -5019,7 +4972,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
         ],
         iso_csv_rows_out,
     )
-    provenance_obj, prov_filename = _sa.build_option_provenance(
+    provenance_obj, prov_filename = _ec.build_option_provenance(
         db_path,
         results_root,
         state,
@@ -5048,7 +5001,7 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
         validation_maturity_tier="exploratory_rewiring_hypothesis",
         overridden_config_fields=overridden_fields_iso,
     )
-    _sa.write_csv(
+    _ec.write_csv(
         results_root / job_id / filename,
         [
             "comparison",
@@ -5240,19 +5193,19 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
     job_id = str(payload.get("jobId") or "").strip()
     raw_mirna = str(payload.get("mirna") or "").strip()
     raw_effect = str(payload.get("effect") or "mimic_25pct").strip()
-    perturb_family = _sa.parse_bool_flag(payload.get("perturbFamily"), default=False)
-    point_prediction_only_s2 = _sa.parse_bool_flag(payload.get("pointPredictionOnly"), default=False)
+    perturb_family = _ec.parse_bool_flag(payload.get("perturbFamily"), default=False)
+    point_prediction_only_s2 = _ec.parse_bool_flag(payload.get("pointPredictionOnly"), default=False)
     raw_locus_id = str(payload.get("locusId") or "").strip() or None
-    parsed_locus_share = _sa.parse_locus_share_param(payload.get("locusShare"))
+    parsed_locus_share = _ec.parse_locus_share_param(payload.get("locusShare"))
     locus_share_mode = str(payload.get("locusShareMode") or "auto").strip().lower() or "auto"
     if not job_id or not raw_mirna:
         raise ValueError("jobId and mirna are required.")
     option_run_id = uuid.uuid4().hex[:10]
 
-    preset = _sa.parse_perturbation_preset(raw_effect)
+    preset = _ec.parse_perturbation_preset(raw_effect)
     preset_code = str(preset["code"])
     direction = str(preset["direction"])
-    tf_cascade_mode, tf_cascade_eta = _sa.parse_tf_cascade_eta(
+    tf_cascade_mode, tf_cascade_eta = _ec.parse_tf_cascade_eta(
         payload.get("tfCascadeMode"),
         float(preset.get("default_eta", 0.0)),
     )
@@ -5262,19 +5215,19 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
     raw_masked_tf_drivers = payload.get("maskedTfDrivers")
     if isinstance(raw_masked_tf_drivers, str):
         masked_tf_drivers_pert = {
-            _sa.normalize_gene_symbol(tok) for tok in re.split(r"[,;\s]+", raw_masked_tf_drivers) if _sa.normalize_gene_symbol(tok)
+            _ec.normalize_gene_symbol(tok) for tok in re.split(r"[,;\s]+", raw_masked_tf_drivers) if _ec.normalize_gene_symbol(tok)
         } or None
     elif isinstance(raw_masked_tf_drivers, (list, tuple, set)):
         masked_tf_drivers_pert = {
-            _sa.normalize_gene_symbol(str(tok)) for tok in raw_masked_tf_drivers if _sa.normalize_gene_symbol(str(tok))
+            _ec.normalize_gene_symbol(str(tok)) for tok in raw_masked_tf_drivers if _ec.normalize_gene_symbol(str(tok))
         } or None
     else:
         masked_tf_drivers_pert = None
 
-    state = _sa.load_analysis_state(results_root, job_id)
-    with _sa._open_pinned_reference_snapshot(db_path) as (conn, _pinned_bundle, pinned_db_hash):
-        _sa._check_state_with_pinned_conn(state, db_path, conn, pinned_db_hash)
-        ctx_st = _sa.resolve_step2_execution_context(conn, state, payload)
+    state = _ec.load_analysis_state(results_root, job_id)
+    with _ec._open_pinned_reference_snapshot(db_path) as (conn, _pinned_bundle, pinned_db_hash):
+        _ec._check_state_with_pinned_conn(state, db_path, conn, pinned_db_hash)
+        ctx_st = _ec.resolve_step2_execution_context(conn, state, payload)
         eff_cfg_stoich = ctx_st["eff_cfg"]
         eff_hash_stoich = str(ctx_st["eff_hash"])
         saved_hash_stoich = str(ctx_st["saved_hash"])
@@ -5298,8 +5251,8 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
                 if state.get("baseMirnaWeightSum") is not None and isinstance(state.get("baselineAgo2IpMeasurement"), dict)
                 else math.fsum(max(0.0, float(v)) for v in base_weights.values())
             )
-        elif ago2_loading_mode != _sa.parse_ago2_loading_mode(state["ago2LoadingMode"]) and state.get("rawMirnaWeights"):
-            base_weights = _sa.calibrate_mirna_weights_for_ago2(conn, raw_base_weights, ago2_loading_mode)
+        elif ago2_loading_mode != _ec.parse_ago2_loading_mode(state["ago2LoadingMode"]) and state.get("rawMirnaWeights"):
+            base_weights = _ec.calibrate_mirna_weights_for_ago2(conn, raw_base_weights, ago2_loading_mode)
             base_mirna_weight_sum = math.fsum(max(0.0, float(v)) for v in base_weights.values())
         else:
             base_weights = saved_base_w_st
@@ -5333,17 +5286,17 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
 
         base_n_mrna = int(eff_cfg_stoich["maxMrnaMolecules"])
         base_n_mirna = int(eff_cfg_stoich["maxMirnaMolecules"])
-        explicit_fixed_ratio = _sa.parse_stoichiometry_ratio(payload.get("fixedRatio"))
+        explicit_fixed_ratio = _ec.parse_stoichiometry_ratio(payload.get("fixedRatio"))
         fixed_ratio = explicit_fixed_ratio if explicit_fixed_ratio is not None else (base_n_mirna / max(1, base_n_mrna))
 
         raw_res_list = payload.get("resolutionMrnaMolecules")
         if isinstance(raw_res_list, list) and raw_res_list:
-            conv_mrna_grid = [max(1000, min(_sa.MAX_MRNA_MOLECULES, int(x))) for x in raw_res_list]
+            conv_mrna_grid = [max(1000, min(_ec.MAX_MRNA_MOLECULES, int(x))) for x in raw_res_list]
         else:
             min_mrna_for_floor = max(1000, int(math.ceil(100.0 / max(1e-9, fixed_ratio))))
             max_mrna_for_ceil = min(
-                _sa.MAX_MRNA_MOLECULES,
-                max(min_mrna_for_floor, int(math.floor(_sa.MAX_MIRNA_MOLECULES / max(1e-9, fixed_ratio)))),
+                _ec.MAX_MRNA_MOLECULES,
+                max(min_mrna_for_floor, int(math.floor(_ec.MAX_MIRNA_MOLECULES / max(1e-9, fixed_ratio)))),
             )
             ref_res = min(
                 max_mrna_for_ceil,
@@ -5359,7 +5312,7 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
 
         raw_ratios = payload.get("stoichiometryRatios")
         if isinstance(raw_ratios, list) and raw_ratios:
-            ratio_grid = [float(_sa.parse_stoichiometry_ratio(x) or 0.048) for x in raw_ratios]
+            ratio_grid = [float(_ec.parse_stoichiometry_ratio(x) or 0.048) for x in raw_ratios]
         else:
             ratio_grid = [0.024, 0.048, 0.10, 0.20]
 
@@ -5369,7 +5322,7 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
             min(40_000, int(math.ceil(100.0 / max(1e-9, min_ratio_in_grid)))),
         )
         eval_mrna_res = int(payload.get("evalMrnaMolecules") or default_eval_mrna)
-        eval_mrna_res = max(1000, min(_sa.MAX_MRNA_MOLECULES, eval_mrna_res))
+        eval_mrna_res = max(1000, min(_ec.MAX_MRNA_MOLECULES, eval_mrna_res))
 
         excluded_conv_resolutions: list[dict[str, Any]] = []
         valid_conv_pairs: list[tuple[int, int]] = []
@@ -5381,17 +5334,17 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
             if (
                 exact_mirna < 100.0 - 1e-9
                 or rounded_mirna < 100
-                or exact_mirna > _sa.MAX_MIRNA_MOLECULES + 1e-9
-                or rounded_mirna > _sa.MAX_MIRNA_MOLECULES
+                or exact_mirna > _ec.MAX_MIRNA_MOLECULES + 1e-9
+                or rounded_mirna > _ec.MAX_MIRNA_MOLECULES
                 or rel_err > 0.015
             ):
-                clamped_m = max(100, min(_sa.MAX_MIRNA_MOLECULES, rounded_mirna))
+                clamped_m = max(100, min(_ec.MAX_MIRNA_MOLECULES, rounded_mirna))
                 reason_code = (
                     "below_min_mirna_molecule_floor"
                     if rounded_mirna < 100 or exact_mirna < 100.0 - 1e-9
                     else (
                         "above_max_mirna_molecule_ceiling"
-                        if rounded_mirna > _sa.MAX_MIRNA_MOLECULES or exact_mirna > _sa.MAX_MIRNA_MOLECULES + 1e-9
+                        if rounded_mirna > _ec.MAX_MIRNA_MOLECULES or exact_mirna > _ec.MAX_MIRNA_MOLECULES + 1e-9
                         else "discretization_ratio_deviation"
                     )
                 )
@@ -5409,7 +5362,7 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
                 valid_conv_pairs.append((rounded_mirna, n_mrna))
 
         raw_stage_override = str(payload.get("perturbationStage") or "").strip() or None
-        plan = _sa.resolve_perturbation_plan_and_weights(
+        plan = _ec.resolve_perturbation_plan_and_weights(
             conn,
             raw_mirna=raw_mirna,
             preset=preset,
@@ -5433,10 +5386,10 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
         deleted_loci_info = list(plan["deleted_loci_info"])
         variant_weights = dict(plan["variant_weights"])
         warnings: list[str] = list(plan["warnings"])
-        post_ip_stoich = _sa.parse_post_perturbation_ago2_ip(
+        post_ip_stoich = _ec.parse_post_perturbation_ago2_ip(
             conn,
             payload.get("postPerturbationAgo2Ip"),
-            raw_measured_flag=_sa.parse_bool_flag(payload.get("measuredPostAgo2Ip"), default=False),
+            raw_measured_flag=_ec.parse_bool_flag(payload.get("measuredPostAgo2Ip"), default=False),
             baseline_input_type=str(state["inputType"]),
             base_weights=base_weights,
             perturbed_members=perturbed_members,
@@ -5451,7 +5404,7 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
         direct_targets: set[str] = set()
         candidate_meta_by_gene: dict[str, dict[str, Any]] = {}
         for pm in perturbed_members:
-            for cand in _sa.load_candidates(
+            for cand in _ec.load_candidates(
                 conn,
                 pm,
                 gene_ranks,
@@ -5478,7 +5431,7 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
             cache_key = (n_mirna, n_mrna)
             if cache_key in eval_cache:
                 return eval_cache[cache_key]
-            sim_a = _sa.simulate_expression_profile(
+            sim_a = _ec.simulate_expression_profile(
                 conn,
                 profile_id=int(state["profileId"]),
                 input_type=str(state["inputType"]),
@@ -5511,12 +5464,12 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
                 masked_target_mirnas=masked_target_mirnas,
                 masked_site_keys=masked_site_keys,
                 physical_site_affinity_overrides=site_affinity_overrides,
-                apo_ago2_turnover_ratio=float(eff_cfg_stoich.get("apoAgo2TurnoverRatio", _sa.DEFAULT_APO_AGO2_TURNOVER_RATIO)),
+                apo_ago2_turnover_ratio=float(eff_cfg_stoich.get("apoAgo2TurnoverRatio", _ec.DEFAULT_APO_AGO2_TURNOVER_RATIO)),
                 cds_decoy_demand_fraction=float(eff_cfg_stoich.get("cdsDecoyDemandFraction", 0.0)),
                 nonconserved_seed_sponge_fraction=float(eff_cfg_stoich.get("nonconservedSeedSpongeFraction", 0.0)),
                 tissue_code=str(state.get("tissue") or "") or None,
             )
-            _da_rows, corr_r_local, data_a_local, _ = _sa.compute_correction_and_data_a(sim_a["expression_rows"])
+            _da_rows, corr_r_local, data_a_local, _ = _ec.compute_correction_and_data_a(sim_a["expression_rows"])
             fix_b_stoich: dict[str, float] | None = None
             eff_act_stoich = active_fraction
             occ_obs_stoich_b = occ_obs_stoich_a
@@ -5525,12 +5478,12 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
                 obs_occ_st = post_ip_stoich.get("observed_cellular_occupancy")
                 rho_loc = float(n_mirna) / max(1.0, float(n_mrna))
                 ld_a_st = float(sim_a["matching_diagnostics"].get("loadedAgo2PerMrna", 0.0))
-                base_occ_st = (ld_a_st / rho_loc) if (eff_mm_stoich in _sa.CONTINUOUS_MATCHING_MODES and rho_loc > 0.0) else active_fraction
+                base_occ_st = (ld_a_st / rho_loc) if (eff_mm_stoich in _ec.CONTINUOUS_MATCHING_MODES and rho_loc > 0.0) else active_fraction
                 eff_act_stoich = float(obs_occ_st) if obs_occ_st is not None else base_occ_st
                 occ_obs_stoich_b = bool(obs_occ_st is not None or occ_obs_stoich_a)
-                if eff_mm_stoich in _sa.CONTINUOUS_MATCHING_MODES:
+                if eff_mm_stoich in _ec.CONTINUOUS_MATCHING_MODES:
                     fix_b_stoich = {m_k: rho_loc * eff_act_stoich * float(pi_st.get(m_k, 0.0)) for m_k in sorted(set(variant_weights) | set(pi_st))}
-            sim_b = _sa.simulate_expression_profile(
+            sim_b = _ec.simulate_expression_profile(
                 conn,
                 profile_id=int(state["profileId"]),
                 input_type=str(state["inputType"]),
@@ -5565,12 +5518,12 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
                 masked_target_mirnas=masked_target_mirnas,
                 masked_site_keys=masked_site_keys,
                 physical_site_affinity_overrides=site_affinity_overrides,
-                apo_ago2_turnover_ratio=float(eff_cfg_stoich.get("apoAgo2TurnoverRatio", _sa.DEFAULT_APO_AGO2_TURNOVER_RATIO)),
+                apo_ago2_turnover_ratio=float(eff_cfg_stoich.get("apoAgo2TurnoverRatio", _ec.DEFAULT_APO_AGO2_TURNOVER_RATIO)),
                 cds_decoy_demand_fraction=float(eff_cfg_stoich.get("cdsDecoyDemandFraction", 0.0)),
                 nonconserved_seed_sponge_fraction=float(eff_cfg_stoich.get("nonconservedSeedSpongeFraction", 0.0)),
                 tissue_code=str(state.get("tissue") or "") or None,
             )
-            stage1_rows_local, _s1_15, _s1_20, _ = _sa.apply_correction_for_data_b(
+            stage1_rows_local, _s1_15, _s1_20, _ = _ec.apply_correction_for_data_b(
                 sim_b["expression_rows"],
                 corr_r_local,
                 data_a_local,
@@ -5578,7 +5531,7 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
                 corrected_virtual_mrna_a=float(sim_a["summary"]["correctedVirtualMrnaMolecules"]),
                 repression_data_a=sim_a["repression_sums_by_gene"],
             )
-            rows_b, c15, c20, _, _, _ = _sa.enrich_perturbation_rows_and_recommendations(
+            rows_b, c15, c20, _, _, _ = _ec.enrich_perturbation_rows_and_recommendations(
                 db_path,
                 stage1_rows_local,
                 baseline_tpm=baseline_tpm,
@@ -5594,8 +5547,8 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
                 repression_by_gene_mirna_b=sim_b["repression_by_gene_mirna"],
                 bound_ago2_by_mirna_a=sim_a.get("bound_ago2_by_gene_mirna"),
                 bound_ago2_by_mirna_b=sim_b.get("bound_ago2_by_gene_mirna"),
-                counterfactual_sites_a=sim_a.get("counterfactual_gene_state") if eff_mm_stoich in _sa.CONTINUOUS_MATCHING_MODES else None,
-                counterfactual_sites_b=sim_b.get("counterfactual_gene_state") if eff_mm_stoich in _sa.CONTINUOUS_MATCHING_MODES else None,
+                counterfactual_sites_a=sim_a.get("counterfactual_gene_state") if eff_mm_stoich in _ec.CONTINUOUS_MATCHING_MODES else None,
+                counterfactual_sites_b=sim_b.get("counterfactual_gene_state") if eff_mm_stoich in _ec.CONTINUOUS_MATCHING_MODES else None,
                 utr_isoform_profiles=utr_isoform_profiles,
                 baseline_subpop_calibration_by_gene=sim_a.get("baseline_subpop_calibration_by_gene"),
                 continuous_survival_formula=continuous_survival_formula,
@@ -5607,7 +5560,7 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
                 candidate_meta_by_gene=candidate_meta_by_gene,
                 conn=conn,
             )
-            funnel_local, _layers_local = _sa.compute_prediction_funnel_and_layers(
+            funnel_local, _layers_local = _ec.compute_prediction_funnel_and_layers(
                 rows_b,
                 direct_target_genes=direct_targets,
                 repression_data_a=sim_a["repression_sums_by_gene"],
@@ -5625,7 +5578,7 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
             changed_any = [g for g in ranked_cands if abs(lfc_by_gene.get(g, 0.0)) > 1e-9]
             top20 = changed_any[:20]
             direct_lfcs = [lfc_by_gene[g] for g in sorted(direct_targets) if g in lfc_by_gene]
-            med_direct_lfc = _sa._median_float(direct_lfcs) if direct_lfcs else 0.0
+            med_direct_lfc = _ec._median_float(direct_lfcs) if direct_lfcs else 0.0
             p90_abs_direct = (
                 sorted(abs(x) for x in direct_lfcs)[min(len(direct_lfcs) - 1, int(0.9 * len(direct_lfcs)))]
                 if direct_lfcs
@@ -5655,16 +5608,16 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
         ratio_runs = []
         for r_val in ratio_grid:
             rounded_r_m = int(round(eval_mrna_res * r_val))
-            n_mirna = max(100, min(_sa.MAX_MIRNA_MOLECULES, rounded_r_m))
+            n_mirna = max(100, min(_ec.MAX_MIRNA_MOLECULES, rounded_r_m))
             run_r = dict(_eval_pair(n_mirna, eval_mrna_res))
             run_r["requestedRatio"] = round(r_val, 6)
-            run_r["ratioClampedByBounds"] = bool(rounded_r_m < 100 or rounded_r_m > _sa.MAX_MIRNA_MOLECULES)
+            run_r["ratioClampedByBounds"] = bool(rounded_r_m < 100 or rounded_r_m > _ec.MAX_MIRNA_MOLECULES)
             ratio_runs.append(run_r)
 
         if explicit_fixed_ratio is None and eval_mrna_res == base_n_mrna:
             eval_fixed_mirna = base_n_mirna
         else:
-            eval_fixed_mirna = max(100, min(_sa.MAX_MIRNA_MOLECULES, int(round(eval_mrna_res * fixed_ratio))))
+            eval_fixed_mirna = max(100, min(_ec.MAX_MIRNA_MOLECULES, int(round(eval_mrna_res * fixed_ratio))))
         eval_condition_run = _eval_pair(eval_fixed_mirna, eval_mrna_res)
 
     if excluded_conv_resolutions:
@@ -5783,7 +5736,7 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
         only_ratio = unique_realized_runs[0]["ratio"] if unique_realized_runs else fixed_ratio
         warnings.append(
             f"量比頑健性の判定不能注記 [indeterminate_fewer_than_two_distinct_realized_ratios]: "
-            f"指定された {len(ratio_runs)} 個の分子数比は mRNA={eval_mrna_res}分子における miRNA分子数の上下限 (100〜{_sa.MAX_MIRNA_MOLECULES}) により、"
+            f"指定された {len(ratio_runs)} 個の分子数比は mRNA={eval_mrna_res}分子における miRNA分子数の上下限 (100〜{_ec.MAX_MIRNA_MOLECULES}) により、"
             f"すべて同一の実現量比 ({only_ratio}) に丸められました（独立な実現量比数 = {distinct_realized_count} < 2）。"
             "異なる複数量比での頑健性は判定不能です。"
         )
@@ -5832,7 +5785,7 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
                     "supportFraction": round(dom_cnt / max(1, distinct_realized_count), 3),
                     "minLog2FC": round(min(lfcs_unique), 4),
                     "maxLog2FC": round(max(lfcs_unique), 4),
-                    "medianLog2FC": round(_sa._median_float(lfcs_unique), 4),
+                    "medianLog2FC": round(_ec._median_float(lfcs_unique), 4),
                 }
             )
 
@@ -5879,9 +5832,9 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
     ]
     locus_slug = ""
     if deleted_loci_info:
-        locus_slug = "_" + "_".join(_sa.safe_slug(str(d["locusId"])) for d in deleted_loci_info[:2])
-    filename = f"stoichiometry_sensitivity_{_sa.safe_slug(canonical)}{locus_slug}_{preset_code}_{option_run_id}.csv"
-    provenance_obj, prov_filename = _sa.build_option_provenance(
+        locus_slug = "_" + "_".join(_ec.safe_slug(str(d["locusId"])) for d in deleted_loci_info[:2])
+    filename = f"stoichiometry_sensitivity_{_ec.safe_slug(canonical)}{locus_slug}_{preset_code}_{option_run_id}.csv"
+    provenance_obj, prov_filename = _ec.build_option_provenance(
         db_path,
         results_root,
         state,
@@ -5917,7 +5870,7 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
         validation_maturity_tier="sensitivity_diagnostic",
         overridden_config_fields=overridden_fields_stoich,
     )
-    _sa.write_csv(
+    _ec.write_csv(
         results_root / job_id / filename,
         [
             "sweepType",
@@ -6093,3 +6046,6 @@ def compute_tie_aware_topk_metrics(
         "precision_at_k": prec,
         "recall_at_k": rec,
     }
+
+
+from mirage_core import engine_core as _ec  # noqa: E402

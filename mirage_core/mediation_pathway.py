@@ -1,64 +1,14 @@
 """4-arm batch-orthogonal intracellular causal mediation pathway & MRE occupancy verification engine."""
 from __future__ import annotations
 
-import base64
-from collections import Counter, deque
-from collections.abc import Iterator
 import contextlib
 import csv
-from dataclasses import dataclass
-from datetime import datetime, timezone
-import gzip
-import hashlib
-import heapq
-import inspect
-import io
-import itertools
 import json
 import math
-import os
 from pathlib import Path
-import random
-import re
 import sqlite3
-import sys
-import threading
 from typing import Any
 import uuid
-from zipfile import BadZipFile, ZipFile
-import zlib
-
-
-_BOOT_DEFAULTS: dict[str, Any] = {
-    "DEFAULT_ACTIVE_MIRNA_FRACTION": 0.5,
-    "DEFAULT_AGO2_IP_REPLICATE_AGGREGATION_MODE": "biological_replicates",
-    "DEFAULT_CLOSE_SITE_INTERACTION_MODE": "none",
-    "DEFAULT_CONTINUOUS_SURVIVAL_FORMULA": "additive_log_efficacy",
-    "DEFAULT_COUPLED_KINETIC_CALIBRATION_MODE": "baseline_calibrated",
-    "MAX_EXACT_ISOFORM_LFP_AMBIGUOUS_SITES": 8,
-}
-
-
-class _ServerAnalysisLazyProxy:
-    __slots__ = ()
-
-    def __getattr__(self, name: str) -> Any:
-        mod = sys.modules.get("server.analysis")
-        if mod is not None and hasattr(mod, name):
-            return getattr(mod, name)
-        if name in _BOOT_DEFAULTS:
-            return _BOOT_DEFAULTS[name]
-        if mod is None:
-            import server.analysis as mod  # type: ignore
-        return getattr(mod, name)
-
-
-_sa: Any = _ServerAnalysisLazyProxy()
-
-
-def _bind_server_analysis_module(mod: Any) -> None:
-    global _sa
-    _sa = mod
 
 __all__ = [
     'run_option_mediation_verification',
@@ -128,7 +78,7 @@ def verify_specific_mediation_pathway(
             parts_cm_v = [p.strip() for p in cm_s.split(":")]
             if len(parts_cm_v) >= 3 and "-" in parts_cm_v[2]:
                 g_cm_v = parts_cm_v[0]
-                gn_cm_v = _sa.normalize_gene_symbol(parts_cm_v[1]) or _sa.normalize_gene_symbol(target_gene)
+                gn_cm_v = _ec.normalize_gene_symbol(parts_cm_v[1]) or _ec.normalize_gene_symbol(target_gene)
                 s_v, e_v = parts_cm_v[2].split("-", 1)
                 tx_cm_v = parts_cm_v[3] if len(parts_cm_v) >= 4 else ""
                 cs_cm_v = parts_cm_v[4] if len(parts_cm_v) >= 5 else ""
@@ -303,7 +253,7 @@ def verify_specific_mediation_pathway(
             ]
             xty = [math.fsum(x_rows[r_i][c_a] * y_vec_m[r_i] for r_i in range(n_obs_m)) for c_a in range(p_tot)]
             # P3-04: Shared symmetric eigensolver (`eigh_symmetric_dense`) for exact rank & pseudoinverse
-            evals_x, evecs_x = _sa.eigh_symmetric_dense(xtx)
+            evals_x, evecs_x = _ec.eigh_symmetric_dense(xtx)
             tol_x = 1e-7 * max(1.0, max(evals_x, default=1.0))
             rank_x = sum(1 for lam in evals_x if lam > tol_x)
             ols_df = n_obs_m - rank_x - n_unit_intercepts
@@ -454,7 +404,7 @@ def verify_specific_mediation_pathway(
             else:
                 mu_ld = math.fsum(ld_measured) / n_tot_u
                 se_ld = _se_1d_local(ld_measured, mu_ld)
-                if abs(ref_sign) > 1e-12 and (mu_ld * ref_sign) < 0.0 and (abs(mu_ld) / se_ld) >= _sa._student_t_crit_975(max(1, n_tot_u - 1)):
+                if abs(ref_sign) > 1e-12 and (mu_ld * ref_sign) < 0.0 and (abs(mu_ld) / se_ld) >= _ec._student_t_crit_975(max(1, n_tot_u - 1)):
                     ld_ok, ld_st = True, "concordant_significant"
                 else:
                     raw_unit_rejection_reasons.append("mediator_ago2_loading_shift_not_statistically_significant")
@@ -544,7 +494,7 @@ def verify_specific_mediation_pathway(
             else:
                 mu_os = math.fsum(os_measured) / n_tot_u
                 se_os = _se_1d_local(os_measured, mu_os)
-                if abs(ref_sign) > 1e-12 and (mu_os * ref_sign) < 0.0 and (abs(mu_os) / se_os) >= _sa._student_t_crit_975(max(1, n_tot_u - 1)):
+                if abs(ref_sign) > 1e-12 and (mu_os * ref_sign) < 0.0 and (abs(mu_os) / se_os) >= _ec._student_t_crit_975(max(1, n_tot_u - 1)):
                     os_ok, os_st = True, "concordant_significant"
                 else:
                     raw_unit_rejection_reasons.append("mediator_site_occupancy_shift_direction_contradicts_rna_mediation")
@@ -645,7 +595,7 @@ def verify_specific_mediation_pathway(
                     intact_df_cl_cont = float(intact_df_cl)
                     if ols_contrasts is not None and not batch_confounded:
                         # S-08 (2B) & S-05: Jointly estimate all arm marginal means & SEs under sample-weighted sum-to-zero batch effects
-                        joint_b_fit = _sa.estimate_joint_batch_adjusted_arm_means(obs_batch_recs, active_arms)
+                        joint_b_fit = _ec.estimate_joint_batch_adjusted_arm_means(obs_batch_recs, active_arms)
                         if joint_b_fit is not None:
                             mu_i = float(joint_b_fit["muByArm"]["intact"])
                             ei_se_cl = float(joint_b_fit["seByArm"]["intact"])
@@ -702,7 +652,7 @@ def verify_specific_mediation_pathway(
                         "se_del_c": se_del_w,
                         "se_rest_c": se_rest_w,
                     }
-                    t_crit_cl = _sa.student_t_crit_975_continuous(eff_ws_df_cont)
+                    t_crit_cl = _ec.student_t_crit_975_continuous(eff_ws_df_cont)
                     assay_prov_id = str(exp_dict.get("assayProvenanceId") or "").strip()
                     ref_lfc_sign = model_intact_lfc if abs(model_intact_lfc) > 1e-12 else mu_i
                     intact_clones_lists = [ul for _, ul in sorted(raw_clones_by_arm["intact"].items())]
@@ -717,7 +667,7 @@ def verify_specific_mediation_pathway(
 
                     # S-08 / P2-04: Audit non-intact arms (`mediator_deletion`, `restored`, `unrelated_control`) for occupancy & loading!
                     req_non_intact_occ = bool(exp_dict.get("requireNonIntactOccupancyVerification"))
-                    non_intact_assay_ok, non_intact_reasons = _sa.audit_non_intact_arm_assays(
+                    non_intact_assay_ok, non_intact_reasons = _ec.audit_non_intact_arm_assays(
                         raw_clones_by_arm,
                         require_non_intact_occupancy=req_non_intact_occ,
                     )
@@ -871,7 +821,7 @@ def verify_specific_mediation_pathway(
                     if paired_contrasts is not None:
                         mu_id, se_del = paired_contrasts[("intact", "mediator_deletion")]
                         mu_rd, se_rest = paired_contrasts[("restored", "mediator_deletion")]
-                        joint_p_fit = _sa.estimate_joint_batch_adjusted_arm_means(
+                        joint_p_fit = _ec.estimate_joint_batch_adjusted_arm_means(
                             paired_arm_batch_obs, p_arms_ord, unit_ids=paired_obs_units
                         )
                         if joint_p_fit is not None:
@@ -921,7 +871,7 @@ def verify_specific_mediation_pathway(
                         "se_del_c": se_del,
                         "se_rest_c": se_rest,
                     }
-                    t_crit_raw_u = _sa.student_t_crit_975_continuous(paired_res_df_cont)
+                    t_crit_raw_u = _ec.student_t_crit_975_continuous(paired_res_df_cont)
                     assay_prov_id = str(exp_dict.get("assayProvenanceId") or "").strip()
                     ref_lfc_sign = model_intact_lfc if abs(model_intact_lfc) > 1e-12 else mu_i
 
@@ -955,7 +905,7 @@ def verify_specific_mediation_pathway(
                         },
                     }
                     req_p_non_intact_occ = bool(exp_dict.get("requireNonIntactOccupancyVerification"))
-                    p_non_intact_ok, p_non_intact_reasons = _sa.audit_non_intact_arm_assays(
+                    p_non_intact_ok, p_non_intact_reasons = _ec.audit_non_intact_arm_assays(
                         paired_non_intact_map,
                         require_non_intact_occupancy=req_p_non_intact_occ,
                     )
@@ -1032,8 +982,8 @@ def verify_specific_mediation_pathway(
             if not eff_bool_ok:
                 reasons.append("missing_or_false_experimental_assay_flags")
 
-        decl_gene = _sa.normalize_gene_symbol(str(exp_dict.get("targetGene") or ""))
-        mod_gene = _sa.normalize_gene_symbol(str(model_target_gene or ""))
+        decl_gene = _ec.normalize_gene_symbol(str(exp_dict.get("targetGene") or ""))
+        mod_gene = _ec.normalize_gene_symbol(str(model_target_gene or ""))
         gene_ok = bool(decl_gene and mod_gene and decl_gene == mod_gene)
         if not gene_ok:
             reasons.append("target_gene_identity_missing_or_mismatched")
@@ -1049,21 +999,21 @@ def verify_specific_mediation_pathway(
         def _parse_site_spec(s_raw: Any) -> tuple[str, str, str, str, int, int] | None:
             if isinstance(s_raw, dict):
                 g_m = str(s_raw.get("guide") or s_raw.get("mirna") or "").strip()
-                gn_m = _sa.normalize_gene_symbol(str(s_raw.get("gene") or s_raw.get("targetGene") or ""))
+                gn_m = _ec.normalize_gene_symbol(str(s_raw.get("gene") or s_raw.get("targetGene") or ""))
                 us_m = int(s_raw.get("utrStart") or s_raw.get("start") or 0)
                 ue_m = int(s_raw.get("utrEnd") or s_raw.get("end") or 0)
                 raw_tx_m = str(s_raw.get("transcriptId") or s_raw.get("utrSequenceSha256") or "").strip()
-                tx_m = _sa._normalize_site_override_tx_selector(raw_tx_m) if raw_tx_m else ""
-                cs_m = _sa._normalize_site_coordinate_system(s_raw.get("coordinateSystem"), default_empty=True)
+                tx_m = _ec._normalize_site_override_tx_selector(raw_tx_m) if raw_tx_m else ""
+                cs_m = _ec._normalize_site_coordinate_system(s_raw.get("coordinateSystem"), default_empty=True)
                 return (g_m, gn_m, tx_m, cs_m, us_m, ue_m) if (g_m and gn_m and us_m >= 1 and ue_m >= us_m) else None
             if isinstance(s_raw, (list, tuple)) and len(s_raw) >= 4:
                 g_m = str(s_raw[0]).strip()
-                gn_m = _sa.normalize_gene_symbol(str(s_raw[1]))
+                gn_m = _ec.normalize_gene_symbol(str(s_raw[1]))
                 us_m = int(s_raw[2])
                 ue_m = int(s_raw[3])
                 raw_tx_m = str(s_raw[4] or "").strip() if len(s_raw) >= 5 else ""
-                tx_m = _sa._normalize_site_override_tx_selector(raw_tx_m) if raw_tx_m else ""
-                cs_m = _sa._normalize_site_coordinate_system(s_raw[5], default_empty=True) if len(s_raw) >= 6 else ""
+                tx_m = _ec._normalize_site_override_tx_selector(raw_tx_m) if raw_tx_m else ""
+                cs_m = _ec._normalize_site_coordinate_system(s_raw[5], default_empty=True) if len(s_raw) >= 6 else ""
                 return (g_m, gn_m, tx_m, cs_m, us_m, ue_m) if (g_m and gn_m and us_m >= 1 and ue_m >= us_m) else None
             return None
 
@@ -1077,14 +1027,14 @@ def verify_specific_mediation_pathway(
         mod_s_parsed = [p for p in (_parse_site_spec(s) for s in model_sites) if p is not None]
 
         raw_mod_tx_top = str((perturbation_payload or {}).get("transcriptId") or exp_dict.get("modelTranscriptId") or "").strip()
-        mod_tx_top = _sa._normalize_site_override_tx_selector(raw_mod_tx_top) if raw_mod_tx_top else ""
+        mod_tx_top = _ec._normalize_site_override_tx_selector(raw_mod_tx_top) if raw_mod_tx_top else ""
         raw_decl_tx_top = str(exp_dict.get("transcriptId") or "").strip()
-        decl_tx_top = _sa._normalize_site_override_tx_selector(raw_decl_tx_top) if raw_decl_tx_top else ""
-        mod_cs_top = _sa._normalize_site_coordinate_system(
+        decl_tx_top = _ec._normalize_site_override_tx_selector(raw_decl_tx_top) if raw_decl_tx_top else ""
+        mod_cs_top = _ec._normalize_site_coordinate_system(
             (perturbation_payload or {}).get("coordinateSystem") or exp_dict.get("modelCoordinateSystem"),
             default_empty=True,
         )
-        decl_cs_top = _sa._normalize_site_coordinate_system(exp_dict.get("coordinateSystem"), default_empty=True)
+        decl_cs_top = _ec._normalize_site_coordinate_system(exp_dict.get("coordinateSystem"), default_empty=True)
 
         # Parse optional explicit coordinate conversions (`coordinateConversions` / `coordinateLiftoverProvenance`)
         raw_convs = exp_dict.get("coordinateConversions") or exp_dict.get("coordinateLiftoverProvenance")
@@ -1101,10 +1051,10 @@ def verify_specific_mediation_pathway(
                         conv_provenance_ok = False
                         reasons.append("invalid_coordinate_conversion_provenance")
                         break
-                    f_tx = _sa._normalize_site_override_tx_selector(str(cv.get("fromTranscriptId") or "")) if str(cv.get("fromTranscriptId") or "").strip() else ""
-                    t_tx = _sa._normalize_site_override_tx_selector(str(cv.get("toTranscriptId") or "")) if str(cv.get("toTranscriptId") or "").strip() else ""
-                    f_cs = _sa._normalize_site_coordinate_system(cv.get("fromCoordinateSystem"), default_empty=True) or "utr_1based"
-                    t_cs = _sa._normalize_site_coordinate_system(cv.get("toCoordinateSystem"), default_empty=True) or "utr_1based"
+                    f_tx = _ec._normalize_site_override_tx_selector(str(cv.get("fromTranscriptId") or "")) if str(cv.get("fromTranscriptId") or "").strip() else ""
+                    t_tx = _ec._normalize_site_override_tx_selector(str(cv.get("toTranscriptId") or "")) if str(cv.get("toTranscriptId") or "").strip() else ""
+                    f_cs = _ec._normalize_site_coordinate_system(cv.get("fromCoordinateSystem"), default_empty=True) or "utr_1based"
+                    t_cs = _ec._normalize_site_coordinate_system(cv.get("toCoordinateSystem"), default_empty=True) or "utr_1based"
                     f_s = int(cv.get("fromStart") or 0)
                     f_e = int(cv.get("fromEnd") or 0)
                     t_s = int(cv.get("toStart") or 0)
@@ -1352,7 +1302,7 @@ def verify_specific_mediation_pathway(
                         eu_f = float(raw_eu_s)
                         eu_se_f = float(raw_eu_se_s) if (raw_eu_se_s is not None and not isinstance(raw_eu_se_s, bool)) else ei_se
                         se_ud_s = math.sqrt(max(1e-12, eu_se_f * eu_se_f + ed_se * ed_se))
-                        crit_u_s = _sa._student_t_crit_975(int(eff_res_df)) if (eff_res_df is not None and int(eff_res_df) >= 1) else 1.96
+                        crit_u_s = _ec._student_t_crit_975(int(eff_res_df)) if (eff_res_df is not None and int(eff_res_df) >= 1) else 1.96
                         unrel_gain_s = (eu_f - ed) if ei > 0.0 else (ed - eu_f)
                         if not (abs(eu_f - ei) <= 0.25 * max(1e-9, abs(ei)) and (unrel_gain_s / se_ud_s) >= crit_u_s):
                             summary_spec_ok = False
@@ -1366,7 +1316,7 @@ def verify_specific_mediation_pathway(
                         else (float(eff_res_df) if (eff_res_df is not None and float(eff_res_df) >= 1.0) else 1.0)
                     )
                     crit_z = (
-                        _sa.student_t_crit_975_continuous(res_df_cont)
+                        _ec.student_t_crit_975_continuous(res_df_cont)
                         if (eff_res_df is not None or computed_from_raw_units is not None)
                         else 1.96
                     )
@@ -1376,7 +1326,7 @@ def verify_specific_mediation_pathway(
                         else res_df_cont
                     )
                     crit_z_intact = (
-                        _sa.student_t_crit_975_continuous(max(1.0, intact_df_cont))
+                        _ec.student_t_crit_975_continuous(max(1.0, intact_df_cont))
                         if (eff_res_df is not None or computed_from_raw_units is not None)
                         else 1.96
                     )
@@ -1390,7 +1340,7 @@ def verify_specific_mediation_pathway(
                         -ei_se * ed_se,
                         min(ei_se * ed_se, 0.5 * (ei_se * ei_se + ed_se * ed_se - se_del_c * se_del_c)),
                     )
-                    mediated_fraction_audit = _sa.compute_mediated_fraction_delta_and_fieller(
+                    mediated_fraction_audit = _ec.compute_mediated_fraction_delta_and_fieller(
                         ei, ed, ei_se * ei_se, ed_se * ed_se, cov_id_eff, res_df_cont
                     )
                     emp_red_share = (ei - ed) / ei if abs(ei) > 1e-12 else 0.0
@@ -1836,11 +1786,11 @@ def verify_specific_mediation_pathway(
         if mask_sites:
             b_opts["maskedSiteKeys"] = [list(st) if isinstance(st, (list, tuple)) else st for st in mask_sites]
         b_pld["options"] = b_opts
-        b_res = _sa.run_analysis(db_path, b_pld, sub_dir)
+        b_res = _ec.run_analysis(db_path, b_pld, sub_dir)
         p_pld = {**perturbation_payload, "jobId": b_res["jobId"]}
         if mask_sites:
             p_pld["maskedSiteKeys"] = [list(st) if isinstance(st, (list, tuple)) else st for st in mask_sites]
-        p_res = _sa.run_option_mirna_perturbation(db_path, p_pld, sub_dir)
+        p_res = _ec.run_option_mirna_perturbation(db_path, p_pld, sub_dir)
         csv_p = sub_dir / b_res["jobId"] / Path(p_res["files"]["dataB"]).name
         with csv_p.open("r", encoding="utf-8") as fh_m:
             for r_m in csv.DictReader(fh_m):
@@ -2012,7 +1962,7 @@ def run_option_mediation_verification(
          automatically executing the unmasked perturbation and the pathway-masked counterfactual (`maskedSiteKeys`, `maskedTargetMirnas`,
          or `tfCascadeControl='zero_tf'`) to compute exact model mediation before scoring experimental rescue evidence.
     """
-    target_gene = _sa.normalize_gene_symbol(str(payload.get("targetGene") or payload.get("gene") or ""))
+    target_gene = _ec.normalize_gene_symbol(str(payload.get("targetGene") or payload.get("gene") or ""))
     if not target_gene:
         raise ValueError("targetGene is required for mediation verification.")
     candidate_mediator = str(payload.get("candidateMediator") or payload.get("mediator") or "").strip()
@@ -2032,7 +1982,7 @@ def run_option_mediation_verification(
         parts_cm = [p.strip() for p in candidate_mediator.split(":")]
         if len(parts_cm) >= 3 and "-" in parts_cm[2]:
             g_cm = parts_cm[0]
-            gn_cm = _sa.normalize_gene_symbol(parts_cm[1]) or target_gene
+            gn_cm = _ec.normalize_gene_symbol(parts_cm[1]) or target_gene
             s_str, e_str = parts_cm[2].split("-", 1)
             tx_cm = parts_cm[3] if len(parts_cm) >= 4 else ""
             cs_cm = parts_cm[4] if len(parts_cm) >= 5 else ""
@@ -2099,10 +2049,10 @@ def run_option_mediation_verification(
         ):
             if payload.get(opt_k) is not None:
                 base_pert_payload[opt_k] = payload[opt_k]
-        unmasked_res = _sa.run_option_mirna_perturbation(db_path, base_pert_payload, results_root)
+        unmasked_res = _ec.run_option_mirna_perturbation(db_path, base_pert_payload, results_root)
         masked_pert_payload = dict(base_pert_payload)
         if pathway_type == "tf_cascade":
-            cm_norm_tf = _sa.normalize_gene_symbol(candidate_mediator)
+            cm_norm_tf = _ec.normalize_gene_symbol(candidate_mediator)
             if candidate_mediator.strip().lower() in {"*", "all", "all_tfs", "zero_tf", ""}:
                 masked_pert_payload["tfCascadeControl"] = "zero_tf"
             else:
@@ -2114,17 +2064,17 @@ def run_option_mediation_verification(
         else:
             prev_gm_m = list(base_pert_payload.get("maskedTargetMirnas") or [])
             masked_pert_payload["maskedTargetMirnas"] = prev_gm_m + list(cand_guides)
-        masked_res = _sa.run_option_mirna_perturbation(db_path, masked_pert_payload, results_root)
+        masked_res = _ec.run_option_mirna_perturbation(db_path, masked_pert_payload, results_root)
 
         def _extract_gene_row_dict(pert_res: dict[str, Any]) -> dict[str, str]:
             in_mem_row = pert_res.get("_inMemoryTargetRow")
-            if isinstance(in_mem_row, dict) and _sa.normalize_gene_symbol(str(in_mem_row.get("Gene_Symbol") or "")) == target_gene:
+            if isinstance(in_mem_row, dict) and _ec.normalize_gene_symbol(str(in_mem_row.get("Gene_Symbol") or "")) == target_gene:
                 return in_mem_row
             db_rel = str((pert_res.get("files") or {}).get("dataB") or "")
             csv_p = results_root / str(pert_res["jobId"]) / Path(db_rel).name
             with csv_p.open("r", encoding="utf-8") as fh_m:
                 for row_m in csv.DictReader(fh_m):
-                    if _sa.normalize_gene_symbol(str(row_m.get("Gene_Symbol") or "")) == target_gene:
+                    if _ec.normalize_gene_symbol(str(row_m.get("Gene_Symbol") or "")) == target_gene:
                         return dict(row_m)
             raise ValueError(f"targetGene {target_gene!r} was not found in perturbation output dataB.")
 
@@ -2153,19 +2103,19 @@ def run_option_mediation_verification(
 
         base_pred_lfc = _metric_from_row(unmasked_row_d)
         masked_pred_lfc = _metric_from_row(masked_row_d)
-        state_for_unrel = _sa.load_analysis_state(results_root, raw_job_id)
+        state_for_unrel = _ec.load_analysis_state(results_root, raw_job_id)
         if pathway_type == "tf_cascade":
             # S-08 (2C): Screen a genuine non-mediator TF (`maskedTfDrivers`) using the empirical TF network
             # instead of defaulting `unrelated_pred_lfc = base_pred_lfc` or treating TF symbols like `"WT1"` as AGO2 guides!
-            cm_tf_excl = _sa.normalize_gene_symbol(candidate_mediator)
+            cm_tf_excl = _ec.normalize_gene_symbol(candidate_mediator)
             mrna_w_unrel = {
-                _sa.normalize_gene_symbol(str(gk)): float(gv)
+                _ec.normalize_gene_symbol(str(gk)): float(gv)
                 for gk, gv in ((state_for_unrel.get("baselineTpm") or state_for_unrel.get("dataA")) or {}).items()
                 if float(gv) > 0.0
             }
-            tf_net_u = _sa.get_tf_coregulation_model(db_path)
+            tf_net_u = _ec.get_tf_coregulation_model(db_path)
             tf_cands_unrel = [
-                tf_s for tf_s in sorted(_sa.HUMAN_TF_REGULATORS) if tf_s not in {cm_tf_excl, target_gene}
+                tf_s for tf_s in sorted(_ec.HUMAN_TF_REGULATORS) if tf_s not in {cm_tf_excl, target_gene}
             ]
             chosen_unrel_tf: str | None = None
             if tf_net_u is not None:
@@ -2180,11 +2130,11 @@ def run_option_mediation_verification(
                     r_idx = tf2row_u.get(tf_cand)
                     c_idx = g2i_u.get(tf_cand)
                     if r_idx is not None and tgt_col_u is not None:
-                        wv_t = float(w_mat_u[r_idx, tgt_col_u] if _sa.HAS_NUMPY else w_mat_u[r_idx][tgt_col_u])
+                        wv_t = float(w_mat_u[r_idx, tgt_col_u] if _ec.HAS_NUMPY else w_mat_u[r_idx][tgt_col_u])
                         if abs(wv_t) > 1e-12:
                             return False
                     if cm_row_u is not None and c_idx is not None:
-                        wv_c = float(w_mat_u[cm_row_u, c_idx] if _sa.HAS_NUMPY else w_mat_u[cm_row_u][c_idx])
+                        wv_c = float(w_mat_u[cm_row_u, c_idx] if _ec.HAS_NUMPY else w_mat_u[cm_row_u][c_idx])
                         if abs(wv_c) > 1e-12:
                             return False
                     return True
@@ -2198,7 +2148,7 @@ def run_option_mediation_verification(
                 unrel_tf_payload = dict(base_pert_payload)
                 prev_tf_u = list(base_pert_payload.get("maskedTfDrivers") or [])
                 unrel_tf_payload["maskedTfDrivers"] = prev_tf_u + [chosen_unrel_tf]
-                unrel_res = _sa.run_option_mirna_perturbation(db_path, unrel_tf_payload, results_root)
+                unrel_res = _ec.run_option_mirna_perturbation(db_path, unrel_tf_payload, results_root)
                 unrelated_pred_lfc = _metric_from_row(_extract_gene_row_dict(unrel_res))
             else:
                 unrelated_pred_lfc = base_pred_lfc
@@ -2207,27 +2157,27 @@ def run_option_mediation_verification(
             tot_w_unrel = max(1e-12, math.fsum(mir_w_unrel.values()))
             with contextlib.closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as conn_unrel:
                 conn_unrel.row_factory = sqlite3.Row
-                sb_unrel = _sa._get_db_binding_site_bundle(conn_unrel)
-                mir_to_fams_u = _sa.get_mirna_to_families_map(conn_unrel)
+                sb_unrel = _ec._get_db_binding_site_bundle(conn_unrel)
+                mir_to_fams_u = _ec.get_mirna_to_families_map(conn_unrel)
                 excl_guides = {eff_pert_mirna, *cand_guides}
                 try:
-                    eff_canon_u = _sa.canonical_from_payload(conn_unrel, eff_pert_mirna)
+                    eff_canon_u = _ec.canonical_from_payload(conn_unrel, eff_pert_mirna)
                     excl_guides.add(eff_canon_u)
                 except Exception:
                     eff_canon_u = eff_pert_mirna
                 excl_fams: set[str] = set()
                 for g_ex in list(excl_guides):
-                    for fk_ex in (mir_to_fams_u.get(g_ex) or _sa.target_families_for_mirna(conn_unrel, g_ex)):
+                    for fk_ex in (mir_to_fams_u.get(g_ex) or _ec.target_families_for_mirna(conn_unrel, g_ex)):
                         excl_fams.add(fk_ex)
                 nonbinding_small: list[tuple[float, str]] = []
                 nonbinding_any: list[tuple[float, str]] = []
                 for mk, mv in sorted(mir_w_unrel.items()):
                     if mk in excl_guides:
                         continue
-                    fams_mk = mir_to_fams_u.get(mk) or tuple(_sa.target_families_for_mirna(conn_unrel, mk))
+                    fams_mk = mir_to_fams_u.get(mk) or tuple(_ec.target_families_for_mirna(conn_unrel, mk))
                     if excl_fams and any(fk_m in excl_fams for fk_m in fams_mk):
                         continue
-                    s_recs_mk, _ = _sa._resolve_canonical_guide_gene_db_site_records(sb_unrel, mk, fams_mk, target_gene)
+                    s_recs_mk, _ = _ec._resolve_canonical_guide_gene_db_site_records(sb_unrel, mk, fams_mk, target_gene)
                     has_fam_pred_mk = any(
                         conn_unrel.execute(
                             "SELECT 1 FROM target_prediction WHERE targetscan_family = ? AND gene_symbol = ? LIMIT 1",
@@ -2247,7 +2197,7 @@ def run_option_mediation_verification(
                 unrel_pert_payload = dict(base_pert_payload)
                 prev_gm_u = list(base_pert_payload.get("maskedTargetMirnas") or [])
                 unrel_pert_payload["maskedTargetMirnas"] = prev_gm_u + [bg_mir_cands[0]]
-                unrel_res = _sa.run_option_mirna_perturbation(db_path, unrel_pert_payload, results_root)
+                unrel_res = _ec.run_option_mirna_perturbation(db_path, unrel_pert_payload, results_root)
                 unrelated_pred_lfc = _metric_from_row(_extract_gene_row_dict(unrel_res))
             else:
                 unrelated_pred_lfc = base_pred_lfc
@@ -2285,9 +2235,9 @@ def run_option_mediation_verification(
     prov_obj: dict[str, Any] | None = None
     prov_url: str | None = None
     if raw_job_id:
-        _sa.validate_job_id(raw_job_id)
-        state = _sa.load_analysis_state(results_root, raw_job_id)
-        prov_obj, prov_fname = _sa.build_option_provenance(
+        _ec.validate_job_id(raw_job_id)
+        state = _ec.load_analysis_state(results_root, raw_job_id)
+        prov_obj, prov_fname = _ec.build_option_provenance(
             db_path,
             results_root,
             state,
@@ -2323,3 +2273,6 @@ def run_option_mediation_verification(
         "provenanceFile": prov_url,
         **med_audit,
     }
+
+
+from mirage_core import engine_core as _ec  # noqa: E402
