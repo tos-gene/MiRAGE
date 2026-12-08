@@ -274,26 +274,30 @@ def design_orthogonal_arm4_rescue_system(
                     tri = track_5to3[p_i : p_i + 3]
                     nick_i = p_i - 3
                     dist_edit = st_edit_first - nick_i
+                    spacer_cand = track_5to3[p_i - 20 : p_i]
+                    # Prefer spacers free of U6 Pol III premature termination `TTTT` (`G-17`)
+                    pol3_pen = 1 if "TTTT" in spacer_cand else 0
                     if tri[1:3] == "GG":
-                        cand_p = (0, dist_edit, tri, strand_label, p_i)
+                        cand_p = (0 + pol3_pen * 2, dist_edit, tri, strand_label, p_i)
                         if best_pam is None or cand_p < best_pam:
                             best_pam = cand_p
                     elif tri[1] == "G":
-                        cand_p = (1, dist_edit, tri, strand_label, p_i)
+                        cand_p = (1 + pol3_pen * 2, dist_edit, tri, strand_label, p_i)
                         if best_pam is None or cand_p < best_pam:
                             best_pam = cand_p
 
             mut_sense_hdr = list(base_mut_track)
             if best_pam is not None:
                 tier_p, _dist_p, pam_seq, pam_strand, p_idx = best_pam
-                pam_class = "SpCas9_NGG" if tier_p == 0 else "SpG_NG"
+                pam_class = "SpCas9_NGG" if (tier_p % 2 == 0) else "SpG_NG"
+                is_ngg = (tier_p % 2 == 0)
                 nick_idx = p_idx - 3  # Exact H840A nick on nicked strand (never clamped downstream!)
                 if pam_strand == "+":
                     wt_nicked = flank_clean
                     mut_nicked_list = list(base_mut_track)
                     st_ed_last = edit_last
                     # Disrupt NGG -> NCG when PAM G lies strictly outside MRE to prevent re-nicking
-                    if tier_p == 0 and (p_idx + 1 < pos_wt or p_idx + 1 >= pos_wt + mre_len):
+                    if is_ngg and (p_idx + 1 < pos_wt or p_idx + 1 >= pos_wt + mre_len):
                         mut_nicked_list[p_idx + 1] = "C" if mut_nicked_list[p_idx + 1] != "C" else "T"
                         mut_sense_hdr[p_idx + 1] = mut_nicked_list[p_idx + 1]
                 else:
@@ -302,7 +306,7 @@ def design_orthogonal_arm4_rescue_system(
                     st_ed_last = n_flank - 1 - edit_first
                     # On `-` strand, `p_idx + 1` corresponds to sense index `n_flank - 1 - (p_idx + 1)` (`CCN -> CGN` / `CAN`)
                     sense_g_idx = n_flank - 1 - (p_idx + 1)
-                    if tier_p == 0 and (sense_g_idx < pos_wt or sense_g_idx >= pos_wt + mre_len):
+                    if is_ngg and (sense_g_idx < pos_wt or sense_g_idx >= pos_wt + mre_len):
                         mut_nicked_list[p_idx + 1] = "C" if mut_nicked_list[p_idx + 1] != "C" else "T"
                         mut_sense_hdr[sense_g_idx] = _DNA_COMP[mut_nicked_list[p_idx + 1]]
                 mut_nicked = "".join(mut_nicked_list)
@@ -326,19 +330,33 @@ def design_orthogonal_arm4_rescue_system(
             mut_sense_final = "".join(mut_sense_hdr)
             right_arm_hdr = mut_sense_final[pos_wt + mre_len : min(n_flank, pos_wt + mre_len + 56)]
             ssodn_sense = left_arm + mut_dna + right_arm_hdr
+            ssodn_pto = (
+                f"{ssodn_sense[0]}*{ssodn_sense[1]}*{ssodn_sense[2:-2]}*{ssodn_sense[-2]}*{ssodn_sense[-1]}"
+                if len(ssodn_sense) >= 6
+                else ssodn_sense
+            )
             peg_pbs_5to3 = _dna_revcomp(pbs_nicked_5to3)
             peg_rtt_5to3 = _dna_revcomp(rtt_nicked_5to3)
+            peg_ext_5to3 = peg_rtt_5to3 + peg_pbs_5to3
+            # Nelson et al. (Nat Biotechnol 2022) epegRNA: F+E SpCas9 scaffold + RTT + PBS + 8-nt linker + 37-nt tevopreQ1
+            fe_scaffold = "GTTTAAGAGCTATGCTGGAAACAGCATAGCAAGTTTAAATAAGGCTAGTCCGTTATCAACTTGAAAAAGTGGCACCGAGTCGGTGC"
+            tevopreq1 = "CGCGGTTCTATCTAGTTACGCGTTAAACCAACTAGAA"
+            epeg_full_dna = spacer_20 + fe_scaffold + peg_ext_5to3 + "CCTAACAA" + tevopreq1
+            pol3_clean = ("TTTT" not in spacer_20) and ("TTTT" not in peg_ext_5to3)
             endogenous_edit_constructs = {
                 "pamClass": pam_class,
                 "pamStrand": pam_strand,
                 "pamSequence5to3": pam_seq,
                 "nickToFirstEditOffsetNt": (edit_first - nick_idx) if pam_strand == "+" else ((n_flank - 1 - edit_last) - nick_idx),
+                "pol3TerminatorFree": pol3_clean,
                 "pegRnaSpacer20nt5to3": spacer_20,
                 "hdrSsodnSenseDna5to3": ssodn_sense,
+                "hdrSsodnPhosphorothioateSense5to3": ssodn_pto,
                 "hdrSsodnAntisenseDna5to3": _dna_revcomp(ssodn_sense),
                 "primeEditingPbs13nt5to3": peg_pbs_5to3,
                 "primeEditingRtt5to3": peg_rtt_5to3,
-                "pegRna3PrimeExtension5to3": peg_rtt_5to3 + peg_pbs_5to3,
+                "pegRna3PrimeExtension5to3": peg_ext_5to3,
+                "epegRnaTevopreQ1FullDna5to3": epeg_full_dna,
             }
 
     orth_cert = {
@@ -918,7 +936,22 @@ def build_wetlab_protocol_card(
         psi0 = mut0.get("psiCheck2ReporterOligos")
         if isinstance(psi0, dict):
             oligo_lines.append(
-                f"- **psiCHECK-2 (`XhoI`–`NotI`) ΔMRE 挿入二本鎖オリゴ**: Sense `5'-{psi0['deltaMreSenseDna5to3']}-3'` / Antisense `5'-{psi0['deltaMreAntisenseDna5to3']}-3'`"
+                f"- **psiCHECK-2 (`XhoI`–`PmeI`–`NotI`) ΔMRE 挿入二本鎖オリゴ**: Sense `5'-{psi0['deltaMreSenseDna5to3']}-3'` / Antisense `5'-{psi0['deltaMreAntisenseDna5to3']}-3'`"
+            )
+        endo_ed0 = mut0.get("endogenousEditingConstructs")
+        if isinstance(endo_ed0, dict):
+            oligo_lines.extend(
+                [
+                    f"- **内在性 SpCas9 `H840A` Prime Editing (`{endo_ed0['pamClass']}` `{endo_ed0['pamStrand']}`鎖, PAM `{endo_ed0['pamSequence5to3']}`, PolIII-TTTT回避=`{endo_ed0.get('pol3TerminatorFree', True)}`)**:",
+                    f"  - Spacer (20 nt, `5'->3'`): `{endo_ed0['pegRnaSpacer20nt5to3']}`",
+                    f"  - RTT (`5'->3'`): `{endo_ed0['primeEditingRtt5to3']}` | PBS (13 nt, `5'->3'`): `{endo_ed0['primeEditingPbs13nt5to3']}`",
+                    f"  - Full `epegRNA` (`tevopreQ1`, `5'->3'` DNA template): `{endo_ed0.get('epegRnaTevopreQ1FullDna5to3', endo_ed0['pegRna3PrimeExtension5to3'])}`",
+                    f"  - HDR `120-nt ssODN` (Phosphorothioate Sense `5'->3'`): `{endo_ed0.get('hdrSsodnPhosphorothioateSense5to3', endo_ed0['hdrSsodnSenseDna5to3'])}`",
+                ]
+            )
+        else:
+            oligo_lines.append(
+                "- **内在性 Prime Editing (`H840A` `epegRNA` / `120-nt ssODN`)**: 3'UTR 周辺 FASTA 配列を指定（または `mirage design-ext03` を実行）すると鎖厳密な `epegRNA`・`ssODN` 配列が自動出力されます。"
             )
     donor_blup_line = (
         f"- **NLME BLUP ドナー別推奨濃度 (nM)**: `{per_donor_blup_doses}`\n" if per_donor_blup_doses else ""
@@ -974,6 +1007,18 @@ def build_wetlab_protocol_card(
                 f"- **判定規則**: {apa_qpcr_assay['decisionRule']}",
             ]
         )
+        p_prm = apa_qpcr_assay.get("proximalCommonPrimers")
+        d_prm = apa_qpcr_assay.get("distalExtendedPrimers")
+        if isinstance(p_prm, dict):
+            md_lines.append(
+                f"- **近位共通 (Proximal) SYBR プライマー**: Fwd `5'-{p_prm['forwardPrimer5to3']}-3'` (Tm={p_prm['forwardTmCelsius']}°C) / "
+                f"Rev `5'-{p_prm['reversePrimer5to3']}-3'` (Tm={p_prm['reverseTmCelsius']}°C, {p_prm['ampliconLengthBp']} bp)"
+            )
+        if isinstance(d_prm, dict):
+            md_lines.append(
+                f"- **遠位延長 (Distal) SYBR プライマー**: Fwd `5'-{d_prm['forwardPrimer5to3']}-3'` (Tm={d_prm['forwardTmCelsius']}°C) / "
+                f"Rev `5'-{d_prm['reversePrimer5to3']}-3'` (Tm={d_prm['reverseTmCelsius']}°C, {d_prm['ampliconLengthBp']} bp)"
+            )
         md_text = "\n".join(md_lines) + "\n"
     prereg_bundle = build_ext03_preregistration_bundle(
         perturbed_mirna=perturbed_mirna,

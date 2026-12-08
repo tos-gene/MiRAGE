@@ -10,6 +10,8 @@ import sqlite3
 from typing import Any
 import uuid
 
+from mirage_core._runtime import engine_proxy as _ec
+
 __all__ = [
     'run_option_mediation_verification',
     'verify_specific_mediation_pathway',
@@ -2273,6 +2275,3 @@ def run_option_mediation_verification(
         "provenanceFile": prov_url,
         **med_audit,
     }
-
-
-from mirage_core import engine_core as _ec  # noqa: E402

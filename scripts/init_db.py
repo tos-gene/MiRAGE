@@ -9,7 +9,8 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_DB = ROOT / "data" / "reference.sqlite"
+_IN_SITE_PACKAGES = ("site-packages" in ROOT.parts) or ("dist-packages" in ROOT.parts) or (Path(__file__).resolve().parent.name == "_scripts")
+DEFAULT_DB = (Path.cwd() / "data" / "reference.sqlite") if _IN_SITE_PACKAGES else (ROOT / "data" / "reference.sqlite")
 SCHEMA = (
     (ROOT / "sql" / "schema.sql")
     if (ROOT / "sql" / "schema.sql").is_file()

@@ -13,6 +13,8 @@ import sqlite3
 from typing import Any
 import uuid
 
+from mirage_core._runtime import engine_proxy as _ec
+
 __all__ = [
     '_EXPERIMENTAL_SITE_TYPE_PRIORS',
     '_RNA_REVCOMP_TABLE',
@@ -6046,6 +6048,3 @@ def compute_tie_aware_topk_metrics(
         "precision_at_k": prec,
         "recall_at_k": rec,
     }
-
-
-from mirage_core import engine_core as _ec  # noqa: E402

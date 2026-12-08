@@ -1,0 +1,37 @@
+# Reproducible Lock Environment for Official `major-lab/mirbooking` R Cross-Validation (`G-15`)
+# Usage:
+#   docker build -f docker/Dockerfile.mirbooking_lock -t mirage-mirbooking-lock:1.25.0 .
+#   docker run --rm -v "$PWD:/work" -w /work mirage-mirbooking-lock:1.25.0 \
+#     Rscript scripts/run_official_mirbooking_r.R \
+#     /path/to/mirbooking_control_mirna.tsv \
+#     /path/to/mirbooking_perturbed_mirna.tsv \
+#     /path/to/mirbooking_targets.tsv \
+#     /path/to/official_r_mirbooking_output.json
+
+FROM rocker/r-ver:4.3.3
+
+LABEL org.opencontainers.image.title="MiRAGE v1.25.0 Official miRBooking R Lock" \
+      org.opencontainers.image.version="1.25.0" \
+      org.opencontainers.image.description="Pinned R 4.3.3 + Bioconductor 3.18 + major-lab/mirbooking environment for 3-table stoichiometric parity verification"
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    R_REMOTES_NO_ERRORS_FROM_WARNINGS=true
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      curl \
+      git \
+      libcurl4-openssl-dev \
+      libssl-dev \
+      libxml2-dev \
+      zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Pin CRAN snapshot & Bioconductor 3.18 + major-lab/mirbooking
+RUN Rscript -e 'options(repos = c(CRAN = "https://packagemanager.posit.co/cran/2024-04-01")); \
+  install.packages(c("jsonlite", "data.table", "remotes", "BiocManager")); \
+  BiocManager::install(version = "3.18", ask = FALSE, update = FALSE); \
+  remotes::install_github("major-lab/mirbooking@master", dependencies = TRUE, upgrade = "never")'
+
+WORKDIR /work
+CMD ["Rscript", "--version"]

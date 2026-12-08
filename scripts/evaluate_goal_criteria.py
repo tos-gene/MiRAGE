@@ -40,6 +40,7 @@ from server import analysis as A  # noqa: E402
 from scripts import benchmark_rank_contrast as rank_contrast
 from scripts import replay_geo_libraries as replay
 from scripts import replay_external_hela as external
+from scripts import replay_modality_and_chronic as modality_ext
 from scripts import generate_counterexample_verification as ce_gen  # noqa: E402
 from scripts import run_benchmark_evaluation as B  # noqa: E402
 from scripts.init_db import apply_schema, seed_demo_data, seed_tissues  # noqa: E402
@@ -386,7 +387,7 @@ def validate_external_evidence(
         A.MODEL_VERSION if require_current_build else str(manifest.get("modelVersion") or A.MODEL_VERSION)
     ).replace(".", "_")
 
-    if stage in ("libraries", "mock"):
+    if stage in ("libraries", "mock", "modalityAndChronic"):
         lock_path = REPO_ROOT / f"data/validation/v{ver_slug_ev}_replay_digests.json"
         if not lock_path.is_file() and not require_current_build:
             lock_path = REPO_ROOT / "data/validation/v1_22_6_replay_digests.json"
@@ -574,6 +575,54 @@ def validate_external_evidence(
             return False, "Published table differs from verified primary scores"
         return True, "Both frozen external studies independently reproduced with verified descriptive uncertainty and derived tables"
 
+    if stage == "modalityAndChronic":
+        mod_sources = (
+            "scripts/replay_modality_and_chronic.py",
+            "scripts/prepare_geo_hek293t.py",
+        )
+        if require_current_build and any(
+            code_hashes.get(src) != B._sha256_file(REPO_ROOT / src) for src in mod_sources
+        ):
+            return False, "Modality/chronic replay source does not match the evidence"
+        replay_digest = modality_ext.primary_result_digest(doc)
+        runs = doc.get("independentReplay") or {}
+        if not all(runs.get(k) == replay_digest for k in ("firstResultSha256", "secondResultSha256")):
+            return False, "Independent raw-to-endpoint modality/chronic reproduction missing or inconsistent"
+        if replay_digest != published_digest:
+            return False, "Modality/chronic replay differs from the frozen release"
+        arm_a = doc.get("armA_measuredExposureOracle") or {}
+        arm_b = doc.get("armB_aqseqVsTruseqPlatformFidelity") or {}
+        arm_c = doc.get("armC_chronicCrisprKoAndReverseNullCalibration") or {}
+        ip_cohorts = ((arm_a.get("gse140214HeLaAgo2Ip") or {}).get("cohorts") or {})
+        hek_cohorts = ((arm_a.get("gse196460MeasuredPostTransfectionExposure") or {}).get("cohorts") or {})
+        ko_rec = arm_c.get("mir125b1CrisprKo") or {}
+        null_rec = arm_c.get("reverseNullCalibration70Allocations") or {}
+        if (
+            set(ip_cohorts) != {"AGO2-miR-1", "AGO2-miR-155"}
+            or any(float(v.get("annotatedBiologicalPct") or 0.0) < 99.0 for v in ip_cohorts.values())
+            or set(hek_cohorts) != {"HEK293T_miR-1", "HEK293T_miR-124"}
+            or float(hek_cohorts["HEK293T_miR-1"].get("measuredRawSmallRnaShare", 0.0)) < 0.70
+            or float(hek_cohorts["HEK293T_miR-124"].get("measuredRawSmallRnaShare", 1.0)) > 0.10
+            or int(arm_b.get("sharedHeLaGuideCount", 0)) < 100
+            or float(arm_b.get("log10AbundanceSpearman", 0.0)) < 0.70
+            or ko_rec.get("deletedPrecursorLoci") not in (["MIR125B1"], ["hsa-mir-125b-1"])
+            or ko_rec.get("regimeBanner") != "secondary_transcriptional_remodeling_dominant"
+            or float(ko_rec.get("directVsBackgroundDerepressionAuc", 0.0)) <= 0.52
+            or float(ko_rec.get("directMinusBackgroundMeanLog2FC", 0.0)) <= 0.0
+            or int(null_rec.get("allocationsEvaluated", 0)) != 70
+            or float(
+                1.0
+                if null_rec.get("empiricalFamilywiseFprAtQ0_05") is None
+                else null_rec.get("empiricalFamilywiseFprAtQ0_05")
+            )
+            > 0.10
+        ):
+            return False, "Modality/chronic arm metrics failed scientific validation checks"
+        mod_table = REPO_ROOT / f"data/validation/v{ver_slug_ev}_modality_table.md"
+        if not mod_table.is_file() or mod_table.read_text(encoding="utf-8") != modality_ext.render_modality_markdown(doc):
+            return False, "Published modality/chronic table differs from verified primary scores"
+        return True, "Verified EXT-04 post-perturbation AGO2-IP/small-RNA exposure, 4N-UMI AQ-seq fidelity, and chronic CRISPR KO + 70-allocation null lock"
+
     if stage == "prospective":
         prospective = doc.get("prospectiveExperiment") or {}
         dose_input = prospective.get("doseObservations")
@@ -648,7 +697,7 @@ def check_comparator_invariance():
     def record(gene, tx, affinity):
         return (gene, tx, 2, 9, "8mer", -0.4, None, None, None, affinity)
     def evaluate(conn, copies, kd, out):
-        def records(bundle, name, families):
+        def records(bundle, name, families, **_kwargs):
             if name == guide:
                 return [[record("G", f"T{i}", kd) for i in range(copies)]
                         + [record("G", "T0", kd)]]
@@ -2554,7 +2603,7 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
             csp_clean = ('style=' not in idx_txt) and ('.style.' not in js_txt) and ('setAttribute("style"' not in js_txt) and ("setAttribute('style'" not in js_txt)
             _rec(
                 "R28-04_async_jobtype_routing_strict_csp_cleanliness_and_v1_23_2_sync",
-                ep_ok and csp_clean and A.MODEL_VERSION == "1.24.1" and A.ANALYSIS_STATE_SCHEMA_VERSION == 31,
+                ep_ok and csp_clean and A.MODEL_VERSION == "1.25.0" and A.ANALYSIS_STATE_SCHEMA_VERSION == 31,
                 {"async_endpoint_routing": ep_ok, "strict_csp_clean": csp_clean, "modelVersion": A.MODEL_VERSION, "schemaVersion": A.ANALYSIS_STATE_SCHEMA_VERSION},
             )
         except Exception as exc:
@@ -2588,7 +2637,7 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
             idx29 = (REPO_ROOT / "public" / "index.html").read_text(encoding="utf-8")
             js29 = (REPO_ROOT / "public" / "app.js").read_text(encoding="utf-8")
             ui29_ok = (
-                len(SIGNATURE_DISCOVERY_SHOWCASES) == 4
+                len(SIGNATURE_DISCOVERY_SHOWCASES) >= 4
                 and 'value="0.92"' in idx29
                 and "activeShowcaseOptionsOverride" in js29
                 and "buildTargetScanSplitViewCard" in js29
@@ -3247,21 +3296,119 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
                 {"serverAnalysisLines": an_lines32, "monkeypatchPropagated": mp_ok32},
             )
 
-            # R32-06: Canonical paper_benchmark_v1_24_1 preset, ABLATION_LADDER_V1_24, & Web UI Witness SVG / Sweet-Spot CSP
+            # R32-06: Canonical paper_benchmark_v1_25_0 preset, ABLATION_LADDER_V1_24, & Web UI Witness SVG / Sweet-Spot CSP
             js32 = (REPO_ROOT / "public" / "app.js").read_text(encoding="utf-8")
             idx32 = (REPO_ROOT / "public" / "index.html").read_text(encoding="utf-8")
             _rec(
                 "R32-06_v1_24_0_canonical_preset_ablation_ladder_and_witness_svg_ui",
                 bool(
-                    DEFAULT_CANONICAL_PRESET_ID == "paper_benchmark_v1_24_1"
+                    DEFAULT_CANONICAL_PRESET_ID == "paper_benchmark_v1_25_0"
                     and len(ABLATION_LADDER_V1_24) >= 10
                     and V1_24_0_CANONICAL_PRESET["stoichiometryMode"] == "fixed_canonical"
                     and V1_24_0_CANONICAL_PRESET["localAccessibilityMode"] == "off"
+                    and "paper_benchmark_v1_25_0" in idx32
                     and "paper_benchmark_v1_24_1" in idx32
                     and "buildConstructiveWitnessMiniBarSvg" in js32
                     and "sweetspot-badge" in js32
                 ),
                 {"defaultCanonicalPresetId": DEFAULT_CANONICAL_PRESET_ID, "ablationLadderCount": len(ABLATION_LADDER_V1_24)},
+            )
+
+            # R33-01..05: v1.25.0 Consensus ①–④ (Unsupervised bivariate S3, token resolver, 3-quantity derepression, acyclic DAG, IDT EXT-03 kit)
+            from mirage_core.biophysics import (
+                compute_fractional_derepression_eta,
+                compute_orthogonal_post_binding_efficacy,
+                exact_adjacent_pair_cooccupancy_from_marginals,
+            )
+            from mirage_core.ext03_trial import build_ext03_wetlab_execution_kit
+            from mirage_core.mirna_token_resolver import resolve_human_mirna_token
+
+            s3_prov33 = json.loads((REPO_ROOT / "data" / "sidecars" / "mirage_biophysical_atlas_v1_25_0.manifest.json").read_text(encoding="utf-8"))
+            s3_fit33 = s3_prov33["siteTypeBivariateKdAndUtrOrthogonalization"]
+            s3_val_short = compute_orthogonal_post_binding_efficacy(-0.45, "8mer", predicted_ln_kd=-4.5, utr_length_nt=300.0)
+            s3_val_long = compute_orthogonal_post_binding_efficacy(-0.45, "8mer", predicted_ln_kd=-4.5, utr_length_nt=6000.0)
+            padj_clash = exact_adjacent_pair_cooccupancy_from_marginals(0.6, 0.5, 3)
+            padj_indep = exact_adjacent_pair_cooccupancy_from_marginals(0.6, 0.5, 50)
+            _rec(
+                "R33-01_v1_25_0_unsupervised_bivariate_s3_spliced_utr_and_exact_adjacent_cooccupancy",
+                bool(
+                    s3_fit33["perturbationRnaSeqLabelsUsed"] == 0
+                    and abs(float(s3_fit33["pooledSpearmanEfficacyVsLnUtr"])) < 0.02
+                    and abs(float(s3_fit33["pooledSpearmanEfficacyVsLnKd"])) < 0.02
+                    and int(atlas32.gene_utr_length_nt.get("HERC4", 0)) >= 2500
+                    and s3_val_long > s3_val_short
+                    and padj_clash == 0.0
+                    and abs(padj_indep - 0.30) <= 1e-12
+                ),
+                {
+                    "pooledSpearmanVsLnUtr": s3_fit33["pooledSpearmanEfficacyVsLnUtr"],
+                    "pooledSpearmanVsLnKd": s3_fit33["pooledSpearmanEfficacyVsLnKd"],
+                    "herc4SplicedUtrNt": atlas32.gene_utr_length_nt.get("HERC4"),
+                },
+            )
+
+            alias_map33 = A.read_alias_map(conn_ro)
+            r_mir1_2, ok_m12 = resolve_human_mirna_token("hsa-miR-1-2-3p", alias_map33, conn=conn_ro)
+            r_mir107, ok_m107 = resolve_human_mirna_token("hsa-miR-107-3p", alias_map33, conn=conn_ro)
+            _rec(
+                "R33-02_v1_25_0_mirna_token_resolver_paralog_locus_and_bare_stem_arm",
+                bool(ok_m12 and r_mir1_2 == ["hsa-miR-1-3p"] and ok_m107 and r_mir107 == ["hsa-miR-107"]),
+                {"mir1_2_3p": r_mir1_2, "mir107_3p": r_mir107},
+            )
+
+            eta_default33 = compute_fractional_derepression_eta(
+                competition_derepression_log2fc=0.075,
+                baseline_repression_headroom_log2fc=0.05,
+            )
+            # At headroom = 0.05 and knee = 0.15: (0.075 / 0.15) * (0.05 / 0.15) = 1/6
+            _rec(
+                "R33-03_v1_25_0_three_quantity_derepression_contract_and_three_tab_ui",
+                bool(
+                    abs(float(eta_default33) - (1.0 / 6.0)) <= 1e-6
+                    and "calibrated_ago2_eviction_log2fc" in (REPO_ROOT / "mirage_core" / "engine_core.py").read_text(encoding="utf-8")
+                    and "threeTabCandidateRows" in (REPO_ROOT / "mirage_core" / "engine_core.py").read_text(encoding="utf-8")
+                    and "candidateCategoryTabs" in idx32
+                ),
+                {"etaAt0075OverKnee015": eta_default33},
+            )
+
+            noqa_e402_files33 = [
+                p.name
+                for p in sorted((REPO_ROOT / "mirage_core").glob("*.py"))
+                if "noqa: E402" in p.read_text(encoding="utf-8")
+            ]
+            _rec(
+                "R33-04_v1_25_0_acyclic_mirage_core_dag_and_tail_meta_path_shim",
+                bool(
+                    len(noqa_e402_files33) == 0
+                    and (REPO_ROOT / "mirage_core" / "_runtime.py").is_file()
+                    and (REPO_ROOT / "mirage_core" / "_legacy_server_finder.py").is_file()
+                ),
+                {"noqaE402FilesInMirageCore": noqa_e402_files33},
+            )
+
+            with tempfile.TemporaryDirectory() as td33_kit:
+                kit33 = build_ext03_wetlab_execution_kit(
+                    db_path=real_db_path,
+                    perturbed_mirna="hsa-miR-155-5p",
+                    cell_line="HeLa",
+                    out_dir=Path(td33_kit) / "kit",
+                )
+                wf33 = kit33["writtenFiles"]
+                s1_blank33 = Path(wf33["stage1PilotBlankTsv"]).read_text(encoding="utf-8")
+                dna_idt33 = Path(wf33["idtDnaBulkOrderTsv"]).read_text(encoding="utf-8")
+                rna_idt33 = Path(wf33["idtRnaMimicDuplexesTsv"]).read_text(encoding="utf-8")
+                kit33_ok = bool(
+                    "CAL_REF_01" in s1_blank33
+                    and "BLUP_U04" in s1_blank33
+                    and len(dna_idt33.strip().splitlines()) >= 5
+                    and len(rna_idt33.strip().splitlines()) >= 3
+                    and isinstance(kit33.get("powerAudit"), dict)
+                )
+            _rec(
+                "R33-05_v1_25_0_ten_minute_idt_ext03_order_kit_and_mdes_power_audit",
+                kit33_ok,
+                {"powerAudit": kit33.get("powerAudit")},
             )
         except Exception as exc_32:
             _rec("R32-01_v1_24_0_round32_gate_execution", False, {"error": repr(exc_32)})
@@ -3290,6 +3437,7 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
 
     s5_ok, s5_msg = find_evidence("*library_benchmark*.json", "libraries")
     s6_ok, s6_msg = find_evidence("*external_mock_validation*.json", "mock")
+    s8_ok, s8_msg = find_evidence("*modality_and_chronic_benchmark*.json", "modalityAndChronic")
     s7_ok, s7_msg = find_evidence("*prospective_wetlab*.json", "prospective")
 
     results.append(
@@ -3310,8 +3458,16 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
     )
     results.append(
         {
-            "id": "EXT-03_stage7_prospective_wetlab_multidose_and_crispr_rescue_executed",
+            "id": "EXT-04_stage8_orthogonal_modality_ago2ip_aqseq_and_chronic_crispr_ko_executed",
             "category": "external_empirical_dataset",
+            "passed": s8_ok,
+            "detail": {"reason": s8_msg},
+        }
+    )
+    results.append(
+        {
+            "id": "EXT-03_stage7_prospective_wetlab_multidose_and_crispr_rescue_executed",
+            "category": "external_prospective_wetlab_gate",
             "passed": s7_ok,
             "detail": {"reason": s7_msg},
         }
@@ -3359,9 +3515,13 @@ def evaluate_all_criteria(
         real_db_path = REPO_ROOT.parent / "data" / "reference.sqlite"
     r24_and_ext = run_round24_scientific_checks(real_db_path)
     r24_items = [x for x in r24_and_ext if x["category"] == "round24_scientific_gate"]
-    ext_items = [x for x in r24_and_ext if x["category"] == "external_empirical_dataset"]
+    pub_geo_items = [x for x in r24_and_ext if x["category"] == "external_empirical_dataset"]
+    wetlab_items = [x for x in r24_and_ext if x["category"] == "external_prospective_wetlab_gate"]
+    ext_items = pub_geo_items + wetlab_items
     r24_passed = sum(1 for x in r24_items if x["passed"])
-    ext_passed = sum(1 for x in ext_items if x["passed"])
+    pub_geo_passed = sum(1 for x in pub_geo_items if x["passed"])
+    wetlab_passed = sum(1 for x in wetlab_items if x["passed"])
+    ext_passed = pub_geo_passed + wetlab_passed
 
     total_items = ut_total + hist_total + len(r24_items) + len(ext_items)
     passed_items = ut_passed + hist_passed + r24_passed + ext_passed
@@ -3371,14 +3531,36 @@ def evaluate_all_criteria(
     software_passed = ut_passed + hist_passed + r24_passed
     software_pct = round(100.0 * software_passed / max(1, software_total), 2)
 
+    comp_geo_total = software_total + len(pub_geo_items)
+    comp_geo_passed = software_passed + pub_geo_passed
+    comp_geo_pct = round(100.0 * comp_geo_passed / max(1, comp_geo_total), 2)
+    comp_geo_ready_100 = bool(ut_skipped == 0 and comp_geo_total > 0 and comp_geo_passed == comp_geo_total)
+
     readiness = None
     if ut_skipped == 0 and software_total > 0 and software_passed == software_total:
         readiness = 85
-        for target, item in zip((90, 95, 100), ext_items):
-            if not item["passed"]:
-                break
-            readiness = target
+        if len(pub_geo_items) >= 1 and pub_geo_items[0]["passed"]:
+            readiness = 90
+        if len(pub_geo_items) >= 2 and all(x["passed"] for x in pub_geo_items):
+            readiness = 95
+        if readiness == 95 and wetlab_items and all(x["passed"] for x in wetlab_items):
+            readiness = 100
+    wetlab_status = (
+        "PASSED"
+        if (wetlab_items and all(x["passed"] for x in wetlab_items))
+        else "AWAITING_PHYSICAL_BENCH_EXECUTION"
+    )
     summary = {
+        "computationalAndPublicGeoReadinessPct": 100.0 if comp_geo_ready_100 else comp_geo_pct,
+        "computationalAndPublicGeoPassedItems": comp_geo_passed,
+        "computationalAndPublicGeoTotalItems": comp_geo_total,
+        "prospectiveWetlabTrialGate": {
+            "id": "EXT-03",
+            "passed": wetlab_passed,
+            "total": len(wetlab_items),
+            "status": wetlab_status,
+            "turnkeyKitCommand": "mirage design-ext03 --mirna hsa-miR-155-5p --gene SOCS1 --out-dir ./ext03_kit",
+        },
         "scientificReadinessPct": readiness,
         "modelVersion": A.MODEL_VERSION,
         "analysisStateSchemaVersion": A.ANALYSIS_STATE_SCHEMA_VERSION,
@@ -3396,6 +3578,17 @@ def evaluate_all_criteria(
                 "passed": r24_passed,
                 "total": len(r24_items),
                 "failedIds": [x["id"] for x in r24_items if not x["passed"]],
+            },
+            "publicGeoExternalEmpiricalDatasets": {
+                "passed": pub_geo_passed,
+                "total": len(pub_geo_items),
+                "failedIds": [x["id"] for x in pub_geo_items if not x["passed"]],
+            },
+            "prospectiveWetlabTrialGate": {
+                "passed": wetlab_passed,
+                "total": len(wetlab_items),
+                "status": wetlab_status,
+                "pendingIds": [x["id"] for x in wetlab_items if not x["passed"]],
             },
             "externalEmpiricalDatasets": {
                 "passed": ext_passed,
@@ -3425,10 +3618,13 @@ if __name__ == "__main__":
         else None
     )
     s = evaluate_all_criteria(precomputed_unit_counts=pre_ut)
+    w_gate = s["prospectiveWetlabTrialGate"]
     print(
-        f"SCIENTIFIC_READINESS: {s['scientificReadinessPct']} | CHECKS: {s['passedItems']} / {s['totalItems']} = {s['achievementPct']:.1f}% "
-        f"(software+DB: {s['softwareAndDbPassedItems']} / {s['softwareAndDbTotalItems']} = {s['softwareAndDbAchievementPct']:.1f}%, "
-        f"elapsed={s['elapsedSeconds']}s)"
+        f"COMPUTATIONAL_&_PUBLIC_GEO_READINESS: {s['computationalAndPublicGeoReadinessPct']:.1f}% "
+        f"({s['computationalAndPublicGeoPassedItems']} / {s['computationalAndPublicGeoTotalItems']}) | "
+        f"PROSPECTIVE_WETLAB_TRIAL_GATE (EXT-03): {w_gate['passed']} / {w_gate['total']} ({w_gate['status']}) | "
+        f"FULL_PROGRAM_LEDGER: {s['passedItems']} / {s['totalItems']} = {s['achievementPct']:.1f}% "
+        f"(elapsed={s['elapsedSeconds']}s)"
     )
     if s["breakdown"]["unitTests"]["failedIds"]:
         print("FAILED_UNIT_TESTS:", s["breakdown"]["unitTests"]["failedIds"][:10])

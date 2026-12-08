@@ -1,24 +1,30 @@
-"""Zero-dependency PEP 517 / PEP 427 build backend for MiRAGE (`Ext-10`, `R-17`).
+"""Zero-dependency PEP 517 / PEP 427 deterministic build backend for MiRAGE (`Ext-10`, `R-17`, `G-07`).
 
 Enables `python3 -m pip wheel --no-deps --no-build-isolation .` and `pip install`
 in air-gapped clean-room Python >= 3.10 environments without `setuptools`:
   - Enforces exact `pyproject.toml` version parity with `mirage_core.MODEL_VERSION`.
   - Packages `mirage_core/` directly, relocates `server/*.py` -> `mirage_core/_server/*.py`
-    and `scripts/*.py` -> `mirage_core/_scripts/*.py` (eliminating top-level `scripts` pollution).
-  - Emits a lightweight 3-file `server/{__init__,analysis,app}.py` compatibility alias shim inside
-    the wheel so legacy callers importing `from server import analysis` resolve the identical
-    `mirage_core._server.analysis` module instance without shipping duplicate source code.
-  - Dynamically bundles `public/*`, `sql/schema.sql`, `data/tissues.tsv`, and the canonical
-    `data/sidecars/mirage_biophysical_atlas_v1_24_*.{npz,manifest.json}` into
-    `mirage_core/_resources/` at build time (zero duplicate tracked copies in Git).
+    and `scripts/*.py` -> `mirage_core/_scripts/*.py` (zero top-level `site-packages/server/`
+    or `site-packages/scripts/` directory collisions).
+  - Installs a 1-line `mirage_core_server_compat.pth` hook registering a tail-priority
+    `sys.meta_path` fallback finder (`mirage_core._legacy_server_finder`) so legacy scripts
+    importing `from server import analysis` work out-of-the-box without shadowing any real
+    `server` package (configurable via `-C server-shim=pth|files|off` or `MIRAGE_WHEEL_SERVER_SHIM`).
+  - Honors `SOURCE_DATE_EPOCH` (defaulting to deterministic `2026-01-01T00:00:00Z`) and normalizes
+    zip/tar permissions and UID/GID so consecutive wheel and sdist builds are bit-for-bit identical.
+  - Includes `tests/` in `sdist` for downstream Linux/conda distribution test verification while
+    keeping binary wheels lean.
 """
 from __future__ import annotations
 
 import ast
 import base64
 import csv
+import datetime as _dt
+import gzip
 import hashlib
 import io
+import os
 from pathlib import Path
 import tarfile
 import tomllib
@@ -26,6 +32,31 @@ from typing import Any
 import zipfile
 
 PROJECT_ROOT = Path(__file__).resolve().parent
+_DEFAULT_EPOCH = 1767225600  # 2026-01-01T00:00:00Z
+
+
+def _resolve_source_epoch() -> int:
+    raw = os.environ.get("SOURCE_DATE_EPOCH", "").strip()
+    if raw.isdigit():
+        # ZIP format minimum timestamp is 1980-01-01 (315532800)
+        return max(315532800, int(raw))
+    return _DEFAULT_EPOCH
+
+
+def _zip_date_tuple(epoch: int) -> tuple[int, int, int, int, int, int]:
+    dt = _dt.datetime.fromtimestamp(epoch, tz=_dt.timezone.utc)
+    return (dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second)
+
+
+def _resolve_server_shim_mode(config_settings: dict[str, Any] | None) -> str:
+    mode = ""
+    if isinstance(config_settings, dict):
+        mode = str(config_settings.get("server-shim") or config_settings.get("server_shim") or "").strip().lower()
+    if not mode:
+        mode = os.environ.get("MIRAGE_WHEEL_SERVER_SHIM", "pth").strip().lower()
+    if mode not in {"pth", "files", "off"}:
+        raise ValueError(f"Unsupported server-shim mode {mode!r}; expected 'pth', 'files', or 'off'.")
+    return mode
 
 
 def _read_mirage_core_version_and_sidecar() -> tuple[str, str]:
@@ -113,6 +144,8 @@ def _record_digest(data: bytes) -> tuple[str, str]:
     return f"sha256={b64}", str(len(data))
 
 
+_PTH_SERVER_SHIM_BYTES = b"import mirage_core._legacy_server_finder as _f; _f.install()\n"
+
 _SERVER_ALIAS_SHIMS: dict[str, bytes] = {
     "server/__init__.py": (
         '"""Compatibility alias package forwarding `server.*` to `mirage_core._server.*` (`R-17`)."""\n'
@@ -141,8 +174,8 @@ _SERVER_ALIAS_SHIMS: dict[str, bytes] = {
 }
 
 
-def _iter_wheel_entries() -> list[tuple[str, bytes]]:
-    """Collect `(arc_rel_path, raw_bytes)` for the clean wheel layout (`R-17`)."""
+def _iter_wheel_entries(shim_mode: str = "pth") -> list[tuple[str, bytes]]:
+    """Collect `(arc_rel_path, raw_bytes)` for the clean deterministic wheel layout (`R-17`, `G-07`)."""
     entries: dict[str, bytes] = {}
     _model_ver, sidecar_fn = _read_mirage_core_version_and_sidecar()
 
@@ -170,9 +203,12 @@ def _iter_wheel_entries() -> list[tuple[str, bytes]]:
             sub_rel = p.relative_to(src_dir).as_posix()
             entries[f"{dst_sub}/{sub_rel}"] = p.read_bytes()
 
-    # 3) Top-level `server/` compatibility alias shim (`R-17`)
-    for shim_rel, shim_bytes in sorted(_SERVER_ALIAS_SHIMS.items()):
-        entries[shim_rel] = shim_bytes
+    # 3) Legacy `server` compatibility (`pth` zero-collision finder by default, optional `files` or `off`)
+    if shim_mode == "pth":
+        entries["mirage_core_server_compat.pth"] = _PTH_SERVER_SHIM_BYTES
+    elif shim_mode == "files":
+        for shim_rel, shim_bytes in sorted(_SERVER_ALIAS_SHIMS.items()):
+            entries[shim_rel] = shim_bytes
 
     # 4) Dynamically bundle runtime resources from single-source canonical paths into `mirage_core/_resources/`
     res_init = b'"""Packaged MiRAGE runtime resource directory."""\n'
@@ -206,10 +242,23 @@ def _iter_wheel_entries() -> list[tuple[str, bytes]]:
     return sorted(entries.items())
 
 
+def _write_deterministic_zip_entry(
+    zf: zipfile.ZipFile,
+    arc_rel: str,
+    raw: bytes,
+    date_tuple: tuple[int, int, int, int, int, int],
+) -> None:
+    zi = zipfile.ZipInfo(filename=arc_rel, date_time=date_tuple)
+    zi.compress_type = zipfile.ZIP_DEFLATED
+    zi.create_system = 3  # Unix
+    zi.external_attr = (0o100644 & 0xFFFF) << 16
+    zf.writestr(zi, raw)
+
+
 def _iter_sdist_source_files() -> list[tuple[str, Path]]:
     items: list[tuple[str, Path]] = []
     _mv, sidecar_fn = _read_mirage_core_version_and_sidecar()
-    for pkg_dir in ("mirage_core", "server", "scripts", "public", "sql"):
+    for pkg_dir in ("mirage_core", "server", "scripts", "public", "sql", "tests"):
         base = PROJECT_ROOT / pkg_dir
         if not base.is_dir():
             continue
@@ -222,6 +271,7 @@ def _iter_sdist_source_files() -> list[tuple[str, Path]]:
     for extra_rel in (
         "data/tissues.tsv",
         "data/demo_mirna_input.csv",
+        "data/README.md",
         f"data/sidecars/{sidecar_fn}" if sidecar_fn else "",
         f"data/sidecars/{sidecar_fn.replace('.npz', '.manifest.json')}" if sidecar_fn else "",
     ):
@@ -267,7 +317,10 @@ def build_wheel(
     config_settings: dict[str, Any] | None = None,
     metadata_directory: str | None = None,
 ) -> str:
-    _ = (config_settings, metadata_directory)
+    _ = metadata_directory
+    shim_mode = _resolve_server_shim_mode(config_settings)
+    epoch = _resolve_source_epoch()
+    date_tuple = _zip_date_tuple(epoch)
     _raw_name, norm_name, version = _dist_name_and_version()
     wheel_name = f"{norm_name}-{version}-py3-none-any.whl"
     dist_info_name = f"{norm_name}-{version}.dist-info"
@@ -276,20 +329,20 @@ def build_wheel(
 
     rec_rows: list[tuple[str, str, str]] = []
     with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for arc_rel, raw in _iter_wheel_entries():
-            zf.writestr(arc_rel, raw)
+        for arc_rel, raw in _iter_wheel_entries(shim_mode=shim_mode):
+            _write_deterministic_zip_entry(zf, arc_rel, raw, date_tuple)
             dg, sz = _record_digest(raw)
             rec_rows.append((arc_rel, dg, sz))
         for fn, content in sorted(_build_dist_info_files().items()):
             arc_info = f"{dist_info_name}/{fn}"
-            zf.writestr(arc_info, content)
+            _write_deterministic_zip_entry(zf, arc_info, content, date_tuple)
             dg, sz = _record_digest(content)
             rec_rows.append((arc_info, dg, sz))
         rec_arc = f"{dist_info_name}/RECORD"
         rec_rows.append((rec_arc, "", ""))
         rec_buf = io.StringIO()
         csv.writer(rec_buf, lineterminator="\n").writerows(rec_rows)
-        zf.writestr(rec_arc, rec_buf.getvalue().encode("utf-8"))
+        _write_deterministic_zip_entry(zf, rec_arc, rec_buf.getvalue().encode("utf-8"), date_tuple)
     return wheel_name
 
 
@@ -298,32 +351,57 @@ def build_sdist(
     config_settings: dict[str, Any] | None = None,
 ) -> str:
     _ = config_settings
+    epoch = _resolve_source_epoch()
     _raw_name, norm_name, version = _dist_name_and_version()
     base_dir = f"{norm_name}-{version}"
     sdist_name = f"{base_dir}.tar.gz"
     out_path = Path(sdist_directory) / sdist_name
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(out_path, "w:gz") as tf:
-        for top_fn in (
-            "pyproject.toml",
-            "_mirage_build_backend.py",
-            "MANIFEST.in",
-            "requirements.txt",
-            "LICENSE",
-            "README.md",
-            "CHANGELOG.md",
-            "CITATION.cff",
-            "METHOD_DESIGN.md",
-            "PUBLICATION_GUIDE_JA.md",
-            "THIRD_PARTY_DATA.md",
-            "DEPLOYMENT_LEGAL_CHECKLIST.md",
-            "SERVER_CONFIG.md",
-            "REVISION_ARCHIVE_v1_16_to_v1_24_0.md",
-            "RELEASE_NOTES_v1_16_0_to_v1_24_0.md",
-        ):
-            tp = PROJECT_ROOT / top_fn
-            if tp.is_file():
-                tf.add(tp, arcname=f"{base_dir}/{top_fn}")
-        for arc_rel, src_p in _iter_sdist_source_files():
-            tf.add(src_p, arcname=f"{base_dir}/{arc_rel}")
+
+    top_docs = [
+        "pyproject.toml",
+        "_mirage_build_backend.py",
+        "MANIFEST.in",
+        "requirements.txt",
+        "LICENSE",
+        "README.md",
+        "CHANGELOG.md",
+        "CITATION.cff",
+        "METHOD_DESIGN.md",
+        "PUBLICATION_GUIDE_JA.md",
+        "THIRD_PARTY_DATA.md",
+        "DEPLOYMENT_LEGAL_CHECKLIST.md",
+        "SERVER_CONFIG.md",
+    ]
+    for p_md in sorted(PROJECT_ROOT.glob("REVISION_ARCHIVE_*.md")) + sorted(PROJECT_ROOT.glob("RELEASE_NOTES_*.md")):
+        if p_md.name not in top_docs:
+            top_docs.append(p_md.name)
+
+    all_files: list[tuple[str, bytes]] = []
+    seen_arcs: set[str] = set()
+    for top_fn in top_docs:
+        tp = PROJECT_ROOT / top_fn
+        if tp.is_file():
+            arc = f"{base_dir}/{top_fn}"
+            all_files.append((arc, tp.read_bytes()))
+            seen_arcs.add(arc)
+    for arc_rel, src_p in _iter_sdist_source_files():
+        arc = f"{base_dir}/{arc_rel}"
+        if arc not in seen_arcs:
+            all_files.append((arc, src_p.read_bytes()))
+            seen_arcs.add(arc)
+
+    with out_path.open("wb") as raw_fh:
+        with gzip.GzipFile(filename="", mode="wb", fileobj=raw_fh, mtime=epoch) as gz_fh:
+            with tarfile.open(mode="w", fileobj=gz_fh, format=tarfile.PAX_FORMAT) as tf:
+                for arc, data in sorted(all_files, key=lambda kv: kv[0]):
+                    ti = tarfile.TarInfo(name=arc)
+                    ti.size = len(data)
+                    ti.mtime = epoch
+                    ti.mode = 0o644
+                    ti.uid = 0
+                    ti.gid = 0
+                    ti.uname = ""
+                    ti.gname = ""
+                    tf.addfile(ti, io.BytesIO(data))
     return sdist_name

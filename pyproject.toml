@@ -5,8 +5,8 @@ backend-path = ["."]
 
 [project]
 name = "mirage-core"
-version = "1.24.1"
-description = "MiRAGE: Bidirectional Intracellular AGO2 Competition-Field Simulator, Reverse Deconvolution, NLME Dose Calibration & Causal Mediation Engine"
+version = "1.25.0"
+description = "MiRAGE: Closed-System Intracellular AGO2 Competition-Field Simulator, Reverse FWL Deconvolution, CVaR/NLME Dose Calibration & Causal Rescue Engine"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
@@ -26,7 +26,7 @@ keywords = [
   "dose-response",
 ]
 dependencies = [
-  "numpy>=1.24; python_version>='3.10'",
+  "numpy>=1.26.0,<3.0.0; python_version>='3.10'",
 ]
 
 [project.optional-dependencies]
@@ -39,11 +39,3 @@ bio = [
 
 [project.scripts]
 mirage = "mirage_core.cli:main"
-
-[tool.setuptools.packages.find]
-where = ["."]
-include = ["mirage_core*", "server*"]
-
-[tool.setuptools.package-data]
-"mirage_core" = ["_resources/**/*", "_resources/*/*", "_resources/*"]
-"*" = ["*.sql", "*.json", "*.css", "*.js", "*.html", "*.npz", "*.tsv"]

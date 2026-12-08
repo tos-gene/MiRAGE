@@ -74,8 +74,13 @@ PUBLIC_DIR = (
 _ENDO_SEED7_CACHE_LOCK = threading.Lock()
 _ENDO_SEED7_BY_FP_CACHE: dict[str, set[str]] = {}
 DATA_DIR = BASE_DIR / "data"
-DEFAULT_DB_PATH = DATA_DIR / "reference.sqlite"
-DEFAULT_RESULTS_DIR = DATA_DIR / "results"
+_IN_SITE_PACKAGES = (
+    ("site-packages" in BASE_DIR.parts)
+    or ("dist-packages" in BASE_DIR.parts)
+    or (SERVER_DIR.name == "_server")
+)
+DEFAULT_DB_PATH = (Path.cwd() / "data" / "reference.sqlite") if _IN_SITE_PACKAGES else (DATA_DIR / "reference.sqlite")
+DEFAULT_RESULTS_DIR = (Path.cwd() / "mirage_results") if _IN_SITE_PACKAGES else (DATA_DIR / "results")
 DEMO_FASTQ_PATH = DATA_DIR / "demo" / "HCT116_miRNA.fastq"
 ENABLE_HCT116_DEMO = os.environ.get("MIRAGE_ENABLE_HCT116_DEMO") == "1"
 MAX_BODY_BYTES = 32 * 1024 * 1024
@@ -113,8 +118,12 @@ SUPPORTED_UPLOAD_SUFFIXES = tuple(
     )
 )
 MAX_CONCURRENT_ANALYSES = int(os.environ.get("MIRAGE_MAX_CONCURRENT_ANALYSES", "4"))
+MAX_CONCURRENT_UPLOADS = int(os.environ.get("MIRAGE_MAX_CONCURRENT_UPLOADS", "8"))
+MAX_HTTP_WORKER_THREADS = int(os.environ.get("MIRAGE_MAX_HTTP_THREADS", "32"))
+HTTP_SOCKET_TIMEOUT_SEC = float(os.environ.get("MIRAGE_HTTP_SOCKET_TIMEOUT_SEC", "30.0"))
 SYNC_QUEUE_TIMEOUT_SEC = float(os.environ.get("MIRAGE_SYNC_QUEUE_TIMEOUT_SEC", "30.0"))
 ANALYSIS_SEMAPHORE = threading.BoundedSemaphore(MAX_CONCURRENT_ANALYSES)
+UPLOAD_SEMAPHORE = threading.BoundedSemaphore(MAX_CONCURRENT_UPLOADS)
 
 RESULT_TTL_HOURS = float(os.environ.get("MIRAGE_RESULT_TTL_HOURS", "72.0"))
 MAX_RESULT_DIRS = int(os.environ.get("MIRAGE_MAX_RESULT_DIRS", "200"))
@@ -154,6 +163,7 @@ JOB_TYPE_TO_ENDPOINT: dict[str, str] = {
     "mediation": "/api/options/mediation-verification",
     "mediation_verification": "/api/options/mediation-verification",
     "protocol_card": "/api/options/protocol-card",
+    "diff_rewire": "/api/options/diff-rewire",
     **ENDPOINT_ALIASES,
 }
 
@@ -168,6 +178,7 @@ VALID_ASYNC_ENDPOINTS: frozenset[str] = frozenset(
         "/api/options/stoichiometry-sensitivity",
         "/api/options/mediation-verification",
         "/api/options/protocol-card",
+        "/api/options/diff-rewire",
     }
 )
 
@@ -212,16 +223,33 @@ def db_path() -> Path:
     configured = os.environ.get("MIRAGE_DB")
     if configured:
         return Path(configured)
+    cwd_db = Path.cwd() / "data" / "reference.sqlite"
+    if cwd_db.exists():
+        return cwd_db
     if DEFAULT_DB_PATH.exists():
         return DEFAULT_DB_PATH
     parent_db = BASE_DIR.parent / "data" / "reference.sqlite"
     if parent_db.exists():
         return parent_db
+    xdg_data = os.environ.get("XDG_DATA_HOME")
+    xdg_db = (Path(xdg_data) if xdg_data else (Path.home() / ".local" / "share")) / "mirage" / "reference.sqlite"
+    if xdg_db.exists():
+        return xdg_db
     return DEFAULT_DB_PATH
 
 
 def results_dir() -> Path:
-    return Path(os.environ.get("MIRAGE_RESULTS", DEFAULT_RESULTS_DIR))
+    configured = os.environ.get("MIRAGE_RESULTS")
+    if configured:
+        return Path(configured)
+    if _IN_SITE_PACKAGES:
+        cand = Path.cwd() / "mirage_results"
+        if os.access(Path.cwd(), os.W_OK):
+            return cand
+        xdg_state = os.environ.get("XDG_STATE_HOME")
+        base_state = Path(xdg_state) if xdg_state else (Path(tempfile.gettempdir()) / "mirage-state")
+        return base_state / "results"
+    return DEFAULT_RESULTS_DIR
 
 
 def upload_temp_dir() -> Path:
@@ -304,6 +332,8 @@ def _dispatch_sync_endpoint(
             return run_option_mediation_verification(db_p, payload, res_p)
         if endpoint == "/api/options/protocol-card":
             return _run_protocol_card_endpoint(db_p, payload, res_p)
+        if endpoint == "/api/options/diff-rewire":
+            return _run_diff_rewire_endpoint(db_p, payload)
         raise ValueError(f"Unsupported job endpoint: {endpoint}")
     finally:
         if cancel_flag_path is not None:
@@ -417,6 +447,57 @@ def _run_protocol_card_endpoint(db_p: Path, payload: dict[str, Any], res_p: Path
     return {"status": "completed", "option": "protocol_card", "protocolCard": card}
 
 
+def _run_diff_rewire_endpoint(db_p: Path, payload: dict[str, Any]) -> dict[str, Any]:
+    """Execute zero-tempdir $2^3=8$ Shapley Cell-Context Rewiring & return CSP-clean SVG (`G-22`)."""
+    from mirage_core.sc_rewiring import compare_cell_states, render_cell_state_rewiring_svg
+    from mirage_core.sdk import resolve_lineage_mirna_profile
+
+    state_a_name = str(payload.get("stateAName") or "Epithelial_Low_Sponge").strip()
+    state_b_name = str(payload.get("stateBName") or "Mesenchymal_High_Sponge").strip()
+    mirna = str(payload.get("mirna") or "hsa-miR-155-5p").strip()
+    effect = str(payload.get("effect") or "mimic_35pct").strip()
+    tissue_a = str(payload.get("tissueA") or payload.get("tissue") or "liver").strip()
+    tissue_b = str(payload.get("tissueB") or payload.get("tissue") or "colon").strip()
+    condition = str(payload.get("condition") or "normal").strip()
+
+    rna_a = payload.get("rnaStateA")
+    rna_b = payload.get("rnaStateB")
+    mir_a = payload.get("mirnaStateA")
+    mir_b = payload.get("mirnaStateB")
+    if not isinstance(rna_a, dict) or not rna_a:
+        rna_a = {
+            "SOCS1": 140.0, "CEBPB": 180.0, "BACH1": 90.0, "HMGA2": 45.0,
+            "IGF2BP1": 40.0, "ZEB1": 25.0, "ZEB2": 20.0, "DICER1": 80.0, "GAPDH": 999380.0,
+        }
+    if not isinstance(rna_b, dict) or not rna_b:
+        rna_b = {
+            "SOCS1": 140.0, "CEBPB": 180.0, "BACH1": 90.0, "HMGA2": 1800.0,
+            "IGF2BP1": 1600.0, "ZEB1": 950.0, "ZEB2": 900.0, "DICER1": 80.0, "GAPDH": 994260.0,
+        }
+    if not mir_a:
+        mir_a = resolve_lineage_mirna_profile("HeLa")
+    if not mir_b:
+        mir_b = resolve_lineage_mirna_profile("HEK293T")
+
+    res = compare_cell_states(
+        db_p,
+        state_a_name=state_a_name,
+        state_b_name=state_b_name,
+        rna_state_a=rna_a,
+        rna_state_b=rna_b,
+        mirna_state_a=mir_a,
+        mirna_state_b=mir_b,
+        perturbed_mirna=mirna,
+        effect=effect,
+        tissue=tissue_a,
+        condition=condition,
+        tissue_a=tissue_a,
+        tissue_b=tissue_b,
+    )
+    svg_str = render_cell_state_rewiring_svg(res)
+    return {**res, "status": "completed", "option": "diff_rewire", "shapleySvg": svg_str}
+
+
 def _init_async_spawn_worker(base_dir_str: str) -> None:
     """Configure single-thread BLAS/OpenMP inside spawned async workers (`P2-5`, Reviewer C)."""
     for env_k in ("VECLIB_MAXIMUM_THREADS", "OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
@@ -480,6 +561,70 @@ def json_bytes(payload: dict, status: int = 200) -> tuple[int, bytes, str]:
 class MiRAGEHandler(BaseHTTPRequestHandler):
     server_version = "MiRAGEHTTP"
     sys_version = ""
+    timeout = HTTP_SOCKET_TIMEOUT_SEC
+
+    def setup(self) -> None:
+        if not hasattr(self.request, "settimeout"):
+            self.timeout = None
+        super().setup()
+
+    def _allowed_hostnames(self) -> set[str]:
+        allowed = {"127.0.0.1", "localhost", "::1", "[::1]", "0.0.0.0", "testserver"}
+        srv_addr = getattr(self.server, "server_address", None)
+        if isinstance(srv_addr, tuple) and srv_addr:
+            allowed.add(str(srv_addr[0]).strip().lower())
+        srv_name = str(getattr(self.server, "server_name", "") or "").strip().lower()
+        if srv_name:
+            allowed.add(srv_name)
+        extra_env = os.environ.get("MIRAGE_ALLOWED_HOSTS", "")
+        for tok in extra_env.split(","):
+            if tok.strip():
+                allowed.add(tok.strip().lower())
+        return allowed
+
+    @staticmethod
+    def _extract_host_only(host_header: str) -> str:
+        h = host_header.strip().lower()
+        if not h:
+            return ""
+        if h.startswith("["):
+            end_b = h.find("]")
+            return h[: end_b + 1] if end_b != -1 else h
+        return h.split(":", 1)[0]
+
+    def _verify_request_host_and_origin(self, *, is_mutating: bool) -> bool:
+        """G-19: Guard localhost HTTP server against DNS-rebinding & cross-origin browser CSRF."""
+        allowed = self._allowed_hostnames()
+        if "*" in allowed:
+            return True
+        raw_host = self.headers.get("Host", "").strip()
+        if raw_host:
+            host_only = self._extract_host_only(raw_host)
+            if host_only and host_only not in allowed:
+                self.respond_json(
+                    {"error": "Forbidden Host header (DNS-rebinding protection)."},
+                    status=HTTPStatus.FORBIDDEN,
+                )
+                return False
+        if is_mutating:
+            sec_site = self.headers.get("Sec-Fetch-Site", "").strip().lower()
+            if sec_site == "cross-site":
+                self.respond_json(
+                    {"error": "Cross-site state-mutating request rejected (CSRF protection)."},
+                    status=HTTPStatus.FORBIDDEN,
+                )
+                return False
+            origin = self.headers.get("Origin", "").strip()
+            if origin and origin.lower() != "null":
+                parsed_o = urlparse(origin)
+                o_host = self._extract_host_only(parsed_o.netloc)
+                if not o_host or o_host not in allowed:
+                    self.respond_json(
+                        {"error": "Cross-origin state-mutating request rejected (CSRF protection)."},
+                        status=HTTPStatus.FORBIDDEN,
+                    )
+                    return False
+        return True
 
     def log_message(self, format: str, *args) -> None:  # noqa: A002
         if os.environ.get("MIRAGE_QUIET") == "1":
@@ -491,6 +636,8 @@ class MiRAGEHandler(BaseHTTPRequestHandler):
         super().end_headers()
 
     def do_GET(self) -> None:  # noqa: N802
+        if not self._verify_request_host_and_origin(is_mutating=False):
+            return
         parsed = urlparse(self.path)
         path = parsed.path
         if path == "/api/health":
@@ -511,6 +658,8 @@ class MiRAGEHandler(BaseHTTPRequestHandler):
         self.serve_static(path)
 
     def do_POST(self) -> None:  # noqa: N802
+        if not self._verify_request_host_and_origin(is_mutating=True):
+            return
         parsed = urlparse(self.path)
         cleanup_stale_result_dirs()
         if parsed.path == "/api/jobs/submit":
@@ -529,9 +678,69 @@ class MiRAGEHandler(BaseHTTPRequestHandler):
             "/api/options/stoichiometry-sensitivity",
             "/api/options/mediation-verification",
             "/api/options/protocol-card",
+            "/api/options/diff-rewire",
         }:
             self.respond_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
             return
+
+        # G-19: Read/stream request bodies BEFORE acquiring `ANALYSIS_SEMAPHORE` so Slowloris uploads never starve solver slots!
+        if parsed.path == "/api/stage-baseline-rna":
+            up_ok = UPLOAD_SEMAPHORE.acquire(timeout=SYNC_QUEUE_TIMEOUT_SEC)
+            if not up_ok:
+                self.respond_json({"error": "Upload queue is full. Please retry shortly."}, status=HTTPStatus.TOO_MANY_REQUESTS)
+                return
+            try:
+                result = self.stage_baseline_rna()
+            except RequestEntityTooLarge as exc:
+                self.respond_json({"error": str(exc)}, status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+                return
+            except ValueError as exc:
+                self.respond_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+                return
+            except Exception as exc:  # pragma: no cover
+                self.log_error("Unhandled upload error: %s", exc)
+                self.respond_json({"error": "Internal server error."}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+            finally:
+                UPLOAD_SEMAPHORE.release()
+            self.respond_json(result)
+            return
+
+        payload: dict[str, Any] | None = None
+        if parsed.path != "/api/analyze-upload":
+            try:
+                payload = self.read_json_body()
+            except RequestEntityTooLarge as exc:
+                self.respond_json({"error": str(exc)}, status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+                return
+            except ValueError as exc:
+                self.respond_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+                return
+
+        if parsed.path == "/api/analyze-upload":
+            try:
+                result = self.run_uploaded_analysis(acquire_analysis_semaphore=True)
+            except RequestEntityTooLarge as exc:
+                self.respond_json({"error": str(exc)}, status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+                return
+            except RuntimeError as exc:
+                if "queue is full" in str(exc):
+                    self.respond_json({"error": str(exc)}, status=HTTPStatus.TOO_MANY_REQUESTS)
+                    return
+                self.log_error("Unhandled upload runtime error: %s", exc)
+                self.respond_json({"error": "Internal server error."}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+            except ValueError as exc:
+                self.respond_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+                return
+            except Exception as exc:  # pragma: no cover
+                self.log_error("Unhandled request error: %s", exc)
+                self.respond_json({"error": "Internal server error."}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+            self.respond_json(result)
+            return
+
+        assert payload is not None
         acquired = ANALYSIS_SEMAPHORE.acquire(timeout=SYNC_QUEUE_TIMEOUT_SEC)
         if not acquired:
             self.respond_json(
@@ -541,39 +750,33 @@ class MiRAGEHandler(BaseHTTPRequestHandler):
             return
         try:
             try:
-                if parsed.path == "/api/stage-baseline-rna":
-                    result = self.stage_baseline_rna()
-                elif parsed.path == "/api/analyze-upload":
-                    result = self.run_uploaded_analysis()
+                if parsed.path == "/api/analyze":
+                    staged_path, staged_label = self.pop_staged_baseline(payload.get("baselineRnaToken"))
+                    try:
+                        result = run_analysis(
+                            db_path(),
+                            payload,
+                            results_dir(),
+                            transient_baseline_path=staged_path,
+                            transient_baseline_label=staged_label,
+                        )
+                    finally:
+                        if staged_path is not None:
+                            staged_path.unlink(missing_ok=True)
+                elif parsed.path == "/api/options/reverse-mirage":
+                    staged_obs, staged_obs_label = self.pop_staged_baseline(payload.get("observedRnaToken"))
+                    try:
+                        if staged_obs is not None:
+                            raw_b = staged_obs.read_bytes()
+                            payload = dict(payload)
+                            payload["observedRnaBase64"] = __import__("base64").b64encode(raw_b).decode("ascii")
+                            payload["observedRnaFileName"] = staged_obs_label or "observed_rnaseq.csv"
+                        result = run_option_reverse_mirage(db_path(), payload, results_dir())
+                    finally:
+                        if staged_obs is not None:
+                            staged_obs.unlink(missing_ok=True)
                 else:
-                    payload = self.read_json_body()
-                    if parsed.path == "/api/analyze":
-                        staged_path, staged_label = self.pop_staged_baseline(payload.get("baselineRnaToken"))
-                        try:
-                            result = run_analysis(
-                                db_path(),
-                                payload,
-                                results_dir(),
-                                transient_baseline_path=staged_path,
-                                transient_baseline_label=staged_label,
-                            )
-                        finally:
-                            if staged_path is not None:
-                                staged_path.unlink(missing_ok=True)
-                    elif parsed.path == "/api/options/reverse-mirage":
-                        staged_obs, staged_obs_label = self.pop_staged_baseline(payload.get("observedRnaToken"))
-                        try:
-                            if staged_obs is not None:
-                                raw_b = staged_obs.read_bytes()
-                                payload = dict(payload)
-                                payload["observedRnaBase64"] = __import__("base64").b64encode(raw_b).decode("ascii")
-                                payload["observedRnaFileName"] = staged_obs_label or "observed_rnaseq.csv"
-                            result = run_option_reverse_mirage(db_path(), payload, results_dir())
-                        finally:
-                            if staged_obs is not None:
-                                staged_obs.unlink(missing_ok=True)
-                    else:
-                        result = _dispatch_sync_endpoint(sync_route, payload, db_path(), results_dir())
+                    result = _dispatch_sync_endpoint(sync_route, payload, db_path(), results_dir())
             except RequestEntityTooLarge as exc:
                 self.respond_json({"error": str(exc)}, status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
                 return
@@ -743,6 +946,8 @@ class MiRAGEHandler(BaseHTTPRequestHandler):
         )
 
     def do_DELETE(self) -> None:  # noqa: N802
+        if not self._verify_request_host_and_origin(is_mutating=True):
+            return
         parsed = urlparse(self.path)
         parts = [unquote(p) for p in parsed.path.split("/") if p]
         if len(parts) != 3 or parts[0] != "api" or parts[1] != "jobs":
@@ -935,7 +1140,7 @@ class MiRAGEHandler(BaseHTTPRequestHandler):
             STAGED_BASELINE_FILES[token] = (temporary_path, file_name, time.monotonic())
         return {"baselineRnaToken": token, "fileName": file_name}
 
-    def run_uploaded_analysis(self) -> dict:
+    def run_uploaded_analysis(self, *, acquire_analysis_semaphore: bool = False) -> dict:
         content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
         if content_type != "application/octet-stream":
             raise ValueError("File upload Content-Type must be application/octet-stream.")
@@ -984,25 +1189,42 @@ class MiRAGEHandler(BaseHTTPRequestHandler):
         temporary_path = Path(temporary_name)
         digest = hashlib.sha256()
         try:
-            remaining = length
-            with os.fdopen(descriptor, "wb") as handle:
-                while remaining:
-                    chunk = self.rfile.read(min(UPLOAD_CHUNK_BYTES, remaining))
-                    if not chunk:
-                        raise ValueError("Uploaded file ended before Content-Length bytes were received.")
-                    handle.write(chunk)
-                    digest.update(chunk)
-                    remaining -= len(chunk)
-            return run_analysis(
-                db_path(),
-                payload,
-                results_dir(),
-                transient_input_path=temporary_path,
-                transient_source_label=file_name,
-                input_digest=digest.hexdigest(),
-                transient_baseline_path=staged_baseline_path,
-                transient_baseline_label=staged_baseline_label,
-            )
+            up_ok = UPLOAD_SEMAPHORE.acquire(timeout=SYNC_QUEUE_TIMEOUT_SEC)
+            if not up_ok:
+                os.close(descriptor)
+                raise RuntimeError("Upload worker queue is full. Please retry shortly.")
+            try:
+                remaining = length
+                with os.fdopen(descriptor, "wb") as handle:
+                    while remaining:
+                        chunk = self.rfile.read(min(UPLOAD_CHUNK_BYTES, remaining))
+                        if not chunk:
+                            raise ValueError("Uploaded file ended before Content-Length bytes were received.")
+                        handle.write(chunk)
+                        digest.update(chunk)
+                        remaining -= len(chunk)
+            finally:
+                UPLOAD_SEMAPHORE.release()
+
+            sem_acq = False
+            if acquire_analysis_semaphore:
+                sem_acq = ANALYSIS_SEMAPHORE.acquire(timeout=SYNC_QUEUE_TIMEOUT_SEC)
+                if not sem_acq:
+                    raise RuntimeError("Server worker queue is full. Use /api/jobs/submit or retry shortly.")
+            try:
+                return run_analysis(
+                    db_path(),
+                    payload,
+                    results_dir(),
+                    transient_input_path=temporary_path,
+                    transient_source_label=file_name,
+                    input_digest=digest.hexdigest(),
+                    transient_baseline_path=staged_baseline_path,
+                    transient_baseline_label=staged_baseline_label,
+                )
+            finally:
+                if sem_acq:
+                    ANALYSIS_SEMAPHORE.release()
         finally:
             temporary_path.unlink(missing_ok=True)
             if staged_baseline_path is not None:
@@ -1227,8 +1449,11 @@ class MiRAGEHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(file_size))
         self.end_headers()
-        with target.open("rb") as fh:
-            shutil.copyfileobj(fh, self.wfile, length=DOWNLOAD_STREAM_CHUNK_BYTES)
+        try:
+            with target.open("rb") as fh:
+                shutil.copyfileobj(fh, self.wfile, length=DOWNLOAD_STREAM_CHUNK_BYTES)
+        except (BrokenPipeError, ConnectionResetError):
+            return
 
     def serve_static(self, path: str) -> None:
         if path in {"", "/"}:
@@ -1252,18 +1477,24 @@ class MiRAGEHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache" if requested.endswith((".html", ".js", ".css")) else "public, max-age=3600")
         self.send_header("Content-Length", str(file_size))
         self.end_headers()
-        with target.open("rb") as fh:
-            shutil.copyfileobj(fh, self.wfile, length=DOWNLOAD_STREAM_CHUNK_BYTES)
+        try:
+            with target.open("rb") as fh:
+                shutil.copyfileobj(fh, self.wfile, length=DOWNLOAD_STREAM_CHUNK_BYTES)
+        except (BrokenPipeError, ConnectionResetError):
+            return
 
     def respond_json(self, payload: dict, status: int = HTTPStatus.OK) -> None:
         status_code, body, content_type = json_bytes(payload, int(status))
-        self.send_response(status_code)
-        self.send_security_headers()
-        self.send_header("Content-Type", content_type)
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(status_code)
+            self.send_security_headers()
+            self.send_header("Content-Type", content_type)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            return
 
     def send_security_headers(self) -> None:
         if getattr(self, "_security_headers_sent", False):
@@ -1273,24 +1504,50 @@ class MiRAGEHandler(BaseHTTPRequestHandler):
         self._security_headers_sent = True
 
 
-def parse_args() -> argparse.Namespace:
+class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    """G-19: ThreadingHTTPServer bounded by a fixed ThreadPoolExecutor to prevent unbounded thread exhaustion."""
+
+    def __init__(self, server_address: tuple[str, int], RequestHandlerClass: Any, max_workers: int = MAX_HTTP_WORKER_THREADS) -> None:
+        super().__init__(server_address, RequestHandlerClass)
+        self._http_pool = ThreadPoolExecutor(max_workers=max(4, int(max_workers)), thread_name_prefix="mirage-http")
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        self._http_pool.submit(self.process_request_thread, request, client_address)
+
+    def server_close(self) -> None:
+        try:
+            self._http_pool.shutdown(wait=False, cancel_futures=True)
+        finally:
+            super().server_close()
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run the MiRAGE web server.")
     parser.add_argument("--host", default=os.environ.get("MIRAGE_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.environ.get("MIRAGE_PORT", "8080")))
-    return parser.parse_args()
+    parser.add_argument("--db", type=Path, default=None, help="Optional path to reference.sqlite")
+    parser.add_argument("--results", type=Path, default=None, help="Optional writable results directory")
+    return parser.parse_args(argv)
 
 
-def main() -> None:
-    args = parse_args()
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    if args.db is not None:
+        os.environ["MIRAGE_DB"] = str(args.db.expanduser().resolve())
+    if args.results is not None:
+        os.environ["MIRAGE_RESULTS"] = str(args.results.expanduser().resolve())
     results_dir().mkdir(parents=True, exist_ok=True)
     cleanup_stale_result_dirs(force=True)
-    server = ThreadingHTTPServer((args.host, args.port), MiRAGEHandler)
-    print(f"Serving MiRAGE at http://{args.host}:{args.port}")
+    server = BoundedThreadingHTTPServer((args.host, args.port), MiRAGEHandler)
+    print(f"Serving MiRAGE v{MODEL_VERSION} at http://{args.host}:{args.port}")
     print(f"Using database: {db_path()}")
+    print(f"Using results dir: {results_dir()}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nServer stopped.")
+    finally:
+        server.server_close()
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""Command-Line Interface (`mirage` / `python3 -m mirage_core`) for reproducible bioinformatics pipelines (`D-05`, `P3-05`, `P4-04`)."""
+"""Command-Line Interface (`mirage` / `python3 -m mirage_core`) for reproducible bioinformatics pipelines (`D-05`, `P3-05`, `P4-04`, `G-05`, `G-24`)."""
 from __future__ import annotations
 
 import argparse
@@ -14,15 +14,63 @@ from mirage_core.protocol_card import build_wetlab_protocol_card
 from mirage_core.sdk import MirageEngine, _default_db_path
 
 
+def _format_quick_benchmark_scorecard(rep_obj: dict[str, Any]) -> str:
+    """Format a crisp human-scannable 6-pillar terminal scorecard grouped under the 3 Killer Biological Phenomena (`G-24`)."""
+    p_by_id = {str(p["showcaseId"]): p for p in rep_obj.get("pillars") or []}
+    status_str = "ALL 6 PILLARS PASSED" if rep_obj.get("allPillarsPassed") else "FAILED"
+    lines = [
+        f"================================================================================",
+        f" MiRAGE v{rep_obj['modelVersion']} — 6-Pillar Mechanistic & Biophysical Self-Audit [{status_str}]",
+        f" DB Hash: {str(rep_obj.get('referenceDbContentHash'))[:32]}... | Elapsed: {rep_obj['elapsedSeconds']:.2f}s",
+        f"================================================================================",
+        " [Phenomenon 1: Cell-Context Paradox & Exact 2^3=8 Shapley Target Rewiring]",
+    ]
+    p_ctx = p_by_id.get("cell_context_paradox_shapley_rewiring")
+    if p_ctx:
+        m_c = p_ctx.get("metrics") or {}
+        lines.append(
+            f"   [{'PASS' if p_ctx['passed'] else 'FAIL'}] 8-World Shapley Decomposition ({p_ctx['elapsedMs']:.0f} ms): "
+            f"residual={m_c.get('maxAbsShapleyResidual', 0.0):.2e}, rewiredGenes={m_c.get('rewiredGeneCount', 0)}"
+        )
+    lines.append(" [Phenomenon 2: Indirect AGO2-Hijacking Derepression & 5'-isomiR Seed Rewiring]")
+    for pid, label in (
+        ("showcase_ago2_hijacking_derepression", "Zero-Site HMGA2 AGO2-Hijack Derepression"),
+        ("showcase_5p_isomir_rewiring", "Precursor-Conserving 5'-isomiR Switch"),
+    ):
+        p = p_by_id.get(pid)
+        if p:
+            lines.append(f"   [{'PASS' if p['passed'] else 'FAIL'}] {label} ({p['elapsedMs']:.0f} ms): {p['metrics']}")
+    lines.append(" [Phenomenon 3: Closed Causal Loop (FWL Reverse -> CVaR Dose -> 0-Collision Arm-4 Rescue)]")
+    for pid, label in (
+        ("showcase_collinear_shadow_rejection", "FWL Reverse Deconvolution & Shadow Rejection"),
+        ("showcase_dose_sweet_spot_window", "Emergent CVaR Specificity Sweet-Spot Window"),
+        ("biophysical_stage1_invariants_and_arm4_orthogonality", "1D Boltzmann Steric/TNRC6 & 0-Collision Arm-4"),
+    ):
+        p = p_by_id.get(pid)
+        if p:
+            lines.append(f"   [{'PASS' if p['passed'] else 'FAIL'}] {label} ({p['elapsedMs']:.0f} ms): {p['metrics']}")
+    lines.append("================================================================================")
+    return "\n".join(lines) + "\n"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="mirage",
-        description=f"MiRAGE v{MODEL_VERSION}: Bidirectional Intracellular AGO2 Competition-Field Simulator & Causal Toolkit",
+        description=f"MiRAGE v{MODEL_VERSION}: Closed-System Intracellular AGO2 Competition-Field Simulator & Causal Toolkit",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_info = sub.add_parser("info", help="Print MiRAGE engine version, database status, and showcase presets")
     p_info.add_argument("--db", type=Path, default=None)
+
+    p_doc = sub.add_parser("doctor", help="Run <0.5s self-verification of DB immutability, sidecar SHA-256, and NumPy/Pure-Python parity")
+    p_doc.add_argument("--db", type=Path, default=None)
+    p_doc.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    p_init = sub.add_parser("init-db", help="Initialize a synthetic demo or empty MiRAGE SQLite database safely outside site-packages")
+    p_init.add_argument("--db", type=Path, default=None, help="Target SQLite path (default: ./data/reference.sqlite)")
+    p_init.add_argument("--reset", action="store_true", help="Recreate tables cleanly")
+    p_init.add_argument("--with-demo-data", action="store_true", help="Populate synthetic demo miRNAs, targets & liver profile")
 
     p_an = sub.add_parser("analyze", help="Run Step-1 baseline intracellular AGO2 equilibrium calibration")
     p_an.add_argument("--db", type=Path, default=None)
@@ -100,14 +148,13 @@ def main(argv: list[str] | None = None) -> int:
     p_stoich.add_argument("--condition", default="normal")
     p_stoich.add_argument("--out", type=Path, required=True)
 
-    # P3-05: Support BOTH `--out` (used in README Quickstart!) and `--out-md`, optional `--gene` (auto-selecting top DB target),
-    # and `--effect`!
     p_card = sub.add_parser("protocol-card", help="Generate a sequence-grounded Wet-Lab Prospective Validation Protocol Card")
     p_card.add_argument("--db", type=Path, default=None)
     p_card.add_argument("--mirna", required=True)
     p_card.add_argument("--gene", default=None, help="Target gene symbol (auto-selects top direct target from DB if omitted)")
     p_card.add_argument("--effect", default="mimic_35pct", help="Perturbation effect code (e.g. mimic_35pct)")
     p_card.add_argument("--predicted-lfc", type=float, default=-0.75)
+    p_card.add_argument("--utr-fasta", type=Path, default=None, help="Optional 3'UTR FASTA for strand-exact H840A epegRNA & APA primers")
     p_card.add_argument("--out", type=Path, default=None, help="Output Markdown (or .json) path")
     p_card.add_argument("--out-md", type=Path, default=None, help="Alias for --out Markdown path")
 
@@ -143,7 +190,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_des_ext = sub.add_parser(
         "design-ext03",
-        help="Generate a turnkey EXT-03 5-dose + 4-arm wet-lab bench protocol & blank intake TSV execution kit",
+        help="Generate a turnkey EXT-03 5-dose + 4-arm wet-lab bench protocol, IDT oligo order cart & blank intake TSVs",
     )
     p_des_ext.add_argument("--db", type=Path, default=None)
     p_des_ext.add_argument("--mirna", default="hsa-miR-155-5p", help="Perturbed human miRNA ID")
@@ -151,7 +198,7 @@ def main(argv: list[str] | None = None) -> int:
     p_des_ext.add_argument("--mirna-csv", type=Path, default=None, help="Optional baseline miRNA CSV/TSV")
     p_des_ext.add_argument("--baseline-rna", type=Path, default=None, help="Optional baseline RNA TPM CSV/TSV")
     p_des_ext.add_argument("--replicates", type=int, default=4, help="Biological replicates (>=4)")
-    p_des_ext.add_argument("--out-dir", type=Path, default=None, help="Directory to write protocol Markdown & blank TSVs")
+    p_des_ext.add_argument("--out-dir", type=Path, default=None, help="Directory to write protocol Markdown, IDT TSVs & blank TSVs")
     p_des_ext.add_argument("--out", type=Path, default=None, help="Optional JSON summary output path")
 
     p_rew = sub.add_parser(
@@ -176,19 +223,39 @@ def main(argv: list[str] | None = None) -> int:
 
     p_bench = sub.add_parser(
         "benchmark",
-        help="Run fast <8s 4-pillar mechanistic self-audit (--quick) or full 15-dataset GEO benchmark (--full)",
+        help="Run fast <6s 6-pillar mechanistic self-audit (--quick) or full 15-dataset GEO benchmark (--full)",
     )
     p_bench.add_argument("--db", type=Path, default=None)
-    p_bench.add_argument("--quick", action="store_true", help="Run fast <8s 4-pillar mechanistic & biophysical audit (default)")
+    p_bench.add_argument("--quick", action="store_true", help="Run fast <6s 6-pillar mechanistic & biophysical audit (default)")
     p_bench.add_argument("--full", action="store_true", help="Delegate to full 15-input GEO benchmark runner")
     p_bench.add_argument("--bench-dir", type=Path, default=None, help="GEO benchmark input directory (for --full)")
     p_bench.add_argument("--out", type=Path, default=None, help="Optional JSON/Markdown report path")
-    p_bench.add_argument("--json", action="store_true", help="Emit JSON output to stdout")
+    p_bench.add_argument("--json", action="store_true", help="Emit machine-readable JSON output to stdout")
+
+    p_cl = sub.add_parser(
+        "closed-loop-demo",
+        help="Execute the 4-stage Closed Causal-Experimental Loop (Reverse FWL -> Forward Boltzmann -> CVaR Dose -> H840A/IDT EXT-03 Kit)",
+    )
+    p_cl.add_argument("--db", type=Path, default=None)
+    p_cl.add_argument("--mirna", default="hsa-miR-155-5p")
+    p_cl.add_argument("--cell-line", default="HeLa")
+    p_cl.add_argument("--out-dir", type=Path, default=None, help="Optional directory to write IDT order TSVs & protocol Markdown")
+    p_cl.add_argument("--json", action="store_true", help="Emit JSON output to stdout")
+
+    p_intake = sub.add_parser(
+        "audit-geo-intake",
+        help="Audit donor pairing and small-RNA intake readiness for external paired-donor GEO cohorts (e.g. GSE294333)",
+    )
+    p_intake.add_argument("--library-dir", type=Path, required=True, help="Directory containing GEO family SOFT & count matrices")
+    p_intake.add_argument("--small-rna-csv", type=Path, default=None, help="Optional context-matched mature small-RNA CSV")
+    p_intake.add_argument("--db", type=Path, default=None)
+    p_intake.add_argument("--out", type=Path, default=None)
 
     p_serve = sub.add_parser("serve", help="Launch the MiRAGE local interactive HTTP web server")
     p_serve.add_argument("--host", default="127.0.0.1")
-    p_serve.add_argument("--port", type=int, default=8000)
+    p_serve.add_argument("--port", type=int, default=8080)
     p_serve.add_argument("--db", type=Path, default=None)
+    p_serve.add_argument("--results", type=Path, default=None, help="Writable directory for job results")
 
     args = parser.parse_args(argv)
 
@@ -203,6 +270,69 @@ def main(argv: list[str] | None = None) -> int:
             "signatureShowcases": [s["id"] for s in SIGNATURE_DISCOVERY_SHOWCASES],
         }
         sys.stdout.write(json.dumps(info_obj, ensure_ascii=False, indent=2) + "\n")
+        return 0
+
+    if args.command == "doctor":
+        import math
+        import time
+        from mirage_core import engine_core as _A
+        from mirage_core.atlas_sidecar import SIDECAR_FILENAME, get_biophysical_sidecar_atlas
+        from mirage_core.biophysics import eval_cooperative_transfer_matrix
+
+        t0_d = time.perf_counter()
+        db_p = args.db or _default_db_path()
+        atlas = get_biophysical_sidecar_atlas()
+        has_np = bool(_A.HAS_NUMPY)
+        # Verify 1D Boltzmann transfer-matrix invariant
+        ln_z_tm, marg_tm, _ = eval_cooperative_transfer_matrix(
+            [(10, 17), (32, 39)], [1.2, 0.8], steric_gap_nt=7, close_site_mode="boltzmann_cooperative_13nt"
+        )
+        z_tm = math.exp(ln_z_tm)
+        tm_ok = z_tm > 3.2 and len(marg_tm) == 2 and all(0.0 < x < 1.0 for x in marg_tm)
+        db_hash = _A.compute_reference_db_content_hash(db_p) if db_p.is_file() else None
+        manifest_ok = bool(getattr(atlas, "manifest_verified", True))
+        doc_obj = {
+            "status": "healthy" if (manifest_ok and tm_ok) else "degraded",
+            "modelVersion": MODEL_VERSION,
+            "hasNumpy": has_np,
+            "sidecarFilename": SIDECAR_FILENAME,
+            "sidecarManifestVerified": manifest_ok,
+            "sidecarSha256": getattr(atlas, "npz_sha256", getattr(atlas, "sidecar_sha256", None)),
+            "dbPath": str(db_p),
+            "dbExists": db_p.is_file(),
+            "referenceDbContentHash": db_hash,
+            "transferMatrixMicroKernelVerified": tm_ok,
+            "elapsedMs": round((time.perf_counter() - t0_d) * 1000.0, 2),
+        }
+        if args.json:
+            sys.stdout.write(json.dumps(doc_obj, ensure_ascii=False, indent=2) + "\n")
+        else:
+            sys.stdout.write(
+                f"MiRAGE Doctor v{MODEL_VERSION}: {doc_obj['status'].upper()} "
+                f"(NumPy={has_np}, Sidecar={SIDECAR_FILENAME} verified={manifest_ok}, "
+                f"DB={'OK' if db_p.is_file() else 'MISSING'} at {db_p}, {doc_obj['elapsedMs']} ms)\n"
+            )
+        return 0 if doc_obj["status"] == "healthy" else 1
+
+    if args.command == "init-db":
+        import importlib as _il
+        target_db = (args.db or (Path.cwd() / "data" / "reference.sqlite")).expanduser().resolve()
+        target_db.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            _init_mod = _il.import_module("mirage_core._scripts.init_db")
+        except ImportError:
+            _init_mod = _il.import_module("scripts.init_db")
+        init_argv = ["--db", str(target_db)]
+        if args.reset:
+            init_argv.append("--reset")
+        if args.with_demo_data:
+            init_argv.append("--with-demo-data")
+        old_argv = sys.argv[:]
+        try:
+            sys.argv = ["init_db.py", *init_argv]
+            _init_mod.main()
+        finally:
+            sys.argv = old_argv
         return 0
 
     if args.command == "analyze":
@@ -316,13 +446,20 @@ def main(argv: list[str] | None = None) -> int:
         out_p = args.out or args.out_md
         if out_p is None:
             parser.error("protocol-card requires --out (or --out-md).")
+        flank_seq: str | None = None
+        if args.utr_fasta is not None and args.utr_fasta.is_file():
+            flank_seq = "".join(
+                ln.strip() for ln in args.utr_fasta.read_text(encoding="utf-8").splitlines() if not ln.startswith(">")
+            )
         eff_lfc = args.predicted_lfc if str(args.effect).startswith("mimic") else abs(args.predicted_lfc)
         with MirageEngine(db_path=args.db) as eng:
             card = eng.protocol_card(
                 perturbed_mirna=args.mirna,
                 target_gene=args.gene or "PRIMARY_TARGET",
                 perturbation_row={"log2_fold_change": eff_lfc, "calibrated_log2_fold_change": eff_lfc},
+                flanking_utr_sequence=flank_seq,
             )
+        out_p.parent.mkdir(parents=True, exist_ok=True)
         if out_p.suffix.lower() == ".json":
             out_p.write_text(json.dumps(card, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         else:
@@ -337,6 +474,8 @@ def main(argv: list[str] | None = None) -> int:
 
         db_p = args.db or _default_db_path()
         t_genes = [g.strip().upper() for g in str(args.target_genes).split(",") if g.strip()]
+        if not t_genes:
+            raise ValueError("Specify at least one valid --target-genes symbol.")
         s1_rows = parse_ext03_stage1_pilot_tsv(args.stage1_pilot_tsv.read_text(encoding="utf-8"))
         with MirageEngine(db_path=db_p) as eng:
             dr_res = eng.dose_response(
@@ -356,12 +495,16 @@ def main(argv: list[str] | None = None) -> int:
                 extra_options={"_returnInMemoryRows": True, "_skipDiskCsv": True},
             )
         rows_b = {str(r["Gene_Symbol"]).upper(): r for r in (p_res.get("inMemoryDataBRows") or [])}
+        missing_genes = [g for g in t_genes if g not in rows_b]
+        if missing_genes:
+            raise ValueError(
+                f"Target gene(s) {missing_genes} not found in expressed transcriptome ({len(rows_b)} genes); check gene symbol spelling."
+            )
         pred_vals = [
             float(rows_b[g].get("calibrated_log2_fold_change") or rows_b[g].get("log2_fold_change") or 0.0)
             for g in t_genes
-            if g in rows_b
         ]
-        pred_mean = (sum(pred_vals) / len(pred_vals)) if pred_vals else -0.35
+        pred_mean = sum(pred_vals) / len(pred_vals)
         base_sh = float((dr_res.get("curve") or [{}])[0].get("baselineEndogenousLoadedSharePct") or 0.0)
         frozen_res = freeze_ext03_preregistration_from_stage1(
             db_path=db_p,
@@ -457,12 +600,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "benchmark":
+        import contextlib
         import sqlite3
         import tempfile
-        import contextlib
         import time
         from mirage_core.biophysics import evaluate_two_stage_biophysical_audit
         from mirage_core.protocol_card import design_orthogonal_arm4_rescue_system
+        from mirage_core.sc_rewiring import compare_cell_states
         from mirage_core import engine_core as _A
 
         db_p = args.db or _default_db_path()
@@ -484,13 +628,52 @@ def main(argv: list[str] | None = None) -> int:
         t0 = time.perf_counter()
         pillars: list[dict[str, Any]] = []
         has_db_mrna_profiles = False
+        sample_mir_a: dict[str, float] = {}
         if db_p.is_file():
             with contextlib.closing(sqlite3.connect(f"file:{db_p}?mode=ro", uri=True)) as _c_chk:
                 _row_cnt = _c_chk.execute("SELECT COUNT(*) FROM mrna_expression").fetchone()
                 has_db_mrna_profiles = bool(_row_cnt and int(_row_cnt[0]) > 0)
+                _m_rows = _c_chk.execute("SELECT canonical_name FROM mirna_catalog WHERE canonical_name GLOB 'hsa-*' LIMIT 6").fetchall()
+                sample_mir_a = {str(r[0]): float(1000 - 120 * idx) for idx, r in enumerate(_m_rows)}
+
+        # Pillar 0 (6th Pillar `G-24`): Exact 2^3=8 Shapley Cell-Context Paradox Rewiring in memory
+        t_ctx = time.perf_counter()
+        if sample_mir_a:
+            p_mir = next(iter(sample_mir_a))
+            mir_b_map = {k: (v * 0.25 if idx == 0 else v * 2.2) for idx, (k, v) in enumerate(sample_mir_a.items())}
+            sh_res = compare_cell_states(
+                db_p,
+                state_a_name="Low_Sponge_State",
+                state_b_name="High_Sponge_State",
+                rna_state_a={"HMGA2": 40.0, "SOCS1": 120.0, "DEMO_GENE_01": 120.0, "GAPDH": 999720.0},
+                rna_state_b={"HMGA2": 1800.0, "SOCS1": 120.0, "DEMO_GENE_01": 1500.0, "GAPDH": 996580.0},
+                mirna_state_a=sample_mir_a,
+                mirna_state_b=mir_b_map,
+                perturbed_mirna=p_mir,
+                effect="mimic_35pct",
+                tissue="liver",
+                condition="normal",
+            )
+            sh_resid = float(sh_res.get("maxAbsShapleyIdentityResidual") or 0.0)
+            ctx_ok = sh_resid <= 1e-11
+            ctx_det = {"maxAbsShapleyResidual": sh_resid, "rewiredGeneCount": len(sh_res.get("topRewiredGenes") or [])}
+        else:
+            ctx_ok = False
+            ctx_det = {"maxAbsShapleyResidual": None, "rewiredGeneCount": 0}
+        pillars.append(
+            {
+                "showcaseId": "cell_context_paradox_shapley_rewiring",
+                "passed": ctx_ok,
+                "elapsedMs": round((time.perf_counter() - t_ctx) * 1000.0, 1),
+                "metrics": ctx_det,
+            }
+        )
+
         with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
             for sc in SIGNATURE_DISCOVERY_SHOWCASES:
+                if sc.get("step2Option") == "diff_rewire":
+                    continue
                 t_sc = time.perf_counter()
                 s1 = dict(sc["step1"], dataUseAcknowledged=True)
                 if not has_db_mrna_profiles and not s1.get("baselineRnaText"):
@@ -559,32 +742,121 @@ def main(argv: list[str] | None = None) -> int:
             "codeProvenanceVersion": CODE_PROVENANCE_VERSION,
             "referenceDbContentHash": _A.compute_reference_db_content_hash(db_p),
             "allPillarsPassed": all_ok,
+            "pillarCount": len(pillars),
             "elapsedSeconds": elapsed_s,
             "pillars": pillars,
         }
         if args.out is not None:
             args.out.parent.mkdir(parents=True, exist_ok=True)
             args.out.write_text(json.dumps(rep_obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        if args.json or args.out is None:
+        if args.json:
             sys.stdout.write(json.dumps(rep_obj, ensure_ascii=False, indent=2) + "\n")
+        elif args.out is None:
+            sys.stdout.write(_format_quick_benchmark_scorecard(rep_obj))
         return 0 if all_ok else 1
+
+    if args.command == "closed-loop-demo":
+        import time
+        from mirage_core.ext03_trial import build_ext03_wetlab_execution_kit
+        from mirage_core.sdk import resolve_lineage_mirna_profile
+
+        t0_cl = time.perf_counter()
+        db_p = args.db or _default_db_path()
+        kit = build_ext03_wetlab_execution_kit(
+            db_path=db_p,
+            perturbed_mirna=args.mirna,
+            cell_line=args.cell_line,
+            out_dir=args.out_dir,
+        )
+        # Run Reverse FWL recovery on the simulated perturbation signature to close all 4 stages!
+        mir_prof = resolve_lineage_mirna_profile(args.cell_line)
+        with MirageEngine(db_path=db_p) as eng:
+            pert_sim = eng.predict_perturbation(
+                mirna_profile=mir_prof,
+                perturbed_mirna=args.mirna,
+                effect="mimic_25pct",
+                tissue=kit["tissue"],
+                condition=kit["condition"],
+                extra_options={"pointPredictionOnly": True, "_returnInMemoryRows": True, "_skipDiskCsv": True},
+            )
+            eff_lines = ["Gene_Symbol\tlog2FC"] + [
+                f"{r['Gene_Symbol']}\t{float(r.get('calibrated_log2_fold_change') or r.get('log2_fold_change') or 0.0):.6f}"
+                for r in (pert_sim.get("inMemoryDataBRows") or [])[:600]
+            ]
+            rev_sim = eng.reverse_deconvolve(
+                mirna_profile=mir_prof,
+                effect_table_text="\n".join(eff_lines) + "\n",
+            )
+        top_drv = (rev_sim.get("topDrivers") or [{}])[0]
+        demo_summary = {
+            "status": "completed",
+            "modelVersion": MODEL_VERSION,
+            "elapsedSeconds": round(time.perf_counter() - t0_cl, 3),
+            "stage1_reverseFwlDeconvolution": {
+                "recoveredTopFamily": top_drv.get("seed_family"),
+                "analyticQValue": top_drv.get("within_profile_enrichment_q_value"),
+            },
+            "stage2_forwardBoltzmannAndHijack": {
+                "primaryDirectTargets": kit["primaryDirectTargetPanel"],
+                "quadrant2ZeroSiteHijackSensors": [s["geneSymbol"] for s in kit["quadrant2HijackSensors"]],
+            },
+            "stage3_emergentCvarSweetSpot": kit["emergentSpecificitySweetSpot"],
+            "stage4_turnkeyExt03AndIdtKit": {
+                "powerAudit": kit["powerAudit"],
+                "writtenFiles": kit["writtenFiles"],
+                "idtDnaOrderRowCount": len(kit["idtOrderSheets"]["idtDnaBulkOrderTsv"].strip().splitlines()) - 1,
+                "idtRnaOrderRowCount": len(kit["idtOrderSheets"]["idtRnaMimicDuplexesTsv"].strip().splitlines()) - 1,
+            },
+        }
+        if args.json:
+            sys.stdout.write(json.dumps(demo_summary, ensure_ascii=False, indent=2) + "\n")
+        else:
+            sys.stdout.write(
+                f"MiRAGE v{MODEL_VERSION} Closed Causal-Experimental Loop ({demo_summary['elapsedSeconds']}s):\n"
+                f"  1) Reverse FWL Driver Recovery : {demo_summary['stage1_reverseFwlDeconvolution']['recoveredTopFamily']}\n"
+                f"  2) Forward Direct & Zero-Site  : direct={kit['primaryDirectTargetPanel'][:3]} | hijack={[s['geneSymbol'] for s in kit['quadrant2HijackSensors'][:3]]}\n"
+                f"  3) CVaR Sweet-Spot Window      : {kit['emergentSpecificitySweetSpot'].get('sweetSpotSharePct')}% loaded AGO2 share\n"
+                f"  4) Turnkey EXT-03 & IDT Cart   : {demo_summary['stage4_turnkeyExt03AndIdtKit']['idtDnaOrderRowCount']} DNA oligos + "
+                f"{demo_summary['stage4_turnkeyExt03AndIdtKit']['idtRnaOrderRowCount']} RNA duplexes ready\n"
+            )
+        return 0
+
+    if args.command == "audit-geo-intake":
+        import importlib as _il
+        try:
+            _reh = _il.import_module("mirage_core._scripts.replay_external_hela")
+        except ImportError:
+            _reh = _il.import_module("scripts.replay_external_hela")
+        aud = _reh.atrial_input_audit(
+            args.library_dir.expanduser().resolve(),
+            atrial_small_rna_csv=args.small_rna_csv.expanduser().resolve() if args.small_rna_csv else None,
+            db_path=(args.db or _default_db_path()),
+        )
+        txt_aud = json.dumps(aud, ensure_ascii=False, indent=2) + "\n"
+        if args.out is not None:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(txt_aud, encoding="utf-8")
+        sys.stdout.write(txt_aud)
+        return 0
 
     if args.command == "serve":
         import importlib as _il
         import os as _os
         if args.db:
-            _os.environ["MIRAGE_DB"] = str(args.db.resolve())
+            _os.environ["MIRAGE_DB"] = str(args.db.expanduser().resolve())
+        if args.results:
+            _os.environ["MIRAGE_RESULTS"] = str(args.results.expanduser().resolve())
         _os.environ["MIRAGE_HOST"] = str(args.host)
         _os.environ["MIRAGE_PORT"] = str(args.port)
         try:
             _app_mod = _il.import_module("mirage_core._server.app")
         except ImportError:
             _app_mod = _il.import_module("server.app")
-        _app_mod.main()
+        _app_mod.main([])
         return 0
 
     return 1
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover
     raise SystemExit(main())

@@ -1,0 +1,299 @@
+{
+  "reproducibility_manifest": {
+    "externalEvidenceSchemaVersion": 3,
+    "modelVersion": "1.25.0",
+    "codeProvenanceVersion": "MiRAGE-1.25.0",
+    "analysisStateSchemaVersion": 31,
+    "referenceDbContentHash": "sha256:39c7fc2661f1d31f9c32994beac611d7644768e95ddfce7849f0845314f76a51",
+    "geoBenchmarkInputsSha256": {
+      "GSE140214_smallRNA_counts.txt.gz": "918eb3014d1855b6ad0b38b63ee2835f4522d7e95cbfd0db99fdc076c5b8e992",
+      "GSE310325_HeLa_AQseq_counts.csv.gz": "14a6769a5a0e9a99fd413307841ed2631c85c7422df1c7f9ba58e9079bb17f4f",
+      "GSE303781_miR_counts.csv.gz": "854d9d0c38992a61874ae4e29dd49b5a3f6b911ce7a4da0d248aecc03bce57e0",
+      "GSE140217_batchnorm.txt.gz": "327f446efc7d6d38dd56e2418c0aab5cf016f0e06caa9f86dd05c9d91a1e4656",
+      "GSE259373_raw_counts.txt.gz": "0a848efb2d2fa157866a1410836a9201fb8a2e656d9fb0d8d43bc3494a23d5b1",
+      "GSE259374_smallRNA_counts.txt.gz": "09678da25469956f2062f689b371c2d0d7e6f17c184c625c844ca66c2949da70",
+      "hg19_refFlat.txt.gz": "09ae43f2f5c7aba6133b2bf01716e860ab33183a33598aa95aab7a8db3a30282",
+      "GSE197483_RAW.tar": "b491a21a2f3f1d3792c26ca0a6c6fffdf52c3b1cdf930304dd14eea6df981fd4",
+      "GSE196460_RAW.tar": "963cbfcaf096cc1fa4b2179da173906c8030c69b931f52f74198d2ddd70fff56",
+      "gencode.v29.annotation.gtf.gz": "e77a9568d8783f432a03f5e49d8f52d89e8b0e795382cfcb1d93bbd279b0c2b9",
+      "hsa_mirbase23.1.gff3": "45b2aa4f8306dc6b86831f652acb166567efe9e59c599d1b6f009f15d3424d07"
+    },
+    "calibrationCoefficientProvenance": {
+      "calibrationVersion": "mirage_amplitude_calibration_v1_25_0",
+      "primaryScoringColumn": "calibrated_log2_fold_change",
+      "uncalibratedColumn": "log2_fold_change",
+      "trainingCohortSeries": [
+        "GSE140217_HeLa_acute16",
+        "GSE140218_HEK293FT_acute12"
+      ],
+      "trainingProtocol": "leave_one_perturbation_out_nested_cv_on_acute_28_contrasts",
+      "fixedParameters": {
+        "freeAgo2ActivityScale": 3.0,
+        "degradationGain": 1.84,
+        "indirectDerepressionGain": 2.25
+      },
+      "strictlyHeldOutExternalStudies": [
+        "GSE52530_HeLa_mock",
+        "GSE197483_HEK293T_mock",
+        "GSE196460_HEK293T_ZSWIM8"
+      ],
+      "reuseDisclosureNote": "Global amplitude gains were selected on the GSE140217/GSE140218 acute transfection series via LOO-CV; calibration slopes on GSE140217/GSE140218 reflect within-series LOO fit, whereas GSE52530, GSE197483, and prospective EXT-03 cohorts are strictly out-of-study."
+    },
+    "codeFilesSha256": {
+      "mirage_core/__init__.py": "6f729277017522a8a2d902827c3b3be7f39145e705d858c80658bcf4e1dcd6ab",
+      "mirage_core/__main__.py": "db96bdddbe2a956d7d9cae3c33be2bcfe9306f7f3607ff6ac3b921876a8fa1a0",
+      "mirage_core/_legacy_server_finder.py": "6af5cded984695e129ed281f9cf9a6f5dd21f03b0172004fd300ea9f95eff7bc",
+      "mirage_core/_runtime.py": "d4cb248395b781911061960e738f8fde0fdb34c6e0cbac921296ce06415b4dbe",
+      "mirage_core/ago2_ip_and_funnel.py": "ded71ede9c61e252ac3bea63b4eacb42508ef5e921a1141782ef2315a968feae",
+      "mirage_core/atlas_sidecar.py": "843ba6af228eea8c4b19fbd043de90318950d695b90b1ebaedc1800db729b54c",
+      "mirage_core/bigwig_pure.py": "53a3a4066e8efda86f58353a97146215c41b4bd696b7d917ef6c60fdc0663f53",
+      "mirage_core/biophysics.py": "7273d18f87dcaf93d26ef5c885d0f4399ea882e626080a7c8cda203514ffafd7",
+      "mirage_core/cli.py": "865ee9573058c3d5e87022a3b8cba3c1195ae04fa83c57bd8a789ec37fcd97cc",
+      "mirage_core/coupled_isoform_fast.py": "61688e09a23615fb5a85d5ff7c11f09407cdd55e46e43a96634d933d82d92d5d",
+      "mirage_core/disambiguation.py": "9e0bf412b498319503b2d44358ea4e76986972f860eacea5c8f661ab96f722b0",
+      "mirage_core/dose_nlme.py": "1c560d4fb1552c02dd0ecdf6c5c31849755fada991bdb13adcb8e87fdb77c4fe",
+      "mirage_core/dose_series.py": "063befdca2a85dbba13a45dc00449a7ff6d4e60c87fad63f6b7e62ebfd3a0482",
+      "mirage_core/engine_core.py": "eefa49052978feaeae616c325dff71e3f78022f1ef6c5cc620a390083178c959",
+      "mirage_core/equilibrium.py": "180588c5e61e5fe29673160649dd9eacd347eeb9b17fd06ae1a4147c5783b3e6",
+      "mirage_core/ext03_trial.py": "cb78e563efb6dc3f10c82d5e15c169e1b6515541891c38f1b464566933108905",
+      "mirage_core/io_sqlite.py": "ab92d202c8083b278cf5ead2baaefbcd606d0486d41786224ad7457904160c6f",
+      "mirage_core/isoform_bounds.py": "2a7597af9fd882faa06319d8ef9ef0b2079a47e96c20f118dbbdb5dc91b6c5b9",
+      "mirage_core/isomir_and_stoichiometry.py": "99f5dde3237994f822433ae2965c35e244e06024c33830e010f7d7007bd3766a",
+      "mirage_core/mediation.py": "f137201eb1d7c42567575a0ee534b47be276dc15302d2ec2bfc29d3e81bab78b",
+      "mirage_core/mediation_pathway.py": "1501cf3b0424bc2e898588da3e0c08ae6165cb2220415729a450803be6c86282",
+      "mirage_core/mirna_token_resolver.py": "14f50ed024d22df70528db39ee3bf46f30d6eef22b4e5b9104b886aab414b2fe",
+      "mirage_core/pipeline.py": "f07edc562749c561c43210b0872956e211ba627a01e1b5f3f3438d3c94490a5b",
+      "mirage_core/presets.py": "b05dd9e0f8f1bfe7d5023dd771d08185c6e8f79a4daabd2acf579d1b62fd9fb4",
+      "mirage_core/protocol_card.py": "0c94ded91f2d9bb374190581bed400f5503b4d23a38e21b8a70ebc00ae89497f",
+      "mirage_core/reverse_engine.py": "460a749c1dcece4356854ee1590e0960f3e9c575f91e01c277b876dd84123b84",
+      "mirage_core/reverse_inference.py": "5c5138a088757e3b0d69606f3cdee636ba41da9b5d7e8c184ec9518d72cb3c79",
+      "mirage_core/sc_rewiring.py": "8e7590a9e8a058851cf86fc0e116c5525467c0ff4eb625d4857d203dd57068e1",
+      "mirage_core/sdk.py": "f8dfb6f42d5d6cc061c959465690897ea35407722c35b467cd55b52931656c59",
+      "mirage_core/site_store_csr.py": "c24e0acf5d237699335ad22d08a22468b3760405a7c707e8d35b6e1736538f88",
+      "mirage_core/tf_regulon_curated.py": "ba7a54e0deb7a6982bc1063f203ec12c8bec9922a49a4d556bbda8717dcd4548",
+      "mirage_core/types_and_constants.py": "f1bcf8f29a481eebd7f75d7dbe1a7f7dd55ecb48e84f9afab6dae34b47a1bf81",
+      "server/__init__.py": "3a7e1894c5ac8f5491a00829a9189c3019fc6d7d3c99bb23511ee92d0e06deeb",
+      "server/analysis.py": "43c70a2b2c81e00e52bfcaaea5f55c76478fbab7e1551943a07a0e3350d13874",
+      "server/app.py": "99b171ee3d1e1a910b95ccba8fd61bf5c09f3ff261e46157cddaf59aaed84fd5",
+      "scripts/run_benchmark_evaluation.py": "305ee1aabe9fdd2b56b355c49f41c29076cf8578311a3308e859d7b9a3b93385",
+      "scripts/benchmark_rank_contrast.py": "111829e48b6e2f8077fc05bd36e3b6d547528be31b4c27c849f629c4f47c7ce2",
+      "scripts/build_biophysical_sidecar.py": "980c6eb8b052d75c11705804209075ab8e9174d1b193fed97bdbf91dd5ff342b",
+      "scripts/prepare_geo_hek293t.py": "15ed484a076f55cea5d81a920cf71771667196e79e7b876d9ae362f6c90b2d06",
+      "scripts/replay_geo_libraries.py": "c06f1b44c1dfd3a41d78bf0733bf3b7e03943c2aa15e338176e0dc8a7fd539dc",
+      "scripts/replay_external_hela.py": "cf4f5c1668fe2137ea5246ea87aed58b223c71f2e743ab8d64b4caa922f98396",
+      "scripts/replay_modality_and_chronic.py": "fa9e106bd62154c7d1290548d51bdb389421a29a1d4dc07b8f856810465e3151",
+      "data/sidecars/mirage_biophysical_atlas_v1_25_0.npz": "8eb1f8f1347b43cff083476c14ac2762df431b03f03db4dec23605a3a45305f0"
+    }
+  },
+  "designScope": "EXT-04 orthogonal public-GEO multi-modality and chronic validation lock: (A) post-perturbation measured exposure oracle (GSE140214 real HeLa AGO2-IP & GSE196460 HEK293T post-transfection small-RNA BigWigs), (B) 4N-UMI AQ-seq (GSE310325) vs ligation TruSeq (GSE303781) across 16 HeLa acute contrasts, and (C) chronic precursor CRISPR KO (GSE259373/GSE259374 MIR125B1) + exact C(8,4)=70 demeaned Reverse MiRAGE null calibration.",
+  "armA_measuredExposureOracle": {
+    "gse140214HeLaAgo2Ip": {
+      "studyAccession": "GSE140214",
+      "cohorts": {
+        "AGO2-miR-1": {
+          "targetGuide": "hsa-miR-1-3p",
+          "biologicalReadsTotal": 1253584.0,
+          "annotatedBiologicalPct": 99.9976,
+          "qcExcludedArtifactReads": 17957187.0,
+          "targetGuideLoadedShare": 0.995485,
+          "endogenousLet7EvictionPct": 99.67,
+          "blindMimic35PctMetrics": {
+            "hits_down_at_20": 18.0,
+            "hits_up_at_20": 0.0,
+            "roc_up_all": 0.62676,
+            "ap_down_all": 0.326585,
+            "cal_slope_all": 2.067612,
+            "rmse_all": 0.446811
+          },
+          "measuredAgo2IpMetrics": {
+            "hits_down_at_20": 17.0,
+            "hits_up_at_20": 0.0,
+            "roc_up_all": 0.62494,
+            "ap_down_all": 0.321754,
+            "cal_slope_all": 1.157747,
+            "rmse_all": 0.436184
+          }
+        },
+        "AGO2-miR-155": {
+          "targetGuide": "hsa-miR-155-5p",
+          "biologicalReadsTotal": 275256.0,
+          "annotatedBiologicalPct": 99.996,
+          "qcExcludedArtifactReads": 15597649.0,
+          "targetGuideLoadedShare": 0.977308,
+          "endogenousLet7EvictionPct": 99.74,
+          "blindMimic35PctMetrics": {
+            "hits_down_at_20": 11.0,
+            "hits_up_at_20": 2.0,
+            "roc_up_all": 0.681146,
+            "ap_down_all": 0.147896,
+            "cal_slope_all": 1.035326,
+            "rmse_all": 0.299859
+          },
+          "measuredAgo2IpMetrics": {
+            "hits_down_at_20": 12.0,
+            "hits_up_at_20": 2.0,
+            "roc_up_all": 0.683028,
+            "ap_down_all": 0.14812,
+            "cal_slope_all": 0.722513,
+            "rmse_all": 0.301489
+          }
+        }
+      }
+    },
+    "gse196460MeasuredPostTransfectionExposure": {
+      "studyAccession": "GSE196460_on_GSE197483",
+      "cohorts": {
+        "HEK293T_miR-1": {
+          "targetGuide": "hsa-miR-1-3p",
+          "postTfxSampleIds": [
+            "GSM5884621",
+            "GSM5884622"
+          ],
+          "measuredRawSmallRnaShare": 0.808282,
+          "measuredCalibratedAgo2Share": 0.483732,
+          "blindMimic35PctMetrics": {
+            "hits_down_at_20": 6.0,
+            "hits_up_at_20": 0.0,
+            "ap_down_all": 0.09322,
+            "ap_up_all": 0.019911,
+            "cal_slope_all": 0.583904,
+            "rmse_all": 0.399889,
+            "directTargetMeanObservedLog2FC": -0.239066,
+            "directTargetMeanPredictedLog2FC": -0.243308
+          },
+          "measuredSmallRnaShareMetrics": {
+            "hits_down_at_20": 6.0,
+            "hits_up_at_20": 0.0,
+            "ap_down_all": 0.094269,
+            "ap_up_all": 0.019903,
+            "cal_slope_all": 0.367827,
+            "rmse_all": 0.405159,
+            "directTargetMeanObservedLog2FC": -0.239066,
+            "directTargetMeanPredictedLog2FC": -0.38098
+          }
+        },
+        "HEK293T_miR-124": {
+          "targetGuide": "hsa-miR-124-3p.1",
+          "postTfxSampleIds": [
+            "GSM5884623",
+            "GSM5884624"
+          ],
+          "measuredRawSmallRnaShare": 0.034747,
+          "measuredCalibratedAgo2Share": 0.029123,
+          "blindMimic35PctMetrics": {
+            "hits_down_at_20": 11.0,
+            "hits_up_at_20": 4.0,
+            "ap_down_all": 0.143402,
+            "ap_up_all": 0.046646,
+            "cal_slope_all": 0.969216,
+            "rmse_all": 0.427484,
+            "directTargetMeanObservedLog2FC": -0.175134,
+            "directTargetMeanPredictedLog2FC": -0.176511
+          },
+          "measuredSmallRnaShareMetrics": {
+            "hits_down_at_20": 11.0,
+            "hits_up_at_20": 4.0,
+            "ap_down_all": 0.141243,
+            "ap_up_all": 0.046441,
+            "cal_slope_all": 8.985592,
+            "rmse_all": 0.43342,
+            "directTargetMeanObservedLog2FC": -0.175134,
+            "directTargetMeanPredictedLog2FC": -0.014802
+          }
+        }
+      }
+    }
+  },
+  "armB_aqseqVsTruseqPlatformFidelity": {
+    "aqseqAccession": "GSE310325",
+    "truseqAccession": "GSE303781",
+    "perturbationSeriesAccession": "GSE140217",
+    "nContrastsEvaluated": 16,
+    "sharedHeLaGuideCount": 783,
+    "log10AbundanceSpearman": 0.792515,
+    "truseqMacroMean16": {
+      "hits_down_at_20": 11.25,
+      "hits_up_at_20": 1.5625,
+      "roc_up_all": 0.665126,
+      "ap_up_all": 0.040916,
+      "roc_down_all": 0.57001,
+      "ap_down_all": 0.186159,
+      "cal_slope_all": 1.117309
+    },
+    "aqseqMacroMean16": {
+      "hits_down_at_20": 11.125,
+      "hits_up_at_20": 1.125,
+      "roc_up_all": 0.663474,
+      "ap_up_all": 0.040822,
+      "roc_down_all": 0.569625,
+      "ap_down_all": 0.186347,
+      "cal_slope_all": 1.095584
+    }
+  },
+  "armC_chronicCrisprKoAndReverseNullCalibration": {
+    "mir125b1CrisprKo": {
+      "rnaAccession": "GSE259373",
+      "smallRnaAccession": "GSE259374",
+      "deletedPrecursorLoci": [
+        "MIR125B1"
+      ],
+      "regimeBanner": "secondary_transcriptional_remodeling_dominant",
+      "perArmRetention": {
+        "hsa-miR-125b-1-3p": 0.0,
+        "hsa-miR-125b-5p": 0.007871064467766087
+      },
+      "directVsBackgroundDerepressionAuc": 0.537651,
+      "directMinusBackgroundMeanLog2FC": 0.034911,
+      "wholeTranscriptome1_5xRocAucPrimary": 0.496306,
+      "directDerepressionRocAuc": 0.458662,
+      "directDerepressionHitsUpAt20": 0.0
+    },
+    "reverseNullCalibration70Allocations": {
+      "allocationsEvaluated": 70,
+      "falsePositiveAllocationsAtQ0_05": 0,
+      "empiricalFamilywiseFprAtQ0_05": 0.0,
+      "minObservedAnalyticQAcross70NullSplits": 0.5,
+      "canonicalSplitPermutationSummary": {
+        "mode": "exact_unit_combination_enumeration",
+        "designIdentifiability": "estimable_two_group_independent",
+        "estimableTreatmentContrast": true,
+        "residualDegreesOfFreedom": 6,
+        "independentUnitsSummary": "独立単位 4対4 (df=6)",
+        "independentControlUnits": 4,
+        "independentTreatmentUnits": 4,
+        "biologicalUnitSummary": {
+          "independentControlUnits": 4,
+          "independentTreatmentUnits": 4,
+          "totalDistinctDonorsOrUnits": 8,
+          "independentBiosampleCount": 8,
+          "totalMeasurementCount": 8,
+          "technicalRemeasurementsCollapsed": false,
+          "sharedBiologicalUnits": [],
+          "pairedAcrossTreatment": false,
+          "nestedWithinTreatment": true,
+          "repeatedMeasuresDetected": false
+        },
+        "permutationSeed": 29584274711636,
+        "repeatedPassageBlocks": [],
+        "passageSignFlipAllocationsIfIndependent": null,
+        "passageBlocksExchangeableForGenotype": null,
+        "requestedPermutations": 70,
+        "totalDistinctExchangeableAllocations": 70,
+        "distinctAllocationsEvaluated": 70,
+        "nonIdentityPermutationsEvaluated": 69,
+        "minAchievablePermutationP": 0.014286,
+        "fdrResolutionSufficient": false,
+        "directionalHypothesesTested": 402,
+        "allDirectionalHypothesesEvaluated": 438,
+        "minSingleDriverAchievablePermutationQ": 1.0,
+        "singleHypothesisP005Achievable": true,
+        "permAlpha005Attainable": true,
+        "singleDriverFdr005Achievable": false
+      }
+    }
+  },
+  "independentReplay": {
+    "firstResultSha256": "2b6495eed9f5ab26a843ba94a642bdaeb8e91252f8b6ad9a0e9d0468e127cd55",
+    "secondResultSha256": "2b6495eed9f5ab26a843ba94a642bdaeb8e91252f8b6ad9a0e9d0468e127cd55"
+  }
+}

@@ -1,22 +1,27 @@
 #!/usr/bin/env python3
-"""Build the immutable-DB biophysical & regulatory sidecar `.npz` (`mirage_biophysical_atlas_v1_24_1.npz`).
+"""Build the immutable-DB biophysical & regulatory sidecar `.npz` (`mirage_biophysical_atlas_v1_25_0.npz`).
 
 Reads `data/reference.sqlite` strictly in read-only mode (`?mode=ro`, `PRAGMA query_only = ON`) without modifying
 a single byte of the SQLite database, and compiles:
   1. `S1`: Row-stochastic 7mer seed cytoplasmic 3'UTR Markov sponge density & non-conserved affinity multipliers.
-  2. `S3`: Within-site-type OLS orthogonalization parameters (`context_score ~ predicted_ln_kd`) across 119,901 sites.
-  3. `S4`: Provenance-tiered human mRNA basal half-lives (`t_{1/2,g}`, SD, tier, source) + 3'UTR span lengths,
-     strictly free of MRE-count double-counting.
+  2. `S3` (`G-08` & `G-09`): Zero-leakage unsupervised bivariate OLS orthogonalization
+     (`context_score ~ 1 + predicted_ln_kd + ln(L_UTR_true)`) across all 225,953 guide-specific sites in
+     `target_guide_binding_site` using true spliced canonical RefSeq 3'UTR lengths from `hg38_refFlat.txt.gz`
+     (zero perturbation RNA-seq labels used!), alongside marginal 1D `(intercept, slope)` parameters.
+  3. `S4`: Provenance-tiered human mRNA basal half-lives (`t_{1/2,g}`, SD, tier, source) + true 3'UTR lengths,
+     strictly free of MRE-count double-counting and circular `context_score` open-prior triple-counting (`G-10`).
   4. `S5`: PMID/tier-annotated curated signed human TF -> Target direct regulatory network.
 
 Outputs zero-pickle (`allow_pickle=False`) compressed NumPy arrays + SHA-256 provenance manifest under `data/sidecars/`
-and mirrors the packaged resource copy under `mirage_core/_resources/sidecars/` for self-contained wheel builds.
+and optionally mirrors the packaged resource copy under `mirage_core/_resources/sidecars/` for self-contained wheel builds.
 """
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
+import math
 from pathlib import Path
 import shutil
 import sqlite3
@@ -37,6 +42,7 @@ from mirage_core.atlas_sidecar import (  # noqa: E402
     get_utr_dinucleotide_markov_model,
     resolve_tf_edge_provenance,
 )
+from mirage_core.biophysics import _spearman_corr_1d  # noqa: E402
 from server import analysis as A  # noqa: E402
 
 
@@ -48,10 +54,62 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def build_sidecar(db_path: Path, out_dir: Path, *, sync_wheel_resource: bool = False) -> dict[str, object]:
+def _default_refflat_candidates() -> list[Path]:
+    return [
+        REPO_ROOT / "data" / "downloads" / "hg38_refFlat.txt.gz",
+        REPO_ROOT.parent / "data" / "downloads" / "hg38_refFlat.txt.gz",
+        Path("/private/tmp/MiRAGE-v1234-review.XcVTgzgm/inputs/hg38_refFlat.txt.gz"),
+    ]
+
+
+def _load_refflat_true_3utr_lengths(refflat_path: Path | None) -> tuple[dict[str, int], str | None, Path | None]:
+    """Extract spliced canonical human 3'UTR lengths (`NM_` preferred, longest spliced 3'UTR) from `hg38_refFlat.txt.gz` (`G-08`)."""
+    cand = refflat_path
+    if cand is None or not cand.is_file():
+        cand = next((p for p in _default_refflat_candidates() if p.is_file()), None)
+    if cand is None or not cand.is_file():
+        return {}, None, None
+    resolved = cand.resolve()
+    rf_sha = _sha256_file(resolved)
+    utr_by_gene: dict[str, tuple[int, bool]] = {}
+    opener = gzip.open if resolved.name.endswith(".gz") else open
+    with opener(resolved, "rt", encoding="utf-8", errors="replace") as fh:  # type: ignore[call-overload]
+        for line in fh:
+            parts = line.rstrip("\r\n").split("\t")
+            if len(parts) < 11:
+                continue
+            gene_s, tx_s, _chrom, strand, _tx_start, _tx_end, cds_s_raw, cds_e_raw, _n_ex, ex_s_raw, ex_e_raw = parts[:11]
+            cs_i, ce_i = int(cds_s_raw), int(cds_e_raw)
+            if cs_i >= ce_i:
+                continue
+            ex_starts = [int(x) for x in ex_s_raw.rstrip(",").split(",") if x]
+            ex_ends = [int(x) for x in ex_e_raw.rstrip(",").split(",") if x]
+            u_len = (
+                sum((b - max(a, ce_i)) for a, b in zip(ex_starts, ex_ends) if b > ce_i)
+                if strand == "+"
+                else sum((min(b, cs_i) - a) for a, b in zip(ex_starts, ex_ends) if a < cs_i)
+            )
+            if u_len > 0:
+                gu = gene_s.strip().upper()
+                prev = utr_by_gene.get(gu, (0, False))
+                is_nm = tx_s.startswith("NM_")
+                if (is_nm and not prev[1]) or (is_nm == prev[1] and u_len > prev[0]):
+                    utr_by_gene[gu] = (int(u_len), is_nm)
+    return {g: v[0] for g, v in utr_by_gene.items()}, rf_sha, resolved
+
+
+def build_sidecar(
+    db_path: Path,
+    out_dir: Path,
+    *,
+    refflat_path: Path | None = None,
+    sync_wheel_resource: bool = False,
+) -> dict[str, object]:
     db_resolved = db_path.resolve()
     db_file_sha_before = _sha256_file(db_resolved)
     db_content_hash = A.compute_reference_db_content_hash(db_resolved)
+
+    rf_utr_map, rf_sha, rf_resolved = _load_refflat_true_3utr_lengths(refflat_path)
 
     conn = sqlite3.connect(f"file:{db_resolved}?mode=ro", uri=True)
     try:
@@ -66,29 +124,31 @@ def build_sidecar(db_path: Path, out_dir: Path, *, sync_wheel_resource: bool = F
         seed_dens = [compute_utr_seed7_markov_sites_per_mrna(s) for s in seeds_sorted]
         seed_kmult = [compute_seed_nonconserved_sponge_ka_multiplier(s) for s in seeds_sorted]
 
-        # 2) Gene-level 3'UTR span from read-only DB (for S1 expressed UTR length weighting; NO MRE count double-counting!)
+        # 2) Gene-level MRE coordinate floor (combined with true spliced RefSeq 3'UTR length so HERC4=41 nt is eliminated!)
         utr_max_end: dict[str, int] = {}
         for g_sym, max_ue in conn.execute(
             "SELECT gene_symbol, MAX(utr_end) FROM target_binding_site GROUP BY gene_symbol"
         ):
             utr_max_end[str(g_sym).upper()] = int(max_ue or 0)
 
-        # 3) Within-site-type context_score vs predicted_ln_kd regression parameters (`S3` true K_D orthogonalization)
-        #    plus per-gene structural accessibility residuals for `L8` (`R-02`)
-        st_pts: dict[str, list[tuple[float, float]]] = {}
-        gene_site_pts: dict[str, list[tuple[str, float, float]]] = {}
-        for g_raw_s, st_raw, cs_v, lkd_v in conn.execute(
-            "SELECT gene_symbol, site_type, context_score, predicted_ln_kd FROM target_binding_site "
+        # 3a) Marginal 1D within-site-type OLS (`context_score ~ 1 + predicted_ln_kd`) on `target_binding_site`
+        st_pts_1d: dict[str, list[tuple[float, float]]] = {}
+        for st_raw, cs_v, lkd_v in conn.execute(
+            "SELECT site_type, context_score, predicted_ln_kd FROM target_binding_site "
             "WHERE context_score IS NOT NULL AND predicted_ln_kd IS NOT NULL"
         ):
             st_k = str(st_raw or "").split(";", 1)[0].strip().lower()
             if st_k:
-                cs_f, lkd_f = float(cs_v), float(lkd_v)
-                st_pts.setdefault(st_k, []).append((cs_f, lkd_f))
-                if g_raw_s:
-                    gene_site_pts.setdefault(str(g_raw_s).upper(), []).append((st_k, cs_f, lkd_f))
+                st_pts_1d.setdefault(st_k, []).append((float(cs_v), float(lkd_v)))
 
-        gene_set: set[str] = set(CURATED_HUMAN_MRNA_HALFLIFE_HOURS.keys())
+        # 3b) Joint bivariate unsupervised OLS (`context_score ~ 1 + predicted_ln_kd + ln(L_UTR_true)`)
+        #     across all 225,953 guide-specific sites in `target_guide_binding_site` (`G-09`, zero RNA-seq labels!)
+        tgbs_rows = conn.execute(
+            "SELECT gene_symbol, site_type, context_score, predicted_ln_kd, utr_end "
+            "FROM target_guide_binding_site WHERE context_score IS NOT NULL AND predicted_ln_kd IS NOT NULL"
+        ).fetchall()
+
+        gene_set: set[str] = set(CURATED_HUMAN_MRNA_HALFLIFE_HOURS.keys()) | set(rf_utr_map.keys())
         for (g_sym,) in conn.execute("SELECT DISTINCT gene_symbol FROM mrna_expression"):
             gene_set.add(str(g_sym).upper())
         for (g_sym,) in conn.execute("SELECT DISTINCT gene_symbol FROM target_prediction"):
@@ -96,13 +156,25 @@ def build_sidecar(db_path: Path, out_dir: Path, *, sync_wheel_resource: bool = F
     finally:
         conn.close()
 
-    st_names = sorted(st_pts)
+    # Resolve true 3'UTR length for every human gene (`max(refFlat_spliced_3utr, MAX(utr_end))`)
+    true_utr_by_gene: dict[str, int] = {}
+    for g_u in gene_set:
+        if not g_u:
+            continue
+        rf_len = int(rf_utr_map.get(g_u, 0))
+        ue_len = int(utr_max_end.get(g_u, 0))
+        if rf_len > 0 or ue_len > 0:
+            true_utr_by_gene[g_u] = max(rf_len, ue_len, 50)
+        else:
+            true_utr_by_gene[g_u] = 1280
+
+    st_names = sorted(st_pts_1d)
     st_slopes: list[float] = []
     st_intercepts: list[float] = []
     st_mean_cs: list[float] = []
     st_mean_lkd: list[float] = []
     for sk in st_names:
-        arr_st = np.asarray(st_pts[sk], dtype=np.float64)
+        arr_st = np.asarray(st_pts_1d[sk], dtype=np.float64)
         cs_c, lkd_c = arr_st[:, 0], arr_st[:, 1]
         if len(arr_st) >= 5 and float(np.std(lkd_c)) > 1e-9:
             slp, icp = np.polyfit(lkd_c, cs_c, 1)
@@ -113,7 +185,65 @@ def build_sidecar(db_path: Path, out_dir: Path, *, sync_wheel_resource: bool = F
         st_mean_cs.append(float(cs_c.mean()))
         st_mean_lkd.append(float(lkd_c.mean()))
 
-    st_ols_lookup = {st_names[i]: (st_intercepts[i], st_slopes[i]) for i in range(len(st_names))}
+    st_pts_biv: dict[str, list[tuple[float, float, float]]] = {}
+    for g_raw, st_raw, cs_v, lkd_v, ue_v in tgbs_rows:
+        sk = str(st_raw or "").split(";", 1)[0].strip().lower()
+        if not sk:
+            continue
+        gu = str(g_raw or "").strip().upper()
+        u_true = max(true_utr_by_gene.get(gu, 1280), int(ue_v or 0), 50)
+        st_pts_biv.setdefault(sk, []).append((float(cs_v), float(lkd_v), math.log(float(u_true))))
+
+    biv_names = sorted(st_pts_biv)
+    biv_b0: list[float] = []
+    biv_b1: list[float] = []
+    biv_b2: list[float] = []
+    biv_mean_lkd: list[float] = []
+    biv_mean_lnutr: list[float] = []
+    biv_diagnostics: dict[str, dict[str, object]] = {}
+    pooled_effs: list[float] = []
+    pooled_lnutrs: list[float] = []
+    pooled_lnkds: list[float] = []
+
+    for sk in biv_names:
+        arr_b = np.asarray(st_pts_biv[sk], dtype=np.float64)
+        y_cs, x_kd, x_lu = arr_b[:, 0], arr_b[:, 1], arr_b[:, 2]
+        if len(arr_b) >= 8 and float(np.std(x_kd)) > 1e-9 and float(np.std(x_lu)) > 1e-9:
+            X1 = np.column_stack([np.ones_like(x_kd), x_kd])
+            beta1, *_ = np.linalg.lstsq(X1, y_cs, rcond=None)
+            ss_tot = float(np.sum((y_cs - y_cs.mean()) ** 2))
+            r2_1d = 1.0 - float(np.sum((y_cs - X1 @ beta1) ** 2)) / max(1e-18, ss_tot)
+            X2 = np.column_stack([np.ones_like(x_kd), x_kd, x_lu])
+            beta2, *_ = np.linalg.lstsq(X2, y_cs, rcond=None)
+            r2_2d = 1.0 - float(np.sum((y_cs - X2 @ beta2) ** 2)) / max(1e-18, ss_tot)
+            b0_v, b1_v, b2_v = float(beta2[0]), float(beta2[1]), float(beta2[2])
+        else:
+            b0_v, b1_v, b2_v = float(y_cs.mean()), 0.0, 0.0
+            r2_1d = r2_2d = 0.0
+        biv_b0.append(b0_v)
+        biv_b1.append(b1_v)
+        biv_b2.append(b2_v)
+        biv_mean_lkd.append(float(x_kd.mean()))
+        biv_mean_lnutr.append(float(x_lu.mean()))
+        exp_cs = b0_v + b1_v * x_kd + b2_v * x_lu
+        eff_arr = np.clip(0.55 + 0.95 * np.clip(exp_cs - y_cs, -0.22, 0.45), 0.24, 1.35)
+        sp_lu = _spearman_corr_1d(eff_arr.tolist(), x_lu.tolist())
+        sp_kd = _spearman_corr_1d(eff_arr.tolist(), x_kd.tolist())
+        pooled_effs.extend(eff_arr.tolist())
+        pooled_lnutrs.extend(x_lu.tolist())
+        pooled_lnkds.extend(x_kd.tolist())
+        biv_diagnostics[sk] = {
+            "siteCount": int(len(y_cs)),
+            "interceptB0": round(b0_v, 6),
+            "slopeLnKdB1": round(b1_v, 6),
+            "slopeLnUtrB2": round(b2_v, 6),
+            "r2UnivariateLnKd": round(r2_1d, 6),
+            "r2BivariateLnKdPlusLnUtr": round(r2_2d, 6),
+            "meanEfficacyCentered055": round(float(eff_arr.mean()), 6),
+            "spearmanEfficacyVsLnUtr": round(sp_lu, 6),
+            "spearmanEfficacyVsLnKd": round(sp_kd, 6),
+        }
+
     tf_upper = {str(t).upper() for t in A.HUMAN_TF_REGULATORS} | {"HIC2"}
     genes_sorted = sorted(g for g in gene_set if g)
     halflives: list[float] = []
@@ -121,27 +251,10 @@ def build_sidecar(db_path: Path, out_dir: Path, *, sync_wheel_resource: bool = F
     hl_tiers: list[int] = []
     hl_sources: list[str] = []
     gene_utr_lens: list[int] = []
-    gene_utr_open_priors: list[float] = []
     tier_counts = {0: 0, 1: 0, 2: 0}
 
     for g in genes_sorted:
-        ue_len = int(utr_max_end.get(g, 0))
-        eff_u_len = ue_len if ue_len > 0 else 1280
-        gene_utr_lens.append(eff_u_len)
-        g_pts = gene_site_pts.get(g)
-        if g_pts:
-            # More negative context residual than K_D expectation => higher local AU / lower secondary-structure DeltaG_open
-            res_vals = [
-                -(cs_p - (st_ols_lookup[sk_p][0] + st_ols_lookup[sk_p][1] * lkd_p))
-                for sk_p, cs_p, lkd_p in g_pts
-                if sk_p in st_ols_lookup
-            ]
-            mean_open_res = float(np.mean(res_vals)) if res_vals else 0.0
-        else:
-            mean_open_res = 0.0
-        len_struct_factor = 1.04 if eff_u_len <= 600 else (0.88 if eff_u_len >= 3200 else 1.04 - 0.16 * ((eff_u_len - 600.0) / 2600.0))
-        open_prior = float(np.clip(len_struct_factor * float(np.exp(np.clip(0.85 * mean_open_res, -0.22, 0.18))), 0.68, 1.18))
-        gene_utr_open_priors.append(round(open_prior, 5))
+        gene_utr_lens.append(int(true_utr_by_gene.get(g, 1280)))
         if g in CURATED_HUMAN_MRNA_HALFLIFE_HOURS:
             hl = float(CURATED_HUMAN_MRNA_HALFLIFE_HOURS[g])
             tier = 0
@@ -193,13 +306,18 @@ def build_sidecar(db_path: Path, out_dir: Path, *, sync_wheel_resource: bool = F
         site_type_orth_intercept=np.asarray(st_intercepts, dtype=np.float64),
         site_type_orth_mean_cs=np.asarray(st_mean_cs, dtype=np.float64),
         site_type_orth_mean_lkd=np.asarray(st_mean_lkd, dtype=np.float64),
+        site_type_orth_biv_names=np.asarray(biv_names, dtype="<U16"),
+        site_type_orth_biv_b0=np.asarray(biv_b0, dtype=np.float64),
+        site_type_orth_biv_b1_lnkd=np.asarray(biv_b1, dtype=np.float64),
+        site_type_orth_biv_b2_lnutr=np.asarray(biv_b2, dtype=np.float64),
+        site_type_orth_biv_mean_lkd=np.asarray(biv_mean_lkd, dtype=np.float64),
+        site_type_orth_biv_mean_lnutr=np.asarray(biv_mean_lnutr, dtype=np.float64),
         gene_symbols=np.asarray(genes_sorted, dtype="<U32"),
         gene_basal_halflife_hours=np.asarray(halflives, dtype=np.float32),
         gene_halflife_sd_hours=np.asarray(hl_sds, dtype=np.float32),
         gene_halflife_tier=np.asarray(hl_tiers, dtype=np.int32),
         gene_halflife_source=np.asarray(hl_sources, dtype="<U44"),
         gene_utr_length_nt=np.asarray(gene_utr_lens, dtype=np.int32),
-        gene_utr_struct_open_prior=np.asarray(gene_utr_open_priors, dtype=np.float32),
         tf_regulon_src=np.asarray([k[0] for k, _ in sorted_edges], dtype="<U24"),
         tf_regulon_dst=np.asarray([k[1] for k, _ in sorted_edges], dtype="<U32"),
         tf_regulon_signed_weight=np.asarray([v for _, v in sorted_edges], dtype=np.float32),
@@ -213,16 +331,23 @@ def build_sidecar(db_path: Path, out_dir: Path, *, sync_wheel_resource: bool = F
 
     markov_info = get_utr_dinucleotide_markov_model()
     manifest = {
-        "sidecarFormatVersion": 3,
+        "sidecarFormatVersion": 4,
         "sidecarFile": SIDECAR_FILENAME,
         "sidecarSha256": _sha256_file(npz_path),
         "sidecarBytes": npz_path.stat().st_size,
         "allowPickle": False,
         "referenceDbContentHash": db_content_hash,
         "referenceDbFileSha256VerifiedUnchanged": db_file_sha_after,
+        "refflatAnnotationSource": rf_resolved.name if rf_resolved else "db_utr_end_fallback",
+        "refflatSha256": rf_sha,
+        "refflatCodingGenesWithSpliced3UtrCount": len(rf_utr_map),
+        "sampleTrue3UtrLengthsNt": {
+            g_s: true_utr_by_gene.get(g_s)
+            for g_s in ("HERC4", "HMGA2", "SOCS1", "IGF2BP1", "BACH1", "ZEB2", "PTEN", "GAPDH")
+        },
         "markovTransitionRowSums": markov_info["rowSums"],
         "markovStationaryDistribution": markov_info["stationaryDistribution"],
-        "siteTypeKdOrthogonalization": {
+        "siteTypeKdOrthogonalizationMarginal1D": {
             st_names[i]: {
                 "slopeCsPerLnKd": round(st_slopes[i], 6),
                 "interceptCs": round(st_intercepts[i], 6),
@@ -230,6 +355,14 @@ def build_sidecar(db_path: Path, out_dir: Path, *, sync_wheel_resource: bool = F
                 "meanPredictedLnKd": round(st_mean_lkd[i], 6),
             }
             for i in range(len(st_names))
+        },
+        "siteTypeBivariateKdAndUtrOrthogonalization": {
+            "perSiteType": biv_diagnostics,
+            "pooledGuideSiteCount": len(pooled_effs),
+            "pooledSpearmanEfficacyVsLnUtr": round(_spearman_corr_1d(pooled_effs, pooled_lnutrs), 6) if pooled_effs else 0.0,
+            "pooledSpearmanEfficacyVsLnKd": round(_spearman_corr_1d(pooled_effs, pooled_lnkds), 6) if pooled_effs else 0.0,
+            "pooledMeanEfficacy": round(float(np.mean(pooled_effs)), 6) if pooled_effs else 0.55,
+            "perturbationRnaSeqLabelsUsed": 0,
         },
         "counts": {
             "seed7Count": len(seeds_sorted),
@@ -241,8 +374,8 @@ def build_sidecar(db_path: Path, out_dir: Path, *, sync_wheel_resource: bool = F
             "curatedDistinctTfCount": len({k[0] for k, _ in sorted_edges}),
         },
         "scientificSources": {
-            "S1_seedSponge": "Row-normalized human 3'UTR dinucleotide Markov chain (row_sum == 1.0, stationary pi P = pi) + expressed 3'UTR span scaling + McGeary et al. Science 2019 seed-GC K_D scaling",
-            "S3_kdOrthogonalContext": "Within-site-type OLS residualization of TargetScan context_score against McGeary predicted_ln_kd across 119,901 reference sites",
+            "S1_seedSponge": "Row-normalized human 3'UTR dinucleotide Markov chain (row_sum == 1.0, stationary pi P = pi) + RefSeq spliced 3'UTR length scaling + McGeary et al. Science 2019 seed-GC K_D scaling",
+            "S3_bivariateKdUtrOrthogonalContext": "Zero-leakage unsupervised bivariate OLS residualization of TargetScan context_score against McGeary predicted_ln_kd and ln(RefSeq spliced 3'UTR length) across 225,953 guide-specific sites, centered at 0.55",
             "S4_mrnaHalfLife": "Provenance-tiered basal human mRNA turnover (Tier 0: Herzog 2017 SLAM-seq / Agarwal & Kelley 2022 consensus; Tier 1: gene-family prior; Tier 2: transcriptome median fallback; zero MRE double-counting)",
             "S5_signedTfRegulon": "PMID/tier-annotated direct human TF activation/repression interactions (CollecTRI / DoRothEA A / TRRUST v2 + lineage-tagged literature edges)",
         },
@@ -281,10 +414,16 @@ def main() -> None:
     if not default_db.is_file():
         default_db = REPO_ROOT.parent / "data" / "reference.sqlite"
     ap.add_argument("--db", type=Path, default=default_db)
+    ap.add_argument("--refflat", type=Path, default=None, help="Optional hg38_refFlat.txt.gz for true spliced 3'UTR lengths")
     ap.add_argument("--out-dir", type=Path, default=REPO_ROOT / "data" / "sidecars")
     ap.add_argument("--sync-wheel-resource", action="store_true", help="Optionally mirror resources into mirage_core/_resources")
     args = ap.parse_args()
-    manifest = build_sidecar(args.db, args.out_dir, sync_wheel_resource=bool(args.sync_wheel_resource))
+    manifest = build_sidecar(
+        args.db,
+        args.out_dir,
+        refflat_path=args.refflat,
+        sync_wheel_resource=bool(args.sync_wheel_resource),
+    )
     print(json.dumps(manifest, indent=2))
 
 

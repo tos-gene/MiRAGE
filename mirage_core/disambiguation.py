@@ -64,6 +64,7 @@ def compute_zero_site_blind_spot_summary(
     up_15x_cnt = 0
     up_125x_cnt = 0
     up_phys_cnt = 0
+    high_conf_hijack_cnt = 0
     raw_uncal_up_15x_cnt = 0
     tf_excluded_cnt = 0
     tf_excluded_up_15x_cnt = 0
@@ -119,32 +120,49 @@ def compute_zero_site_blind_spot_summary(
             annotation_scope_counts[annot_scope] = annotation_scope_counts.get(annot_scope, 0) + 1
             eta_opt = _finite_float_or_none(row.get("fractional_derepression_eta"))
             zhij_opt = _finite_float_or_none(row.get("competition_hijack_z_score"))
+            evic_opt = _finite_float_or_none(row.get("calibrated_ago2_eviction_log2fc"))
+            hr_opt = _finite_float_or_none(row.get("baseline_repression_headroom_log2fc"))
+            evic_val = evic_opt if evic_opt is not None else scored_ago2_effect
+            zhij_val = zhij_opt if zhij_opt is not None else 0.0
+            if evic_val >= 0.15 and zhij_val >= 2.0:
+                high_conf_hijack_cnt += 1
             cand_rec = {
                 "geneSymbol": gs,
                 "scoredEffectLog2FC": round(scored_ago2_effect, 6),
+                "calibratedAgo2EvictionLog2FC": round(evic_val, 6),
+                "baselineRepressionHeadroomLog2FC": round(hr_opt, 6) if hr_opt is not None else 0.0,
                 "predictedCalibratedLog2FC": round(lfc_cal, 6),
                 "predictedRawLog2FC": round(lfc_raw, 6),
                 "predictedPrimaryAgo2CalibratedLog2FC": round(prim_ago2_cal, 6),
                 "predictedPrimaryAgo2RawLog2FC": round(prim_ago2_raw, 6),
                 "predictedTfCascadeLog2FC": round(tf_cal, 6),
                 "fractionalDerepressionEta": round(eta_opt, 6) if eta_opt is not None else 0.0,
-                "competitionHijackZScore": round(zhij_opt, 4) if zhij_opt is not None else 0.0,
+                "competitionHijackZScore": round(zhij_val, 4),
                 "staticTargetScanPrediction": 0.0,
                 "mechanismClass": mech,
                 "directSiteAnnotationScope": annot_scope,
             }
-            ago2_derep_rows.append((scored_ago2_effect, prim_ago2_raw, cand_rec))
+            ago2_derep_rows.append((evic_val, prim_ago2_raw, cand_rec))
 
+    # Primary ranking strictly by physical AGO2-eviction amplitude (`calibratedAgo2EvictionLog2FC`), NEVER bare `eta` (`G-14`)!
     ago2_derep_rows.sort(key=lambda item: (-item[0], -item[1], str(item[2]["geneSymbol"])))
     top_cands = [item[2] for item in ago2_derep_rows[:20]]
+    # Secondary brake-release gauge view gated on meaningful basal endogenous headroom (`>= 0.25 log2FC`, `Consensus 2.3`)
+    eta_pool = [
+        item[2]
+        for item in ago2_derep_rows
+        if float(item[2].get("baselineRepressionHeadroomLog2FC", 0.0)) >= 0.25
+    ] or [item[2] for item in ago2_derep_rows]
     eta_sorted = sorted(
-        (item[2] for item in ago2_derep_rows),
+        eta_pool,
         key=lambda c: (-float(c.get("fractionalDerepressionEta", 0.0)), -float(c["scoredEffectLog2FC"]), str(c["geneSymbol"])),
     )
     return {
         "primaryScoringEffectColumn": eff_col_name,
+        "primarySortKey": "calibratedAgo2EvictionLog2FC",
         "targetScanPredictedZeroForAllCandidates": True,
         "nonTargetDerepressedGeneCount": len(ago2_derep_rows),
+        "highConfidenceHijackGeneCount": high_conf_hijack_cnt,
         "zeroSiteUp1_5xGeneCount": up_15x_cnt,
         "zeroSiteUp1_25xGeneCount": up_125x_cnt,
         "zeroSitePhysiologicalUp0_25Log2FCCount": up_phys_cnt,

@@ -1,0 +1,12 @@
+name: mirage-mirbooking-lock
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - r-base=4.3.3
+  - r-jsonlite=1.8.8
+  - r-data.table=1.15.4
+  - r-remotes=2.5.0
+  - r-biocmanager=1.30.22
+# Post-activate install:
+#   Rscript -e 'remotes::install_github("major-lab/mirbooking@master", upgrade="never")'

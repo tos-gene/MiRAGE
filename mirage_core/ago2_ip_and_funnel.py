@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import sqlite3
 from typing import Any
+from mirage_core._runtime import engine_proxy as _ec
 from mirage_core.mirna_token_resolver import is_sequencing_qc_artifact_token, resolve_human_mirna_token
 from mirage_core.types_and_constants import (
     DEFAULT_ACTIVE_MIRNA_FRACTION,
@@ -62,6 +63,7 @@ def enrich_perturbation_rows_and_recommendations(
     masked_tf_drivers: set[str] | None = None,
     exclude_lineage_specific_edges: bool = True,
     conn: sqlite3.Connection | None = None,
+    fast_point_only: bool = False,
 ) -> tuple[
     list[dict[str, Any]],
     list[dict[str, Any]],
@@ -241,21 +243,25 @@ def enrich_perturbation_rows_and_recommendations(
             prop_other_lfc = 0.0
 
         if use_counterfactual_survival:
-            pert_lfc, sib_lfc, other_lfc, nonlin_lfc, recon_err_lfc = _ec.evaluate_gene_counterfactual_channels(
-                (counterfactual_sites_a or {}).get(g),
-                (counterfactual_sites_b or {}).get(g),
-                p_lfc,
-                p_set,
-                sib_set,
-                utr_isoform_profiles_gene=(utr_isoform_profiles or {}).get(g),
-                mirna_families_by_guide=cf_fams_by_guide,
-                baseline_subpop_calibration_gene=(baseline_subpop_calibration_by_gene or {}).get(g),
-                survival_formula=continuous_survival_formula,
-                overlap_mode=site_overlap_mode,
-                steric_gap_nt=steric_exclusion_gap_nt,
-                close_site_mode=close_site_interaction_mode,
-                return_recon_error=True,
-            )
+            if fast_point_only and g not in direct_target_genes:
+                pert_lfc, sib_lfc, other_lfc, nonlin_lfc, recon_err_lfc = 0.0, 0.0, p_lfc, 0.0, 0.0
+            else:
+                pert_lfc, sib_lfc, other_lfc, nonlin_lfc, recon_err_lfc = _ec.evaluate_gene_counterfactual_channels(
+                    (counterfactual_sites_a or {}).get(g),
+                    (counterfactual_sites_b or {}).get(g),
+                    p_lfc,
+                    p_set,
+                    sib_set,
+                    utr_isoform_profiles_gene=(utr_isoform_profiles or {}).get(g),
+                    mirna_families_by_guide=cf_fams_by_guide,
+                    baseline_subpop_calibration_gene=(baseline_subpop_calibration_by_gene or {}).get(g),
+                    survival_formula=continuous_survival_formula,
+                    overlap_mode=site_overlap_mode,
+                    steric_gap_nt=steric_exclusion_gap_nt,
+                    close_site_mode=close_site_interaction_mode,
+                    return_recon_error=True,
+                    fast_point_only=fast_point_only,
+                )
         elif has_channel_maps and (v_count > 0 or rep_a_map or rep_b_map):
             # Discrete 1:1 additive molecule repression (`eff_rep_sum = sum_m rep_m` is linear in per-guide repression!)
             denom_v = float(max(1, v_count))
@@ -2206,8 +2212,16 @@ def _reclassify_and_rebuild_perturbation_tables(
         "log2_fold_change",
         "calibrated_log2_fold_change",
         "calibrated_candidate_1_5x",
+        "calibrated_ago2_eviction_log2fc",
+        "baseline_repression_headroom_log2fc",
+        "antagonistic_direct_vs_eviction_cancellation",
         "fractional_derepression_eta",
         "competition_hijack_z_score",
+        "calibrated_perturbed_mirna_log2fc",
+        "calibrated_sibling_family_log2fc",
+        "calibrated_other_mirnas_log2fc",
+        "calibrated_nonlinear_interaction_log2fc",
+        "calibrated_tf_cascade_log2fc",
         "compositional_tpm_log2fc",
         "mechanism_class",
         "zero_effect_reason",
@@ -2404,6 +2418,3 @@ def _reclassify_and_rebuild_perturbation_tables(
         },
     }
     return changed_1_5x_new, changed_2_0x_new, recommendations
-
-
-from mirage_core import engine_core as _ec  # noqa: E402

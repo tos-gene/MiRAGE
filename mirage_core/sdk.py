@@ -152,6 +152,9 @@ def _default_db_path() -> Path:
     env_db = os.environ.get("MIRAGE_DB")
     if env_db:
         return Path(env_db).expanduser().resolve()
+    cwd_db = Path.cwd() / "data" / "reference.sqlite"
+    if cwd_db.exists():
+        return cwd_db.resolve()
     repo_root = Path(__file__).resolve().parents[1]
     local_db = repo_root / "data" / "reference.sqlite"
     if local_db.exists():
@@ -159,6 +162,12 @@ def _default_db_path() -> Path:
     parent_db = repo_root.parent / "data" / "reference.sqlite"
     if parent_db.exists():
         return parent_db
+    xdg_data = os.environ.get("XDG_DATA_HOME")
+    xdg_db = (Path(xdg_data) if xdg_data else (Path.home() / ".local" / "share")) / "mirage" / "reference.sqlite"
+    if xdg_db.exists():
+        return xdg_db.resolve()
+    if "site-packages" in repo_root.parts or "dist-packages" in repo_root.parts:
+        return cwd_db
     return local_db
 
 
@@ -658,7 +667,7 @@ def extract_expression_from_anndata_grouped(
 
 
 class MirageEngine:
-    """High-level programmatic interface to MiRAGE v1.23.5 for single-cell, spatial, Snakemake & Nextflow workflows."""
+    """High-level programmatic interface to MiRAGE v1.25.0 for single-cell, spatial, Snakemake & Nextflow workflows."""
 
     def __init__(self, db_path: str | Path | None = None, results_root: str | Path | None = None) -> None:
         self.db_path = Path(db_path).expanduser().resolve() if db_path else _default_db_path()
@@ -695,23 +704,29 @@ class MirageEngine:
     def _build_step1_options(self, preset: str, input_type: str, extra_options: dict[str, Any] | None) -> dict[str, Any]:
         opts = resolve_preset_options(preset)
         opts["presetProfile"] = preset
-        # P1-06 & R-06: AGO2-IP uses linear post-loading weights; AQ-seq uses 5'-nt MID affinity with linear molar counts (`5nt_linear`).
-        norm_it = str(input_type).strip().lower()
-        if norm_it == "ago2_ip":
+        eff_it = str((extra_options or {}).get("inputType") or input_type).strip().lower()
+        # P1-06, R-06 & G-04: AGO2-IP uses linear post-loading weights; AQ-seq uses 5'-nt MID affinity with linear molar counts (`5nt_linear`).
+        if eff_it == "ago2_ip":
             opts["ago2LoadingMode"] = "linear"
-        elif norm_it == "aqseq":
+        elif eff_it == "aqseq":
             opts["ago2LoadingMode"] = "5nt_linear"
         if extra_options:
-            opts.update(extra_options)
-            if norm_it == "aqseq" and "ago2LoadingMode" in extra_options:
+            for k_ex, v_ex in extra_options.items():
+                if k_ex != "inputType":
+                    opts[k_ex] = v_ex
+            if eff_it == "aqseq" and "ago2LoadingMode" in extra_options:
                 opts["_explicitAgo2LoadingMode"] = True
+            if eff_it == "ago2_ip" and "ago2LoadingMode" not in extra_options:
+                opts["ago2LoadingMode"] = "linear"
         return opts
 
     def fit_baseline(
         self,
         *,
-        mirna_counts: dict[str, float] | str,
+        mirna_counts: dict[str, float] | str | None = None,
+        mirna_profile: dict[str, float] | str | None = None,
         baseline_tpm: dict[str, float] | Any | None = None,
+        baseline_rna: dict[str, float] | Any | None = None,
         tissue: str = "liver",
         condition: str = "normal",
         input_type: str = "ngs",
@@ -721,28 +736,34 @@ class MirageEngine:
         """Run Step-1 baseline intracellular equilibrium calibration and return the baseline job dictionary."""
         from mirage_core import engine_core as A
 
+        eff_mir_src = mirna_counts if mirna_counts is not None else mirna_profile
+        if eff_mir_src is None:
+            raise ValueError("Provide `mirna_counts` (or alias `mirna_profile`).")
+        eff_rna_src = baseline_tpm if baseline_tpm is not None else baseline_rna
+        eff_input_type = str((extra_options or {}).get("inputType") or input_type).strip().lower()
+
         mirna_txt = (
-            mirna_counts
-            if isinstance(mirna_counts, str)
-            else self._dict_to_csv_text(mirna_counts, "miRNA", "expression")
+            eff_mir_src
+            if isinstance(eff_mir_src, str)
+            else self._dict_to_csv_text(eff_mir_src, "miRNA", "expression")
         )
-        opts = self._build_step1_options(preset, input_type, extra_options)
+        opts = self._build_step1_options(preset, eff_input_type, extra_options)
         payload: dict[str, Any] = {
             "tissue": tissue,
             "condition": condition,
-            "inputType": input_type,
+            "inputType": eff_input_type,
             "dataUseAcknowledged": True,
             "pastedText": mirna_txt,
             "options": opts,
         }
-        if baseline_tpm is not None:
-            if hasattr(baseline_tpm, "var_names") and hasattr(baseline_tpm, "X"):
-                rna_dict = extract_expression_from_anndata(baseline_tpm)
+        if eff_rna_src is not None:
+            if hasattr(eff_rna_src, "var_names") and hasattr(eff_rna_src, "X"):
+                rna_dict = extract_expression_from_anndata(eff_rna_src)
                 payload["baselineRnaText"] = self._dict_to_csv_text(rna_dict, "Gene_Symbol", "TPM")
-            elif isinstance(baseline_tpm, dict):
-                payload["baselineRnaText"] = self._dict_to_csv_text(baseline_tpm, "Gene_Symbol", "TPM")
-            elif isinstance(baseline_tpm, str):
-                payload["baselineRnaText"] = baseline_tpm
+            elif isinstance(eff_rna_src, dict):
+                payload["baselineRnaText"] = self._dict_to_csv_text(eff_rna_src, "Gene_Symbol", "TPM")
+            elif isinstance(eff_rna_src, str):
+                payload["baselineRnaText"] = eff_rna_src
         return A.run_analysis(self.db_path, payload, self.results_root)
 
     def predict_perturbation(
@@ -751,12 +772,14 @@ class MirageEngine:
         *,
         mirna: str | None = None,
         mirna_profile: dict[str, float] | str | None = None,
+        mirna_counts: dict[str, float] | str | None = None,
         perturbed_mirna: str | None = None,
         effect: str = "mimic_35pct",
         tissue: str = "liver",
         condition: str = "normal",
         input_type: str = "ngs",
         baseline_rna: dict[str, float] | Any | None = None,
+        baseline_tpm: dict[str, float] | Any | None = None,
         preset: str = DEFAULT_CANONICAL_PRESET_ID,
         tf_cascade_mode: str = "acute",
         assay_duration_hours: float | None = None,
@@ -768,6 +791,8 @@ class MirageEngine:
         eff_mir = mirna or perturbed_mirna
         if not eff_mir:
             raise ValueError("Specify `mirna` (or `perturbed_mirna`).")
+        eff_prof = mirna_profile if mirna_profile is not None else mirna_counts
+        eff_base_rna = baseline_rna if baseline_rna is not None else baseline_tpm
         merged_extra = dict(extra_options) if extra_options else {}
         if assay_duration_hours is not None:
             merged_extra["assayDurationHours"] = assay_duration_hours
@@ -791,8 +816,8 @@ class MirageEngine:
                 _build_step2_payload(job_id),
                 self.results_root,
             )
-        if mirna_profile is None:
-            raise ValueError("Provide either `job_id` or `mirna_profile`.")
+        if eff_prof is None:
+            raise ValueError("Provide either `job_id` or `mirna_profile` (alias `mirna_counts`).")
 
         # Strip Step-2-only execution flags when building Step-1 baseline options
         step1_extra = {
@@ -801,8 +826,8 @@ class MirageEngine:
             if k not in {"evaluateDoseStability", "pointPredictionOnly", "_returnInMemoryRows", "returnInMemoryRows"}
         }
         base_res = self.fit_baseline(
-            mirna_counts=mirna_profile,
-            baseline_tpm=baseline_rna,
+            mirna_counts=eff_prof,
+            baseline_tpm=eff_base_rna,
             tissue=tissue,
             condition=condition,
             input_type=input_type,

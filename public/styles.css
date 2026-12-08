@@ -2212,6 +2212,37 @@ td.empty {
   font-weight: 660;
 }
 
+.candidate-category-bar {
+  padding: 8px 10px 4px;
+  margin: 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-soft);
+}
+
+.ch-pill.tug-warn {
+  border-color: var(--violet);
+  background: var(--violet-soft);
+  color: var(--violet);
+}
+
+.ch-pill.eta-gauge {
+  border-color: var(--success);
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.shapley-svg-host {
+  margin: 8px 0 12px;
+  display: flex;
+  justify-content: center;
+  overflow-x: auto;
+}
+
+.shapley-svg-host svg {
+  max-width: 100%;
+  height: auto;
+}
+
 /* OS-Linked Dark Mode Support */
 @media (prefers-color-scheme: dark) {
   :root {

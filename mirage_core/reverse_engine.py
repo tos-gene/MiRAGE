@@ -12,6 +12,8 @@ import sqlite3
 from typing import Any
 import uuid
 
+from mirage_core._runtime import engine_proxy as _ec
+
 __all__ = [
     '_run_option_reverse_mirage_impl',
     'run_option_mirna_amplification',
@@ -53,7 +55,8 @@ def _run_option_reverse_mirage_impl(
             "targetScoreScope must be 'auto', 'sample_isoform_weighted', or 'reference_db_unadjusted'."
         )
 
-    state = _ec.load_analysis_state(results_root, job_id)
+    in_mem_st = payload.get("_inMemoryState")
+    state = in_mem_st if isinstance(in_mem_st, dict) else _ec.load_analysis_state(results_root, job_id)
     _ec._check_state_with_pinned_conn(state, db_path, conn, pinned_db_hash)
     data_a = {str(k): float(v) for k, v in (state.get("dataA") or {}).items()}
     zero_ctrl = {
@@ -5243,6 +5246,7 @@ def _run_option_reverse_mirage_impl(
         conn=conn,
         db_content_hash=pinned_db_hash,
         validation_maturity_tier="statistical_driver_inference",
+        write_disk=not bool(payload.get("_skipDiskCsv")),
     )
     csv_cols_reverse = [
         "rank",
@@ -5362,8 +5366,10 @@ def _run_option_reverse_mirage_impl(
         "top_explained_targets",
         "explained_tf_regulators",
     ]
-    _ec.write_csv(results_root / job_id / filename, csv_cols_reverse, driver_rows)
-    _ec.write_csv(results_root / job_id / all_hyp_filename, csv_cols_reverse, all_hypothesis_rows)
+    skip_disk_rev = bool(payload.get("_skipDiskCsv"))
+    if not skip_disk_rev:
+        _ec.write_csv(results_root / job_id / filename, csv_cols_reverse, driver_rows)
+        _ec.write_csv(results_root / job_id / all_hyp_filename, csv_cols_reverse, all_hypothesis_rows)
     return {
         "jobId": job_id,
         "optionRunId": option_run_id,
@@ -5470,9 +5476,6 @@ def _run_option_reverse_mirage_impl(
     }
 
 
-# Backward-compatible alias (lazy-delegated to avoid circular import at module load)
+# Backward-compatible alias (delegated via acyclic `_runtime.engine_proxy`)
 def run_option_mirna_amplification(*args: Any, **kwargs: Any) -> dict[str, Any]:
     return _ec.run_option_mirna_perturbation(*args, **kwargs)
-
-
-from mirage_core import engine_core as _ec  # noqa: E402

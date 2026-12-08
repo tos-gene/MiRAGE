@@ -1,7 +1,7 @@
-"""Immutable-DB Biophysical & Regulatory Sidecar Atlas (`S1`, `S2`, `S3`, `S4`, `S5` — MiRAGE v1.24.1).
+"""Immutable-DB Biophysical & Regulatory Sidecar Atlas (`S1`, `S2`, `S3`, `S4`, `S5` — MiRAGE v1.25.0).
 
 Supplies empirically grounded biological priors with explicit measurement/prior provenance via a compiler-free,
-zero-pickle (`allow_pickle=False`) compressed `.npz` sidecar (`data/sidecars/mirage_biophysical_atlas_v1_24_1.npz`)
+zero-pickle (`allow_pickle=False`) compressed `.npz` sidecar (`data/sidecars/mirage_biophysical_atlas_v1_25_0.npz`)
 WITHOUT modifying a single byte of `data/reference.sqlite`:
 
 - `S1` (Non-Conserved 3'UTR & lncRNA Seed Sponge Reservoir):
@@ -51,8 +51,9 @@ except ImportError:  # pragma: no cover
     HAS_NUMPY = False
 
 AVOGADRO_CONSTANT = 6.02214076e23
-SIDECAR_FILENAME = "mirage_biophysical_atlas_v1_24_1.npz"
+SIDECAR_FILENAME = "mirage_biophysical_atlas_v1_25_0.npz"
 LEGACY_SIDECAR_FILENAMES: tuple[str, ...] = (
+    "mirage_biophysical_atlas_v1_24_1.npz",
     "mirage_biophysical_atlas_v1_24_0.npz",
     "mirage_biophysical_atlas_v1_23_5.npz",
     "mirage_biophysical_atlas_v1_23_4.npz",
@@ -121,17 +122,45 @@ def get_utr_dinucleotide_markov_model() -> dict[str, Any]:
     }
 
 
-# S2: Cell-lineage absolute stoichiometry priors (Schwanhausser 2011; Bosson 2014; Bissels 2009; Marinov 2014)
+# S2: Cell-lineage & cultured cell-line absolute stoichiometry priors (Schwanhausser 2011; Bosson 2014; Bissels 2009; Marinov 2014; Schofield 2018)
 CELLULAR_STOICHIOMETRY_PRIORS: dict[str, dict[str, Any]] = {
+    "hela": {
+        "label": "HeLa Cervical Adenocarcinoma Cell Line (Measured)",
+        "cytoplasmicVolumePl": 1.85,
+        "ago2CopiesPerCell": 115_000,
+        "mrnaCopiesPerCell": 310_000,
+        "source": "Bosson2014_Schwanhausser2011_HeLa_measured",
+    },
+    "hek293t": {
+        "label": "HEK293 / HEK293T / HEK293FT Cell Line (Measured)",
+        "cytoplasmicVolumePl": 1.35,
+        "ago2CopiesPerCell": 92_000,
+        "mrnaCopiesPerCell": 250_000,
+        "source": "Bosson2014_Schofield2018_HEK293T_measured",
+    },
+    "hepg2": {
+        "label": "HepG2 Hepatocellular Carcinoma Cell Line (Measured)",
+        "cytoplasmicVolumePl": 2.90,
+        "ago2CopiesPerCell": 165_000,
+        "mrnaCopiesPerCell": 420_000,
+        "source": "Bissels2009_HepG2_measured",
+    },
+    "k562": {
+        "label": "K562 Erythroleukemia Cell Line (Measured)",
+        "cytoplasmicVolumePl": 1.10,
+        "ago2CopiesPerCell": 68_000,
+        "mrnaCopiesPerCell": 190_000,
+        "source": "Bosson2014_K562_measured",
+    },
     "epithelial_cancer": {
-        "label": "Epithelial / HeLa / Carcinoma Cell",
+        "label": "Epithelial / Carcinoma Tissue Consensus",
         "cytoplasmicVolumePl": 1.80,
         "ago2CopiesPerCell": 110_000,
         "mrnaCopiesPerCell": 300_000,
         "source": "Bosson2014_Schwanhausser2011_epithelial",
     },
     "embryonic_kidney": {
-        "label": "HEK293 / HEK293T / Renal Epithelium",
+        "label": "Renal Epithelium / Embryonic Kidney",
         "cytoplasmicVolumePl": 1.40,
         "ago2CopiesPerCell": 95_000,
         "mrnaCopiesPerCell": 260_000,
@@ -168,6 +197,15 @@ CELLULAR_STOICHIOMETRY_PRIORS: dict[str, dict[str, Any]] = {
 }
 
 _TISSUE_TO_STOICH_KEY: dict[str, str] = {
+    "hela": "hela",
+    "hek293": "hek293t",
+    "hek293t": "hek293t",
+    "hek293ft": "hek293t",
+    "hepg2": "hepg2",
+    "k562": "k562",
+    "hct116": "epithelial_cancer",
+    "a549": "epithelial_cancer",
+    "mcf7": "epithelial_cancer",
     "liver": "hepatocyte",
     "kidney": "embryonic_kidney",
     "bone_marrow": "hematopoietic_lymphoid",
@@ -177,7 +215,7 @@ _TISSUE_TO_STOICH_KEY: dict[str, str] = {
     "spleen": "hematopoietic_lymphoid",
     "brain": "neuronal",
     "endometrium": "epithelial_cancer",
-    "cervix": "epithelial_cancer",
+    "cervix": "hela",
     "colon": "epithelial_cancer",
     "ovary": "epithelial_cancer",
     "breast": "epithelial_cancer",
@@ -332,7 +370,7 @@ def load_npz_arrays_dual_backend(npz_path: Path) -> dict[str, Any]:
 
 
 class BiophysicalSidecarAtlas:
-    """In-memory fast lookup view over `mirage_biophysical_atlas_v1_24_1.npz` with explicit per-prior provenance."""
+    """In-memory fast lookup view over `mirage_biophysical_atlas_v1_25_0.npz` with explicit per-prior provenance."""
 
     __slots__ = (
         "source_path",
@@ -345,8 +383,10 @@ class BiophysicalSidecarAtlas:
         "gene_halflife_tier",
         "gene_halflife_source",
         "gene_utr_length_nt",
+        "reference_mean_utr_length_nt",
         "gene_utr_struct_open_prior",
         "site_type_orth_ols",
+        "site_type_orth_bivariate_ols",
         "tf_regulon_by_pair",
         "tf_regulon_by_tf",
         "tf_edge_provenance",
@@ -368,6 +408,7 @@ class BiophysicalSidecarAtlas:
         gene_utr_length_nt: dict[str, int] | None = None,
         gene_utr_struct_open_prior: dict[str, float] | None = None,
         site_type_orth_ols: dict[str, tuple[float, float]] | None = None,
+        site_type_orth_bivariate_ols: dict[str, tuple[float, float, float, float, float]] | None = None,
         tf_edge_provenance: dict[tuple[str, str], tuple[str, str]] | None = None,
     ) -> None:
         self.source_path = source_path
@@ -380,8 +421,14 @@ class BiophysicalSidecarAtlas:
         self.gene_halflife_tier = gene_halflife_tier or {}
         self.gene_halflife_source = gene_halflife_source or {}
         self.gene_utr_length_nt = gene_utr_length_nt or {}
+        if self.gene_utr_length_nt:
+            _clamped_u = [min(8000.0, max(80.0, float(v))) for v in self.gene_utr_length_nt.values() if int(v) > 0]
+            self.reference_mean_utr_length_nt = (math.fsum(_clamped_u) / len(_clamped_u)) if _clamped_u else MEAN_HUMAN_3UTR_LENGTH_NT
+        else:
+            self.reference_mean_utr_length_nt = MEAN_HUMAN_3UTR_LENGTH_NT
         self.gene_utr_struct_open_prior = gene_utr_struct_open_prior or {}
         self.site_type_orth_ols = dict(site_type_orth_ols or {})
+        self.site_type_orth_bivariate_ols = dict(site_type_orth_bivariate_ols or {})
         by_pair: dict[tuple[str, str], float] = {}
         by_tf: dict[str, list[tuple[str, float]]] = {}
         prov_map = dict(tf_edge_provenance or {})
@@ -409,7 +456,8 @@ class BiophysicalSidecarAtlas:
             base_dens = compute_utr_seed7_markov_sites_per_mrna(seed7)
             k_mult = compute_seed_nonconserved_sponge_ka_multiplier(seed7)
         if expressed_mean_3utr_length_nt is not None and expressed_mean_3utr_length_nt > 0.0:
-            scale = max(0.15, min(3.0, float(expressed_mean_3utr_length_nt) / MEAN_HUMAN_3UTR_LENGTH_NT))
+            ref_denom = self.reference_mean_utr_length_nt if self.reference_mean_utr_length_nt > 0.0 else MEAN_HUMAN_3UTR_LENGTH_NT
+            scale = max(0.15, min(3.0, float(expressed_mean_3utr_length_nt) / ref_denom))
             base_dens = max(0.035, min(1.50, base_dens * scale))
         return base_dens, k_mult
 
@@ -480,6 +528,8 @@ class BiophysicalSidecarAtlas:
             "seed7MarkovRowStochastic": True,
             "seed7Count": len(self.seed_sites_per_mrna),
             "geneHalfLifeTotalCount": len(self.gene_halflife_hours),
+            "trueUtrLengthGeneCount": len(self.gene_utr_length_nt),
+            "bivariateS3Orthogonalized": bool(self.site_type_orth_bivariate_ols),
             "geneHalfLifeCountsByTier": {
                 "measuredLiteratureConsensus": t_counts.get(0, 0),
                 "functionalGeneFamilyPrior": t_counts.get(1, 0),
@@ -576,6 +626,7 @@ def get_biophysical_sidecar_atlas(
                 else {}
             )
             orth_ols: dict[str, tuple[float, float]] = {}
+            orth_biv_ols: dict[str, tuple[float, float, float, float, float]] = {}
             if (
                 "site_type_orth_names" in raw
                 and "site_type_orth_intercept" in raw
@@ -592,6 +643,40 @@ def get_biophysical_sidecar_atlas(
                     orth_ols["7mer-1a"] = orth_ols["7mer-a1"]
                 if "7mer-1a" in orth_ols and "7mer-a1" not in orth_ols:
                     orth_ols["7mer-a1"] = orth_ols["7mer-1a"]
+            if (
+                "site_type_orth_biv_names" in raw
+                and "site_type_orth_biv_b0" in raw
+                and "site_type_orth_biv_b1_lnkd" in raw
+                and "site_type_orth_biv_b2_lnutr" in raw
+            ):
+                biv_ns = [str(s).strip().lower() for s in raw["site_type_orth_biv_names"]]
+                biv_b0 = [float(x) for x in raw["site_type_orth_biv_b0"]]
+                biv_b1 = [float(x) for x in raw["site_type_orth_biv_b1_lnkd"]]
+                biv_b2 = [float(x) for x in raw["site_type_orth_biv_b2_lnutr"]]
+                biv_mkd = (
+                    [float(x) for x in raw["site_type_orth_biv_mean_lkd"]]
+                    if "site_type_orth_biv_mean_lkd" in raw
+                    else [-3.5] * len(biv_ns)
+                )
+                biv_mlu = (
+                    [float(x) for x in raw["site_type_orth_biv_mean_lnutr"]]
+                    if "site_type_orth_biv_mean_lnutr" in raw
+                    else [math.log(MEAN_HUMAN_3UTR_LENGTH_NT)] * len(biv_ns)
+                )
+                for idx_b in range(min(len(biv_ns), len(biv_b0), len(biv_b1), len(biv_b2))):
+                    orth_biv_ols[biv_ns[idx_b]] = (
+                        biv_b0[idx_b],
+                        biv_b1[idx_b],
+                        biv_b2[idx_b],
+                        biv_mkd[idx_b] if idx_b < len(biv_mkd) else -3.5,
+                        biv_mlu[idx_b] if idx_b < len(biv_mlu) else math.log(MEAN_HUMAN_3UTR_LENGTH_NT),
+                    )
+                if "8mer" in orth_biv_ols and "8mer-1a" not in orth_biv_ols:
+                    orth_biv_ols["8mer-1a"] = orth_biv_ols["8mer"]
+                if "7mer-a1" in orth_biv_ols and "7mer-1a" not in orth_biv_ols:
+                    orth_biv_ols["7mer-1a"] = orth_biv_ols["7mer-a1"]
+                if "7mer-1a" in orth_biv_ols and "7mer-a1" not in orth_biv_ols:
+                    orth_biv_ols["7mer-a1"] = orth_biv_ols["7mer-1a"]
             tf_srcs = [str(s) for s in raw["tf_regulon_src"]]
             tf_dsts = [str(s) for s in raw["tf_regulon_dst"]]
             tf_ws = [float(x) for x in raw["tf_regulon_signed_weight"]]
@@ -614,6 +699,7 @@ def get_biophysical_sidecar_atlas(
                 gene_utr_length_nt=utr_lens,
                 gene_utr_struct_open_prior=utr_open_prior,
                 site_type_orth_ols=orth_ols,
+                site_type_orth_bivariate_ols=orth_biv_ols,
                 tf_regulon_edges=list(zip(tf_srcs, tf_dsts, tf_ws)),
                 tf_edge_provenance=tf_prov,
             )
@@ -693,8 +779,16 @@ def compute_nonconserved_seed_sponge_params(
     return sponge_mass, sponge_ka
 
 
-def resolve_cellular_stoichiometry_prior(tissue_code: str | None = None) -> dict[str, Any]:
-    key = _TISSUE_TO_STOICH_KEY.get(str(tissue_code or "").strip().lower(), "default_mammalian")
+def resolve_cellular_stoichiometry_prior(
+    tissue_code: str | None = None,
+    *,
+    cell_line: str | None = None,
+) -> dict[str, Any]:
+    cl_k = str(cell_line or "").strip().lower().replace("-", "").replace("_", "")
+    if cl_k in _TISSUE_TO_STOICH_KEY:
+        return dict(CELLULAR_STOICHIOMETRY_PRIORS[_TISSUE_TO_STOICH_KEY[cl_k]])
+    tc_k = str(tissue_code or "").strip().lower()
+    key = _TISSUE_TO_STOICH_KEY.get(tc_k, _TISSUE_TO_STOICH_KEY.get(tc_k.replace("-", ""), "default_mammalian"))
     return dict(CELLULAR_STOICHIOMETRY_PRIORS[key])
 
 
@@ -703,21 +797,25 @@ def resolve_effective_stoichiometry_ratio(
     *,
     stoichiometry_mode: str = "fixed_canonical",
     tissue_code: str | None = None,
+    cell_line: str | None = None,
     baseline_tpm: dict[str, float] | None = None,
 ) -> tuple[float, dict[str, Any]]:
-    """Resolve effective intracellular AGO2:mRNA ratio under `stoichiometryMode` (`S2`, `P1-2`).
+    """Resolve effective intracellular AGO2:mRNA ratio under `stoichiometryMode` (`S2`, `G-12`).
 
-    - `"fixed_canonical"` (default on `paper_benchmark_v1_24_0`): returns `base_ratio` unchanged with zero free parameters.
-    - `"lineage_and_ago_mrna_calibrated"`: scales `base_ratio` using zero-free-parameter `S2` cell-lineage cytoplasmic
-      molarity (`chi_lineage`) and observed endogenous RISC effector (`AGO1..4`, `TNRC6A..C`) TPM share (`eta_ago`).
+    - `"fixed_canonical"` (default on `paper_benchmark_v1_25_0`): returns `base_ratio` unchanged with zero free parameters.
+    - `"lineage_and_ago_mrna_calibrated"`: scales `base_ratio` using measured cell-line / lineage cytoplasmic AGO2:mRNA
+      molarity (`chi_lineage`) and empirical-Bayes-regularized observed RISC effector (`AGO1..4`, `TNRC6A..C`) TPM share (`eta_ago`).
     """
     rho_0 = max(1e-4, float(base_ratio))
     mode_clean = str(stoichiometry_mode or "fixed_canonical").strip().lower()
-    prior = resolve_cellular_stoichiometry_prior(tissue_code)
+    prior = resolve_cellular_stoichiometry_prior(tissue_code, cell_line=cell_line)
     def_prior = CELLULAR_STOICHIOMETRY_PRIORS["default_mammalian"]
+    # Compare physical AGO2:mRNA copy ratio moderated by cytoplasmic molarity against mammalian baseline
+    ratio_lin = float(prior["ago2CopiesPerCell"]) / max(1000.0, float(prior["mrnaCopiesPerCell"]))
+    ratio_def = float(def_prior["ago2CopiesPerCell"]) / max(1000.0, float(def_prior["mrnaCopiesPerCell"]))
     c_lin = float(prior["ago2CopiesPerCell"]) / max(0.05, float(prior["cytoplasmicVolumePl"]))
     c_def = float(def_prior["ago2CopiesPerCell"]) / max(0.05, float(def_prior["cytoplasmicVolumePl"]))
-    chi_lin = max(0.35, min(2.8, c_lin / max(1e-9, c_def)))
+    chi_lin = max(0.45, min(2.4, math.sqrt((ratio_lin / max(1e-9, ratio_def)) * (c_lin / max(1e-9, c_def)))))
 
     eta_ago = 1.0
     ago_tpm_sum = 0.0
@@ -731,16 +829,18 @@ def resolve_effective_stoichiometry_ratio(
             for g in ("TNRC6A", "TNRC6B", "TNRC6C")
         )
         tot_tpm = math.fsum(max(0.0, float(v or 0.0)) for v in baseline_tpm.values())
-        if ago_tpm_sum > 0.0 and tot_tpm > 1000.0:
-            # Mammalian somatic consensus AGO1..4 + 0.25*TNRC6A..C share is ~185 TPM per 1e6 total TPM
+        if ago_tpm_sum > 0.0 and tot_tpm > 500.0:
+            # Empirical-Bayes shrinkage toward mammalian somatic consensus (~185 TPM per 1e6 total TPM)
             norm_ago_per_m = ((ago_tpm_sum + 0.25 * tnrc_tpm_sum) / tot_tpm) * 1_000_000.0
-            eta_ago = max(0.35, min(2.8, (norm_ago_per_m + 35.0) / (185.0 + 35.0)))
+            raw_eta = (norm_ago_per_m + 45.0) / (185.0 + 45.0)
+            w_eb = tot_tpm / (tot_tpm + 25_000.0)
+            eta_ago = max(0.45, min(2.4, math.exp(w_eb * math.log(max(0.20, min(4.0, raw_eta))))))
 
     if mode_clean in {"fixed_canonical", "fixed", "canonical", "off"}:
         eff_rho = rho_0
     elif mode_clean in {"lineage_and_ago_mrna_calibrated", "lineage_calibrated", "auto_calibrated"}:
-        scale = math.sqrt(chi_lin * eta_ago) if ago_tpm_sum > 0.0 else math.sqrt(chi_lin)
-        eff_rho = max(0.012, min(0.25, rho_0 * scale))
+        scale = math.pow(chi_lin * eta_ago, 0.40) if ago_tpm_sum > 0.0 else math.sqrt(chi_lin)
+        eff_rho = max(0.015, min(0.22, rho_0 * scale))
     else:
         eff_rho = rho_0
 

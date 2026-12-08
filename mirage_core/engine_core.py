@@ -203,12 +203,14 @@ from mirage_core.biophysics import (
     calibrate_perturbation_log2fc,
     compile_batched_coop_newton_plan,
     compile_transfer_matrix_topology,
+    update_batched_coop_newton_plan_masses,
     compute_cds_decoy_demand_params,
     compute_emergent_specificity_sweet_spot,
     compute_fractional_derepression_eta,
     compute_local_accessibility_multiplier,
     compute_orthogonal_post_binding_efficacy,
     cooperative_boltzmann_factor,
+    exact_adjacent_pair_cooccupancy_from_marginals,
     decompose_calibrated_channels,
     detect_tdmd_susceptible_pairing,
     eval_batched_coop_newton_step,
@@ -267,6 +269,8 @@ from mirage_core.presets import (
     V1_24_0_CANONICAL_PRESET,
     V1_24_1_CANONICAL_PRESET,
     V1_24_1_LINEAGE_STOICH_PRESET,
+    V1_25_0_CANONICAL_PRESET,
+    V1_25_0_LINEAGE_STOICH_PRESET,
 )
 from mirage_core.protocol_card import build_wetlab_protocol_card, design_apa_witness_qpcr_assay
 from mirage_core.reverse_inference import (
@@ -402,6 +406,8 @@ VALID_AGO2_IP_REPLICATE_AGGREGATION_MODES: frozenset[str] = frozenset(
 )
 DEFAULT_AGO2_IP_REPLICATE_AGGREGATION_MODE = "biological_replicates"
 ANALYSIS_PRESET_PROFILES: dict[str, dict[str, Any]] = {
+    "paper_benchmark_v1_25_0": dict(V1_25_0_CANONICAL_PRESET),
+    "paper_benchmark_v1_25_0_lineage_stoich": dict(V1_25_0_LINEAGE_STOICH_PRESET),
     "paper_benchmark_v1_24_1": dict(V1_24_1_CANONICAL_PRESET),
     "paper_benchmark_v1_24_1_lineage_stoich": dict(V1_24_1_LINEAGE_STOICH_PRESET),
     "paper_benchmark_v1_24_0": dict(V1_24_0_CANONICAL_PRESET),
@@ -1381,8 +1387,8 @@ def read_alias_map(conn: sqlite3.Connection) -> dict[str, tuple[str, ...]]:
         for row in conn.execute("SELECT alias_key, canonical_name FROM mirna_legacy_name_map"):
             grouped.setdefault(str(row[0]), set()).add(str(row[1]))
     res_map = {key: tuple(sorted(values)) for key, values in grouped.items()}
-    cat_s, maj_s = query_catalog_and_major_guides(conn)
-    register_alias_map_metadata(res_map, cat_s, maj_s)
+    cat_s, maj_s, bare_arms = query_catalog_and_major_guides(conn)
+    register_alias_map_metadata(res_map, cat_s, maj_s, bare_arms)
     if cache_tok is not None:
         with _ALIAS_MAP_LOCK:
             if len(_ALIAS_MAP_CACHE) >= 16:
@@ -9796,11 +9802,13 @@ def _eval_transcript_subpop_survival(
     site_contribs: list[tuple[int, int, float, float]],
     survival_formula: str = DEFAULT_CONTINUOUS_SURVIVAL_FORMULA,
     close_site_mode: str = DEFAULT_CLOSE_SITE_INTERACTION_MODE,
+    steric_gap_nt: int = DEFAULT_COOP_STERIC_CLASH_NT,
 ) -> float:
-    """Evaluate transcript-subpopulation survival `S_{g,t}` from pre-resolved disjoint site occupancies."""
+    """Evaluate transcript-subpopulation survival `S_{g,t}` from pre-resolved site occupancies (`G-11` exact `P_adj`)."""
     if not site_contribs:
         return 1.0
     coop_bonus = 0.0
+    coop_rate_synergy = 0.0
     if close_site_mode in COOPERATIVE_CLOSE_SITE_MODES and len(site_contribs) >= 2:
         coop_scale = COOP_CATALYTIC_BURST_PROXIMATE if close_site_mode == "proximate_cooperative" else COOP_CATALYTIC_BURST_BOLTZMANN
         s_ord = sorted((s for s in site_contribs if s[1] > 0 and s[2] > 0.0), key=lambda x: (x[1], x[0]))
@@ -9809,7 +9817,20 @@ def _eval_transcript_subpop_survival(
             us_b, _ue_b, th_b, eff_b = s_ord[a_i + 1]
             gap_nt = us_b - ue_a - 1
             if 8 <= gap_nt <= 35:
-                coop_bonus += coop_scale * (eff_a + eff_b) * th_a * th_b
+                p_adj_ab = exact_adjacent_pair_cooccupancy_from_marginals(
+                    th_a,
+                    th_b,
+                    gap_nt,
+                    close_site_mode=close_site_mode,
+                    steric_gap_nt=steric_gap_nt,
+                )
+                if p_adj_ab > 0.0:
+                    ea_pos = max(0.0, float(eff_a))
+                    eb_pos = max(0.0, float(eff_b))
+                    coop_bonus += coop_scale * (ea_pos + eb_pos) * p_adj_ab
+                    rate_a = math.pow(2.0, min(4.5, ea_pos)) - 1.0
+                    rate_b = math.pow(2.0, min(4.5, eb_pos)) - 1.0
+                    coop_rate_synergy += coop_scale * (rate_a + rate_b) * p_adj_ab
 
     if survival_formula == "multiplicative_destabilization":
         # Group exact shared coordinates so exclusive binding states never take an unphysical product across guides
@@ -9832,9 +9853,7 @@ def _eval_transcript_subpop_survival(
             (math.pow(2.0, min(4.5, max(0.0, eff_j))) - 1.0) * th_j
             for _us, _ue, th_j, eff_j in site_contribs
             if th_j > 0.0
-        )
-        if coop_bonus > 0.0:
-            rate_sum += math.pow(2.0, min(4.5, coop_bonus)) - 1.0
+        ) + coop_rate_synergy
         return max(math.pow(2.0, -4.5), min(1.0, 1.0 / (1.0 + max(0.0, rate_sum))))
 
     l_raw = math.fsum(th_j * eff_j for _us, _ue, th_j, eff_j in site_contribs if th_j > 0.0) + coop_bonus
@@ -9919,6 +9938,9 @@ def run_continuous_langmuir_simulation(
     collect_adopted_site_details: bool = False,
     include_match_rows: bool = True,
     point_prediction_only: bool = False,
+    skip_cf_sites: bool = False,
+    cf_only_for_genes: set[str] | None = None,
+    skip_isoform_bounds_and_alloc: bool = False,
     input_type: str = "ngs",
     apo_ago2_turnover_ratio: float = DEFAULT_APO_AGO2_TURNOVER_RATIO,
     cds_decoy_demand_fraction: float = 0.0,
@@ -10336,6 +10358,26 @@ def run_continuous_langmuir_simulation(
             for e_s in (prof_sq or ())
         )
     )
+    _csr_guide_cache_map: dict[tuple[str, tuple[str, ...], bool], tuple[bool, dict[str, list[Any]], int, int, tuple[Any, ...]]] | None = None
+    if (
+        HAS_NUMPY
+        and not has_any_seq_backed_utr
+        and not masked_site_keys
+        and not physical_site_affinity_overrides
+        and site_bundle.get("storageBackend") == "csr_mmap_v1"
+        and (csr_gui_sim_idx is not None or csr_fam_sim_idx is not None)
+    ):
+        _expr_genes_sig = hashlib.sha1(
+            "\n".join(genes[gi_c] for gi_c, mc_c in enumerate(m_conc_list) if mc_c > 0.0).encode("utf-8")
+        ).digest()
+        _csr_tx_key = (str(site_bundle.get("dbContentHash") or ""), _expr_genes_sig, str(eff_overlap_mode))
+        _csr_cache_root = globals().setdefault("_CSR_EXPRESSED_GUIDE_SITES_CACHE", {})
+        _csr_guide_cache_map = _csr_cache_root.get(_csr_tx_key)
+        if _csr_guide_cache_map is None:
+            if len(_csr_cache_root) >= 6:
+                _csr_cache_root.clear()
+            _csr_guide_cache_map = {}
+            _csr_cache_root[_csr_tx_key] = _csr_guide_cache_map
 
     for m_name, w_val, _f_loaded, f_m, _f_seq, fams_t, extra_slist in per_guide_specs:
         skip_db_m = eff_skip_db_mirnas is not None and m_name in eff_skip_db_mirnas
@@ -10378,6 +10420,51 @@ def run_continuous_langmuir_simulation(
             and all((site_bundle.get("has_sites") and fk in _by_f_obj) for fk in fams_t)
         )
         if use_csr_zero_tuple:
+            _csr_g_ckey = (m_name, fams_t, bool(has_guide_specific))
+            _csr_g_hit = _csr_guide_cache_map.get(_csr_g_ckey) if _csr_guide_cache_map is not None else None
+            if _csr_g_hit is not None:
+                has_any_db_rows_z, accepted_by_gene_z, grp_bkd_z, grp_cfb_z, sig_kz = _csr_g_hit
+                if not has_any_db_rows_z and not has_guide_specific:
+                    no_target_mirnas.add(m_name)
+                    w_unindexed += w_val
+                    cnt_unindexed += 1
+                    unindexed_accessible_by_guide[m_name] = f_m
+                    sig_unidx_z2: tuple[Any, ...] = ("unindexed", m_name)
+                    pooled_groups_by_sig[sig_unidx_z2] = {
+                        "members": [(m_name, f_m)],
+                        "fams": fams_t,
+                        "has_any_spec": False,
+                        "is_unindexed": not is_masked_guide_m,
+                        "is_masked_guide": is_masked_guide_m,
+                        "accepted_by_gene": {},
+                    }
+                    pooled_group_order.append(sig_unidx_z2)
+                    continue
+                biochem_kd_site_entries += grp_bkd_z
+                context_fallback_site_entries += grp_cfb_z
+                if not accepted_by_gene_z:
+                    w_pred_unexp += w_val
+                    cnt_pred_unexp += 1
+                else:
+                    if has_guide_specific:
+                        w_guide_spec += w_val
+                        cnt_guide_spec += 1
+                    else:
+                        w_fam_fallback += w_val
+                        cnt_fam_fallback += 1
+                if sig_kz not in pooled_groups_by_sig:
+                    pooled_groups_by_sig[sig_kz] = {
+                        "members": [],
+                        "fams": fams_t,
+                        "has_any_spec": True,
+                        "is_unindexed": False,
+                        "accepted_by_gene": accepted_by_gene_z,
+                        "_grp_bkd_cnt": grp_bkd_z,
+                        "_grp_cfb_cnt": grp_cfb_z,
+                    }
+                    pooled_group_order.append(sig_kz)
+                pooled_groups_by_sig[sig_kz]["members"].append((m_name, f_m))
+                continue
             # Ensure supplementary index cache is populated once per (db, guide, fams) if guide-specific
             gui_b_z = _by_g_obj.backing
             fam_b_z = _by_f_obj.backing
@@ -10390,14 +10477,17 @@ def run_continuous_langmuir_simulation(
                     if hi_gz > lo_gz:
                         has_any_db_rows_z = True
                     ck_sz = (str(site_bundle.get("dbContentHash") or ""), m_name, tuple(fams_t))
-                    if ck_sz not in _CSR_GUIDE_SUPP_IDX_CACHE and fam_b_z is not None:
+                    with _CSR_GUIDE_SUPP_IDX_LOCK:
+                        has_supp_cached = ck_sz in _CSR_GUIDE_SUPP_IDX_CACHE
+                    if not has_supp_cached and fam_b_z is not None:
                         _resolve_canonical_guide_db_site_records(
                             site_bundle, m_name, fams_t, fallback_sites_by_fam=fallback_sites_by_fam, csr_gui_mask=csr_gui_mask, csr_fam_mask=csr_fam_mask
                         )
                     sl_gz = gui_b_z.extract_expressed_slice_arrays(lo_gz, hi_gz, csr_gui_sim_idx)
                     if sl_gz is not None and sl_gz["size"] > 0:
                         csr_slices_z.append(sl_gz)
-                    supp_z = _CSR_GUIDE_SUPP_IDX_CACHE.get(ck_sz)
+                    with _CSR_GUIDE_SUPP_IDX_LOCK:
+                        supp_z = _CSR_GUIDE_SUPP_IDX_CACHE.get(ck_sz)
                     if fam_b_z is not None and supp_z is not None and len(supp_z) > 0:
                         has_any_db_rows_z = True
                         sl_fz = fam_b_z.extract_expressed_index_arrays(supp_z, csr_fam_sim_idx)
@@ -10437,6 +10527,8 @@ def run_continuous_langmuir_simulation(
                             csr_slices_z.append(sl_fz)
 
             if not has_any_db_rows_z and not has_guide_specific:
+                if _csr_guide_cache_map is not None:
+                    _csr_guide_cache_map[_csr_g_ckey] = (False, {}, 0, 0, ("unindexed", m_name))
                 no_target_mirnas.add(m_name)
                 w_unindexed += w_val
                 cnt_unindexed += 1
@@ -10539,6 +10631,8 @@ def run_continuous_langmuir_simulation(
                             for (_g_s, tx_s, us_s, ue_s, st_s, ucs_s, air_s, ka_s, bkd_s, _lk_s) in accepted_by_gene_z[gn_s]
                         ),
                     )
+            if _csr_guide_cache_map is not None:
+                _csr_guide_cache_map[_csr_g_ckey] = (has_any_db_rows_z, accepted_by_gene_z, grp_bkd_z, grp_cfb_z, sig_kz)
             if sig_kz not in pooled_groups_by_sig:
                 pooled_groups_by_sig[sig_kz] = {
                     "members": [],
@@ -10953,6 +11047,9 @@ def run_continuous_langmuir_simulation(
         if _utr_m_sum > 0.0:
             expressed_mean_3utr_len_sp = _utr_w_sum / _utr_m_sum
 
+    _tot_expr_mass_const = math.fsum(m_conc_list)
+    _n_modeled_pos_const = sum(1 for mc_v in m_conc_list if mc_v > 0.0)
+
     for sig_key in pooled_group_order:
         grp = pooled_groups_by_sig[sig_key]
         m_entries = grp["members"]
@@ -11018,17 +11115,6 @@ def run_continuous_langmuir_simulation(
                 s_pos = len(s_gi)
                 s_gi.append(gi)
                 s_air.append(u_gs)
-                _st_loc_k = str(stype or "").split(";", 1)[0].strip().lower()
-                _exp_cs_loc = -0.12
-                if _ln_kd is not None and math.isfinite(float(_ln_kd)):
-                    _ols_p = (
-                        _sc_atlas_sp.site_type_orth_ols.get(_st_loc_k)
-                        if (_sc_atlas_sp is not None and _st_loc_k in _sc_atlas_sp.site_type_orth_ols)
-                        else None
-                    )
-                    if _ols_p is not None:
-                        _exp_cs_loc = _ols_p[0] + _ols_p[1] * float(_ln_kd)
-                _loc_ctx_delta = _exp_cs_loc - float(unadj_cs)
                 acc_mult_r = compute_local_accessibility_multiplier(
                     us,
                     local_utr_seq=_gene_single_seq_loc,
@@ -11036,7 +11122,6 @@ def run_continuous_langmuir_simulation(
                     mre_rel_end=(ue if _gene_single_seq_loc and ue > 0 else None),
                     utr_length_nt=_gene_utr_len_loc,
                     gene_symbol=gn,
-                    local_context_delta=_loc_ctx_delta,
                     mode=local_accessibility_mode,
                 )
                 s_ka.append(CALIBRATED_FREE_AGO2_ACTIVITY_SCALE * ka_rel * acc_mult_r)
@@ -11044,7 +11129,14 @@ def run_continuous_langmuir_simulation(
                     rep_scale * UNIFORM_CONSTANT_POST_BINDING_EFFICACY
                     if eff_post_binding_mode == "uniform_constant"
                     else (
-                        compute_orthogonal_post_binding_efficacy(unadj_cs, stype, rep_scale, predicted_ln_kd=_ln_kd)
+                        compute_orthogonal_post_binding_efficacy(
+                            unadj_cs,
+                            stype,
+                            rep_scale,
+                            predicted_ln_kd=_ln_kd,
+                            utr_length_nt=_gene_utr_len_loc,
+                            gene_symbol=gn,
+                        )
                         if eff_post_binding_mode == "pure_context_orthogonal"
                         else rep_scale * (0.18 + 1.35 * max(0.0, -unadj_cs))
                     )
@@ -11130,8 +11222,8 @@ def run_continuous_langmuir_simulation(
             rep_m_name = str(m_entries[0][0]) if m_entries else ""
             rep_g_seq = seq_by_m_all.get(rep_m_name, "")
             mean_utr_ka = (utr_ka_weighted_sum / utr_site_mass_sum) if utr_site_mass_sum > 0.0 else 1.0
-            tot_expr_mass_cds = math.fsum(m_conc_list)
-            n_modeled_pos_cds = sum(1 for mc_v in m_conc_list if mc_v > 0.0)
+            tot_expr_mass_cds = _tot_expr_mass_const
+            n_modeled_pos_cds = _n_modeled_pos_const
             cds_base_mol, cds_ka_val = compute_cds_decoy_demand_params(
                 rep_g_seq,
                 utr_site_mass_sum,
@@ -11159,8 +11251,8 @@ def run_continuous_langmuir_simulation(
             rep_m_sp = str(m_entries[0][0]) if m_entries else ""
             rep_seq_sp = seq_by_m_all.get(rep_m_sp, "")
             mean_utr_ka_sp = (utr_ka_weighted_sum / utr_site_mass_sum) if utr_site_mass_sum > 0.0 else 1.25
-            tot_expr_mass_sp = math.fsum(m_conc_list)
-            n_modeled_pos_sp = sum(1 for mc_v in m_conc_list if mc_v > 0.0)
+            tot_expr_mass_sp = _tot_expr_mass_const
+            n_modeled_pos_sp = _n_modeled_pos_const
             sponge_base_mol, sponge_ka_val = compute_nonconserved_seed_sponge_params(
                 rep_seq_sp,
                 utr_site_mass_sum,
@@ -11423,6 +11515,9 @@ def run_continuous_langmuir_simulation(
     shared_loci_count = len(coupled_components)
     solver_steps_total = 0
     coupled_outer_iterations = 0
+    _warm_batched_plan: dict[str, Any] | None = None
+    _warm_h_inv: Any = None
+    _warm_h_nck: int = -1
 
     def _eval_subpop_thetas_unified(comp: dict[str, Any], sp_obj: dict[str, Any], z_sub: list[float]) -> list[float]:
         if comp.get("use_coop_tm"):
@@ -11948,34 +12043,73 @@ def run_continuous_langmuir_simulation(
                                                 row_hess[cb] += mol_w * row_cov[b_loc]
                         return phi_val, grad_u, hess_u
 
+                    _warm_batched_plan = batched_nw_plan
                     f_tots = [float(rec["f_tot"]) for rec in coupled_recs]
                     u_maxs = [math.log(max(1e-300, ft)) for ft in f_tots]
                     u_cur = [
                         min(u_maxs[i], math.log(max(1e-300, float(coupled_recs[i]["f_free"]))))
                         for i in range(n_c_recs)
                     ]
-                    for _nw_iter in range(35):
+                    prev_norm_0: float | None = None
+                    force_hess_0 = True
+                    for _nw_iter in range(45):
                         coupled_outer_iterations += 1
                         solver_steps_total += n_c_recs
-                        cur_phi, g_vec, h_mat = _eval_convex_potential_grad_and_spd_hessian(u_cur, compute_hess=True)
-                        assert h_mat is not None
-                        cur_norm = max((abs(v) for v in g_vec), default=0.0)
-                        if cur_norm <= 1e-14:
-                            break
-                        neg_g = [-v for v in g_vec]
-                        if HAS_NUMPY and n_c_recs >= 8:
-                            try:
-                                h_np_s0 = np.array(h_mat, dtype=np.float64, copy=True)
-                                h_np_s0.flat[:: n_c_recs + 1] += 1e-18
-                                delta_u = np.linalg.solve(h_np_s0, np.asarray(neg_g, dtype=np.float64)).tolist()
-                            except Exception:
+                        used_chord_0 = False
+                        delta_u: list[float] = []
+                        if (
+                            HAS_NUMPY
+                            and batched_nw_plan is not None
+                            and n_c_recs >= 8
+                            and not force_hess_0
+                            and _warm_h_inv is not None
+                        ):
+                            cur_phi, g_vec, _ = _eval_convex_potential_grad_and_spd_hessian(u_cur, compute_hess=False)
+                            cur_norm = max((abs(v) for v in g_vec), default=0.0)
+                            if cur_norm <= 1e-14:
+                                break
+                            if prev_norm_0 is None or cur_norm <= 0.70 * prev_norm_0:
+                                g_arr_0 = np.asarray(g_vec, dtype=np.float64)
+                                du_np_0 = _warm_h_inv @ (-g_arr_0)
+                                gdot_0 = float(np.dot(g_arr_0, du_np_0))
+                                if math.isfinite(gdot_0) and gdot_0 < -1e-30:
+                                    delta_u = du_np_0.tolist()
+                                    used_chord_0 = True
+                            if not used_chord_0:
+                                force_hess_0 = True
+                        if not used_chord_0:
+                            cur_phi, g_vec, h_mat = _eval_convex_potential_grad_and_spd_hessian(u_cur, compute_hess=True)
+                            assert h_mat is not None
+                            cur_norm = max((abs(v) for v in g_vec), default=0.0)
+                            if cur_norm <= 1e-14:
+                                if HAS_NUMPY and n_c_recs >= 8 and _warm_h_inv is None:
+                                    try:
+                                        h_np_s0 = np.array(h_mat, dtype=np.float64, copy=True)
+                                        h_np_s0.flat[:: n_c_recs + 1] += 1e-18
+                                        _warm_h_inv = np.linalg.inv(h_np_s0)
+                                        _warm_h_nck = n_c_recs
+                                    except Exception:
+                                        pass
+                                break
+                            neg_g = [-v for v in g_vec]
+                            if HAS_NUMPY and n_c_recs >= 8:
+                                try:
+                                    h_np_s0 = np.array(h_mat, dtype=np.float64, copy=True)
+                                    h_np_s0.flat[:: n_c_recs + 1] += 1e-18
+                                    _warm_h_inv = np.linalg.inv(h_np_s0)
+                                    _warm_h_nck = n_c_recs
+                                    force_hess_0 = False
+                                    delta_u = (_warm_h_inv @ np.asarray(neg_g, dtype=np.float64)).tolist()
+                                except Exception:
+                                    _warm_h_inv = None
+                                    delta_u = _solve_spd_linear_system_cholesky(
+                                        h_mat.tolist() if hasattr(h_mat, "tolist") else h_mat, neg_g
+                                    )
+                            else:
                                 delta_u = _solve_spd_linear_system_cholesky(
                                     h_mat.tolist() if hasattr(h_mat, "tolist") else h_mat, neg_g
                                 )
-                        else:
-                            delta_u = _solve_spd_linear_system_cholesky(
-                                h_mat.tolist() if hasattr(h_mat, "tolist") else h_mat, neg_g
-                            )
+                        prev_norm_0 = cur_norm
                         max_du = max((abs(v) for v in delta_u), default=0.0)
                         alpha = min(1.0, 12.0 / max_du) if max_du > 12.0 else 1.0
                         accepted_u: list[float] | None = None
@@ -11996,7 +12130,12 @@ def run_continuous_langmuir_simulation(
                                 break
                             alpha *= 0.5
                         if accepted_u is None:
+                            if used_chord_0:
+                                force_hess_0 = True
+                                continue
                             break
+                        if alpha < 0.25:
+                            force_hess_0 = True
                         u_cur = accepted_u
 
                     for idx_c, rec in enumerate(coupled_recs):
@@ -12333,6 +12472,8 @@ def run_continuous_langmuir_simulation(
 
             kinetic_subpop_table_snap = kin_specs_by_gi
 
+            _spec_vidx_map: dict[tuple[int, int], int] = {}
+            _m_var_eq_fin_saved: list[float] | None = None
             if use_target_dep and active_group_records:
                 # Flatten active-site-bearing isoform subpopulations across expressed genes for Anderson AA(5) root-finding
                 var_subpops: list[tuple[int, bool, float, list[int], set[int]]] = []
@@ -12341,13 +12482,14 @@ def run_continuous_langmuir_simulation(
                 m_var_cur: list[float] = []
                 for gi_k, (has_exp_k, _z0_k, specs_b) in kin_specs_by_gi.items():
                     g_sites_k = site_locs_by_gi.get(gi_k, [])
-                    for w_b, s_ref_b, c_unrep_b, jl_b in specs_b:
+                    for idx_sp_b, (w_b, s_ref_b, c_unrep_b, jl_b) in enumerate(specs_b):
                         if c_unrep_b <= 0.0:
                             continue
                         if not jl_b:
                             const_mass_by_gi[gi_k] += c_unrep_b
                         else:
                             v_idx = len(var_subpops)
+                            _spec_vidx_map[(gi_k, idx_sp_b)] = v_idx
                             var_subpops.append((gi_k, has_exp_k, c_unrep_b, jl_b, set(jl_b)))
                             var_indices_by_gi.setdefault(gi_k, []).append(v_idx)
                             if use_base_cal:
@@ -12437,13 +12579,19 @@ def run_continuous_langmuir_simulation(
                 else:
                     _compiled_var_plans = [None] * len(var_subpops)
 
-                _vp_has_none = any(p is None for p in _compiled_var_plans)
+                _vp_none_indices: list[int] = [
+                    _vi_n for _vi_n, _pl_n in enumerate(_compiled_var_plans) if _pl_n is None
+                ]
                 _vp_unc_arrays: tuple[Any, Any, Any, Any] | None = None
                 _vp_pair_arrays: tuple[Any, Any, Any, Any, Any, Any, Any, Any, Any] | None = None
+                _vp_tri_arrays: tuple[Any, ...] | None = None
+                _vp_qua_arrays: tuple[Any, ...] | None = None
                 _vp_multi_items: list[tuple[int, Any, Any, Any]] = []
                 _vp_cunr_np: Any = None
-                if HAS_NUMPY and not _vp_has_none and len(_compiled_var_plans) > 0:
-                    _vp_cunr_np = np.asarray([p[0] for p in _compiled_var_plans], dtype=np.float64)  # type: ignore[index]
+                if HAS_NUMPY and len(_compiled_var_plans) > len(_vp_none_indices):
+                    _vp_cunr_np = np.asarray(
+                        [(p[0] if p is not None else 0.0) for p in _compiled_var_plans], dtype=np.float64
+                    )
                     _u_vi: list[int] = []
                     _u_r: list[int] = []
                     _u_ka: list[float] = []
@@ -12457,6 +12605,38 @@ def run_continuous_langmuir_simulation(
                     _p_rt1: list[float] = []
                     _p_om: list[float] = []
                     _p_bw: list[float] = []
+                    _t3_vi: list[int] = []
+                    _t3_r0: list[int] = []
+                    _t3_ka0: list[float] = []
+                    _t3_rt0: list[float] = []
+                    _t3_r1: list[int] = []
+                    _t3_ka1: list[float] = []
+                    _t3_rt1: list[float] = []
+                    _t3_r2: list[int] = []
+                    _t3_ka2: list[float] = []
+                    _t3_rt2: list[float] = []
+                    _t3_om01: list[float] = []
+                    _t3_om12: list[float] = []
+                    _t3_om02: list[float] = []
+                    _t3_bw01: list[float] = []
+                    _t3_bw12: list[float] = []
+                    _t3_bw02: list[float] = []
+                    _q4_vi: list[int] = []
+                    _q4_r: list[list[int]] = [[], [], [], []]
+                    _q4_ka: list[list[float]] = [[], [], [], []]
+                    _q4_rt: list[list[float]] = [[], [], [], []]
+                    _q4_om: dict[tuple[int, int], list[float]] = {(0, 1): [], (0, 2): [], (0, 3): [], (1, 2): [], (1, 3): [], (2, 3): []}
+                    _q4_bw: dict[tuple[int, int], list[float]] = {(0, 1): [], (0, 2): [], (0, 3): [], (1, 2): [], (1, 3): [], (2, 3): []}
+                    _cfac_t3 = (
+                        (
+                            COOP_CATALYTIC_BURST_PROXIMATE
+                            if eff_close_site_mode == "proximate_cooperative"
+                            else COOP_CATALYTIC_BURST_BOLTZMANN
+                        )
+                        if is_coop_hamiltonian
+                        else 0.0
+                    )
+                    _min_g_t3 = max(eff_clash_gap_nt, 8)
                     for _vi_p, _pl_p in enumerate(_compiled_var_plans):
                         if _pl_p is None:
                             continue
@@ -12476,7 +12656,51 @@ def run_continuous_langmuir_simulation(
                             _p_om.append(_omp)
                             _p_bw.append(_bwp)
                         for _spc, _tpc, _specsc in _pl_p[3]:
-                            _vp_multi_items.append((_vi_p, _spc, _tpc, _specsc))
+                            if (
+                                len(_spc) == 3
+                                and 0 < _spc[0][1] <= _spc[1][1] <= _spc[2][1]
+                                and _spc[0][0] <= _spc[0][1]
+                                and _spc[1][0] <= _spc[1][1]
+                                and _spc[2][0] <= _spc[2][1]
+                            ):
+                                (_s0t, _e0t), (_s1t, _e1t), (_s2t, _e2t) = _spc
+                                _g01 = _s1t - _e0t - 1
+                                _g12 = _s2t - _e1t - 1
+                                _g02 = _s2t - _e0t - 1
+                                _om01 = cooperative_boltzmann_factor(_g01, steric_gap_nt=eff_clash_gap_nt, close_site_mode=eff_close_site_mode)
+                                _om12 = cooperative_boltzmann_factor(_g12, steric_gap_nt=eff_clash_gap_nt, close_site_mode=eff_close_site_mode)
+                                _om02 = cooperative_boltzmann_factor(_g02, steric_gap_nt=eff_clash_gap_nt, close_site_mode=eff_close_site_mode)
+                                (_tr0, _tk0, _trt0), (_tr1, _tk1, _trt1), (_tr2, _tk2, _trt2) = _specsc
+                                _t3_vi.append(_vi_p)
+                                _t3_r0.append(_tr0); _t3_ka0.append(_tk0); _t3_rt0.append(_trt0)
+                                _t3_r1.append(_tr1); _t3_ka1.append(_tk1); _t3_rt1.append(_trt1)
+                                _t3_r2.append(_tr2); _t3_ka2.append(_tk2); _t3_rt2.append(_trt2)
+                                _t3_om01.append(_om01); _t3_om12.append(_om12); _t3_om02.append(_om02)
+                                _t3_bw01.append((_cfac_t3 * (_trt0 + _trt1)) if (is_coop_hamiltonian and _om01 > 0.0 and _min_g_t3 <= _g01 <= 35) else 0.0)
+                                _t3_bw12.append((_cfac_t3 * (_trt1 + _trt2)) if (is_coop_hamiltonian and _om12 > 0.0 and _min_g_t3 <= _g12 <= 35) else 0.0)
+                                _t3_bw02.append((_cfac_t3 * (_trt0 + _trt2)) if (is_coop_hamiltonian and _om02 > 0.0 and _min_g_t3 <= _g02 <= 35) else 0.0)
+                            elif (
+                                len(_spc) == 4
+                                and 0 < _spc[0][1] <= _spc[1][1] <= _spc[2][1] <= _spc[3][1]
+                                and all(0 < _spc[iq][0] <= _spc[iq][1] for iq in range(4))
+                            ):
+                                _q4_vi.append(_vi_p)
+                                for iq in range(4):
+                                    _q4_r[iq].append(_specsc[iq][0])
+                                    _q4_ka[iq].append(_specsc[iq][1])
+                                    _q4_rt[iq].append(_specsc[iq][2])
+                                for iaq in range(4):
+                                    for ibq in range(iaq + 1, 4):
+                                        _gab = _spc[ibq][0] - _spc[iaq][1] - 1
+                                        _omab = cooperative_boltzmann_factor(_gab, steric_gap_nt=eff_clash_gap_nt, close_site_mode=eff_close_site_mode)
+                                        _q4_om[(iaq, ibq)].append(_omab)
+                                        _q4_bw[(iaq, ibq)].append(
+                                            (_cfac_t3 * (_specsc[iaq][2] + _specsc[ibq][2]))
+                                            if (is_coop_hamiltonian and _omab > 0.0 and _min_g_t3 <= _gab <= 35)
+                                            else 0.0
+                                        )
+                            else:
+                                _vp_multi_items.append((_vi_p, _spc, _tpc, _specsc))
                     if _u_vi:
                         _vp_unc_arrays = (
                             np.asarray(_u_vi, dtype=np.intp),
@@ -12495,6 +12719,24 @@ def run_continuous_langmuir_simulation(
                             np.asarray(_p_rt1, dtype=np.float64),
                             np.asarray(_p_om, dtype=np.float64),
                             np.asarray(_p_bw, dtype=np.float64),
+                        )
+                    if _t3_vi:
+                        _vp_tri_arrays = (
+                            np.asarray(_t3_vi, dtype=np.intp),
+                            np.asarray(_t3_r0, dtype=np.intp), np.asarray(_t3_ka0, dtype=np.float64), np.asarray(_t3_rt0, dtype=np.float64),
+                            np.asarray(_t3_r1, dtype=np.intp), np.asarray(_t3_ka1, dtype=np.float64), np.asarray(_t3_rt1, dtype=np.float64),
+                            np.asarray(_t3_r2, dtype=np.intp), np.asarray(_t3_ka2, dtype=np.float64), np.asarray(_t3_rt2, dtype=np.float64),
+                            np.asarray(_t3_om01, dtype=np.float64), np.asarray(_t3_om12, dtype=np.float64), np.asarray(_t3_om02, dtype=np.float64),
+                            np.asarray(_t3_bw01, dtype=np.float64), np.asarray(_t3_bw12, dtype=np.float64), np.asarray(_t3_bw02, dtype=np.float64),
+                        )
+                    if _q4_vi:
+                        _vp_qua_arrays = (
+                            np.asarray(_q4_vi, dtype=np.intp),
+                            tuple(np.asarray(_q4_r[iq], dtype=np.intp) for iq in range(4)),
+                            tuple(np.asarray(_q4_ka[iq], dtype=np.float64) for iq in range(4)),
+                            tuple(np.asarray(_q4_rt[iq], dtype=np.float64) for iq in range(4)),
+                            {kp: np.asarray(vl, dtype=np.float64) for kp, vl in _q4_om.items()},
+                            {kp: np.asarray(vl, dtype=np.float64) for kp, vl in _q4_bw.items()},
                         )
 
                 def _eval_eq_var_masses_at_current_f() -> list[float]:
@@ -12528,6 +12770,69 @@ def run_continuous_langmuir_simulation(
                                 + np.where((pbw > 0.0) & (z01_p > 0.0), pbw * z01_p, 0.0)
                             ) * inv_zp
                             k_risc_np += np.bincount(pvi, weights=pair_w, minlength=n_vp)
+                        if _vp_tri_arrays is not None:
+                            (
+                                tvi,
+                                tr0, tka0, trt0,
+                                tr1, tka1, trt1,
+                                tr2, tka2, trt2,
+                                tom01, tom12, tom02,
+                                tbw01, tbw12, tbw02,
+                            ) = _vp_tri_arrays
+                            tz0 = tka0 * f_np_r[tr0]
+                            tz1 = tka1 * f_np_r[tr1]
+                            tz2 = tka2 * f_np_r[tr2]
+                            tt01 = tom01 * tz0 * tz1
+                            tt12 = tom12 * tz1 * tz2
+                            tt02 = tom02 * tz0 * tz2
+                            tt012 = (tom01 * tom12) * tz0 * tz1 * tz2
+                            inv_zt3 = 1.0 / (1.0 + tz0 + tz1 + tz2 + tt01 + tt02 + tt12 + tt012)
+                            tri_w = (
+                                trt0 * (tz0 + tt01 + tt02 + tt012)
+                                + trt1 * (tz1 + tt01 + tt12 + tt012)
+                                + trt2 * (tz2 + tt02 + tt12 + tt012)
+                                + tbw01 * (tt01 + tt012)
+                                + tbw12 * (tt12 + tt012)
+                                + tbw02 * tt02
+                            ) * inv_zt3
+                            k_risc_np += np.bincount(tvi, weights=tri_w, minlength=n_vp)
+                        if _vp_qua_arrays is not None:
+                            qvi, qr, qka, qrt, qom, qbw = _vp_qua_arrays
+                            qz0 = qka[0] * f_np_r[qr[0]]
+                            qz1 = qka[1] * f_np_r[qr[1]]
+                            qz2 = qka[2] * f_np_r[qr[2]]
+                            qz3 = qka[3] * f_np_r[qr[3]]
+                            qom01, qom02, qom03 = qom[(0, 1)], qom[(0, 2)], qom[(0, 3)]
+                            qom12, qom13, qom23 = qom[(1, 2)], qom[(1, 3)], qom[(2, 3)]
+                            qt01 = qom01 * qz0 * qz1
+                            qt02 = qom02 * qz0 * qz2
+                            qt03 = qom03 * qz0 * qz3
+                            qt12 = qom12 * qz1 * qz2
+                            qt13 = qom13 * qz1 * qz3
+                            qt23 = qom23 * qz2 * qz3
+                            qt012 = (qom01 * qom12) * qz0 * qz1 * qz2
+                            qt013 = (qom01 * qom13) * qz0 * qz1 * qz3
+                            qt023 = (qom02 * qom23) * qz0 * qz2 * qz3
+                            qt123 = (qom12 * qom23) * qz1 * qz2 * qz3
+                            qt0123 = (qom01 * qom12 * qom23) * qz0 * qz1 * qz2 * qz3
+                            inv_zq4 = 1.0 / (
+                                1.0 + qz0 + qz1 + qz2 + qz3
+                                + qt01 + qt02 + qt03 + qt12 + qt13 + qt23
+                                + qt012 + qt013 + qt023 + qt123 + qt0123
+                            )
+                            qua_w = (
+                                qrt[0] * (qz0 + qt01 + qt02 + qt03 + qt012 + qt013 + qt023 + qt0123)
+                                + qrt[1] * (qz1 + qt01 + qt12 + qt13 + qt012 + qt013 + qt123 + qt0123)
+                                + qrt[2] * (qz2 + qt02 + qt12 + qt23 + qt012 + qt023 + qt123 + qt0123)
+                                + qrt[3] * (qz3 + qt03 + qt13 + qt23 + qt013 + qt023 + qt123 + qt0123)
+                                + qbw[(0, 1)] * (qt01 + qt012 + qt013 + qt0123)
+                                + qbw[(1, 2)] * (qt12 + qt012 + qt123 + qt0123)
+                                + qbw[(2, 3)] * (qt23 + qt023 + qt123 + qt0123)
+                                + qbw[(0, 2)] * (qt02 + qt023)
+                                + qbw[(1, 3)] * (qt13 + qt013)
+                                + qbw[(0, 3)] * qt03
+                            ) * inv_zq4
+                            k_risc_np += np.bincount(qvi, weights=qua_w, minlength=n_vp)
                         for v_im, sp_c, tp_c, specs_c in _vp_multi_items:
                             z_c = [ka_s * f_by_r[r_s] for r_s, ka_s, _rt_s in specs_c]
                             _lnz, th_c, _cov, adj_c = eval_cooperative_transfer_matrix_with_adjacent_pairs(
@@ -12549,7 +12854,12 @@ def run_continuous_langmuir_simulation(
                                         km_add += cfac_m * (specs_c[qa][2] + specs_c[rb][2]) * p_ab
                             k_risc_np[v_im] += km_add
                         sv_np = np.clip(1.0 / (1.0 + np.maximum(0.0, k_risc_np)), _surv_floor_kin, 1.0)
-                        return (_vp_cunr_np * sv_np).tolist()
+                        out_np_l = (_vp_cunr_np * sv_np).tolist()
+                        for _vi_n in _vp_none_indices:
+                            gi_v, hexp_v, cunr_v, jl_v, _jset_v = var_subpops[_vi_n]
+                            sv_v, _ = _eval_kin_subpop_surv(hexp_v, site_locs_by_gi[gi_v], jl_v, collect_alloc=False)
+                            out_np_l[_vi_n] = cunr_v * sv_v
+                        return out_np_l
                     out_eq = [0.0] * len(var_subpops)
                     for v_i, plan_v in enumerate(_compiled_var_plans):
                         if plan_v is None:
@@ -12594,92 +12904,230 @@ def run_continuous_langmuir_simulation(
                     return out_eq
 
                 subpop_static_cache: dict[tuple[int, tuple[int, ...]], dict[str, Any]] = {}
+                _cached_batched_k_plan: dict[str, Any] | None = _warm_batched_plan
+                _cached_h_inv_k: Any = _warm_h_inv
+                _cached_h_nck: int = _warm_h_nck
+                single_full_gene_set: set[int] = {
+                    gi_sf
+                    for gi_sf, v_list_sf in var_indices_by_gi.items()
+                    if len(v_list_sf) == 1
+                    and const_mass_by_gi[gi_sf] == 0.0
+                    and len(var_subpops[v_list_sf[0]][4]) == len(site_locs_by_gi.get(gi_sf, ()))
+                }
+                multi_subpop_genes: list[int] = [
+                    gi_ms for gi_ms in site_locs_by_gi if gi_ms not in single_full_gene_set
+                ]
+                zero_site_kin_genes: list[int] = [
+                    gi_z for gi_z in kin_specs_by_gi if gi_z not in site_locs_by_gi
+                ]
+                if HAS_NUMPY:
+                    for _rec_p in active_group_records:
+                        if "_s_gi_np" not in _rec_p:
+                            _sgi_arr = np.asarray(_rec_p["s_gi"], dtype=np.int32)
+                            _rec_p["_s_gi_np"] = _sgi_arr
+                            _rec_p["_s_gi_clip_np"] = np.maximum(0, _sgi_arr)
+                            if _rec_p["coupled_refs"]:
+                                _crefs_s = _rec_p["coupled_refs"]
+                                _rec_p["_unc_mask_np"] = np.asarray(
+                                    [sp_i not in _crefs_s for sp_i in range(len(_rec_p["s_ka"]))],
+                                    dtype=bool,
+                                )
+                            _ms_pos: list[int] = []
+                            _ms_keys: list[tuple[int, int]] = []
+                            _rid_p = int(_rec_p["rec_id"])
+                            for _idx_p, _gi_p in enumerate(_rec_p["s_gi"]):
+                                if _gi_p >= 0 and _gi_p not in single_full_gene_set:
+                                    _ms_pos.append(_idx_p)
+                                    _ms_keys.append((_rid_p, _idx_p))
+                            _rec_p["_ms_pos_np"] = np.asarray(_ms_pos, dtype=np.int32) if _ms_pos else None
+                            _rec_p["_ms_keys"] = tuple(_ms_keys)
 
-                def _apply_var_masses_and_re_solve(m_var_in: list[float], inner_tol: float = 1e-14) -> None:
-                    nonlocal solver_steps_total, coupled_outer_iterations
+                _sf_gi_vi: list[tuple[int, int]] = [
+                    (gi_sf, var_indices_by_gi[gi_sf][0]) for gi_sf in single_full_gene_set
+                ]
+                _multi_gene_specs: list[tuple[int, tuple[int, ...], tuple[tuple[tuple[int, int], tuple[int, ...]], ...]]] = []
+                _rs_to_smslot: dict[tuple[int, int], int] = {}
+                _sm_slot_flat_l: list[int] = []
+                _sm_vi_flat_l: list[int] = []
+                _mg_pos_flat_l: list[int] = []
+                _mg_vi_flat_l: list[int] = []
+                for _mg_pos, _gi_m in enumerate(multi_subpop_genes):
+                    _v_g = tuple(var_indices_by_gi.get(_gi_m, ()))
+                    for _vi_mg in _v_g:
+                        _mg_pos_flat_l.append(_mg_pos)
+                        _mg_vi_flat_l.append(_vi_mg)
+                    _s_g_l: list[tuple[tuple[int, int], tuple[int, ...]]] = []
+                    for _js, _rs_p in enumerate(site_locs_by_gi[_gi_m]):
+                        _vis_for_s = tuple(_vi for _vi in _v_g if _js in var_subpops[_vi][4])
+                        _s_g_l.append((_rs_p, _vis_for_s))
+                        if _rs_p not in _rs_to_smslot:
+                            _sl_id = len(_rs_to_smslot)
+                            _rs_to_smslot[_rs_p] = _sl_id
+                            for _vi_s in _vis_for_s:
+                                _sm_slot_flat_l.append(_sl_id)
+                                _sm_vi_flat_l.append(_vi_s)
+                    _multi_gene_specs.append((_gi_m, _v_g, tuple(_s_g_l)))
+                _n_sm_slots = len(_rs_to_smslot)
+                _n_mg_genes = len(multi_subpop_genes)
+                if HAS_NUMPY:
+                    _sf_gi_np = np.asarray([x[0] for x in _sf_gi_vi], dtype=np.intp) if _sf_gi_vi else None
+                    _sf_vi_np = np.asarray([x[1] for x in _sf_gi_vi], dtype=np.intp) if _sf_gi_vi else None
+                    _zs_gi_np = np.asarray(zero_site_kin_genes, dtype=np.intp) if zero_site_kin_genes else None
+                    _zs_const_np = np.asarray([const_mass_by_gi[g] for g in zero_site_kin_genes], dtype=np.float64) if zero_site_kin_genes else None
+                    _mg_gi_np = np.asarray(multi_subpop_genes, dtype=np.intp) if _n_mg_genes else None
+                    _mg_const_np = np.asarray([const_mass_by_gi[g] for g in multi_subpop_genes], dtype=np.float64) if _n_mg_genes else None
+                    _mg_pos_np = np.asarray(_mg_pos_flat_l, dtype=np.intp) if _mg_pos_flat_l else None
+                    _mg_vi_np = np.asarray(_mg_vi_flat_l, dtype=np.intp) if _mg_vi_flat_l else None
+                    _sm_slot_np = np.asarray(_sm_slot_flat_l, dtype=np.intp) if _sm_slot_flat_l else None
+                    _sm_vi_np = np.asarray(_sm_vi_flat_l, dtype=np.intp) if _sm_vi_flat_l else None
+                    for _rec_p in active_group_records:
+                        if _rec_p.get("_ms_pos_np") is not None:
+                            _rec_p["_ms_slot_np"] = np.asarray(
+                                [_rs_to_smslot.get(k_ms, -1) for k_ms in _rec_p["_ms_keys"]], dtype=np.intp
+                            )
+                else:
+                    _sf_gi_np = _sf_vi_np = _zs_gi_np = _zs_const_np = _mg_gi_np = _mg_const_np = _mg_pos_np = _mg_vi_np = _sm_slot_np = _sm_vi_np = None
+
+                _single_full_comp_specs: list[tuple[dict[str, Any], int, int]] = []
+                _multi_subpop_comp_specs: list[tuple[int, dict[str, Any], int, tuple[tuple[int, int], ...], tuple[int, ...], tuple[tuple[tuple[int, ...], tuple[int, ...], dict[str, Any]], ...]]] = []
+                for _cid_p, _comp_p in enumerate(coupled_components):
+                    _gi_cp_p = int(_comp_p["gi"])
+                    if _gi_cp_p < 0:
+                        continue
+                    if (
+                        _gi_cp_p in single_full_gene_set
+                        and len(_comp_p["subpops"]) == 1
+                        and len(_comp_p["subpops"][0]["indices"]) == len(_comp_p["entries"])
+                    ):
+                        _single_full_comp_specs.append((_comp_p, _gi_cp_p, var_indices_by_gi[_gi_cp_p][0]))
+                    else:
+                        _ej_p = comp_entry_j_list[_cid_p]
+                        _ents_cp_p = _comp_p["entries"]
+                        _ents_rs_p = tuple((_rid_e, _spos_e) for _us, _ue, _rid_e, _spos_e in _ents_cp_p)
+                        _ents_slots_p = tuple(_rs_to_smslot.get(rs_e, -1) for rs_e in _ents_rs_p)
+                        _grouped_vis_by_ret: dict[tuple[int, ...], list[int]] = {}
+                        for _vi_c in var_indices_by_gi.get(_gi_cp_p, ()):
+                            _jset_c = var_subpops[_vi_c][4]
+                            _ret_c = tuple(_ei for _ei, _je in enumerate(_ej_p) if _je in _jset_c)
+                            if _ret_c:
+                                _grouped_vis_by_ret.setdefault(_ret_c, []).append(_vi_c)
+                        _compiled_ret_specs: list[tuple[tuple[int, ...], tuple[int, ...], dict[str, Any]]] = []
+                        for _tup_e in sorted(_grouped_vis_by_ret.keys()):
+                            _sc_k = (_cid_p, _tup_e)
+                            _csp = subpop_static_cache.get(_sc_k)
+                            if _csp is None:
+                                _idx_l = list(_tup_e)
+                                _spans_sp = [(int(_ents_cp_p[i_s][0]), int(_ents_cp_p[i_s][1])) for i_s in _idx_l]
+                                _csp = {
+                                    "indices": _idx_l,
+                                    "local_pos": {r_idx: loc_i for loc_i, r_idx in enumerate(_idx_l)},
+                                    "pred_idx": _build_subpop_pred_idx(
+                                        _ents_cp_p, _idx_l, eff_overlap_mode, steric_gap_nt=eff_clash_gap_nt
+                                    ),
+                                    "spans": _spans_sp,
+                                    "tm_topo": (
+                                        compile_transfer_matrix_topology(
+                                            _spans_sp,
+                                            eff_clash_gap_nt,
+                                            eff_close_site_mode in COOPERATIVE_CLOSE_SITE_MODES,
+                                        )
+                                        if _comp_p.get("use_coop_tm") and len(_spans_sp) >= 3
+                                        else None
+                                    ),
+                                    "z_sub": [0.0] * len(_idx_l),
+                                    "weight": 0.0,
+                                }
+                                subpop_static_cache[_sc_k] = _csp
+                            _compiled_ret_specs.append((_tup_e, tuple(_grouped_vis_by_ret[_tup_e]), _csp))
+                        _multi_subpop_comp_specs.append(
+                            (_cid_p, _comp_p, _gi_cp_p, _ents_rs_p, _ents_slots_p, tuple(_compiled_ret_specs))
+                        )
+
+                _base_tot_m_cds_const = max(1e-12, math.fsum(m_conc_list))
+
+                def _apply_var_masses_and_re_solve(
+                    m_var_in: list[float],
+                    inner_tol: float = 1e-14,
+                    *,
+                    refresh_thetas: bool = False,
+                ) -> None:
+                    nonlocal solver_steps_total, coupled_outer_iterations, _cached_batched_k_plan, _cached_h_inv_k, _cached_h_nck
                     # Compute per-gene total steady-state mass & per-site carrier concentration `mol_site(rid, spos)`
                     site_mol_by_rid_spos: dict[tuple[int, int], float] = {}
-                    single_full_gene_set: set[int] = {
-                        gi_sf
-                        for gi_sf, v_list_sf in var_indices_by_gi.items()
-                        if len(v_list_sf) == 1
-                        and const_mass_by_gi[gi_sf] == 0.0
-                        and len(var_subpops[v_list_sf[0]][4]) == len(site_locs_by_gi.get(gi_sf, ()))
-                    }
-                    for gi_k in site_locs_by_gi:
-                        g_sites_k = site_locs_by_gi[gi_k]
-                        v_idxs_g = var_indices_by_gi.get(gi_k, ())
-                        if gi_k in single_full_gene_set:
-                            mv_0 = m_var_in[v_idxs_g[0]]
-                            m_conc_ss_by_gi[gi_k] = mv_0
-                            for rs_pair in g_sites_k:
-                                site_mol_by_rid_spos[rs_pair] = mv_0
+                    sm_vals_np: Any = None
+                    if HAS_NUMPY:
+                        mv_np = np.asarray(m_var_in, dtype=np.float64)
+                        m_ss_np = np.asarray(m_conc_ss_by_gi, dtype=np.float64)
+                        if _sf_gi_np is not None and _sf_vi_np is not None:
+                            m_ss_np[_sf_gi_np] = mv_np[_sf_vi_np]
+                        if _zs_gi_np is not None and _zs_const_np is not None:
+                            m_ss_np[_zs_gi_np] = _zs_const_np
+                        if _mg_gi_np is not None and _mg_const_np is not None:
+                            mg_add = (
+                                np.bincount(_mg_pos_np, weights=mv_np[_mg_vi_np], minlength=_n_mg_genes)
+                                if (_mg_pos_np is not None and _mg_vi_np is not None)
+                                else 0.0
+                            )
+                            m_ss_np[_mg_gi_np] = _mg_const_np + mg_add
+                        m_conc_ss_by_gi[:] = m_ss_np.tolist()
+                        if _n_sm_slots > 0:
+                            sm_vals_np = (
+                                np.bincount(_sm_slot_np, weights=mv_np[_sm_vi_np], minlength=_n_sm_slots)
+                                if (_sm_slot_np is not None and _sm_vi_np is not None)
+                                else np.zeros(_n_sm_slots, dtype=np.float64)
+                            )
                         else:
+                            sm_vals_np = np.empty(0, dtype=np.float64)
+                        sm_vals_list = sm_vals_np.tolist()
+                    else:
+                        m_ss_np = None
+                        sm_vals_list = []
+                        for gi_sf, vi_sf in _sf_gi_vi:
+                            m_conc_ss_by_gi[gi_sf] = m_var_in[vi_sf]
+                        for gi_k, v_idxs_g, site_vis_g in _multi_gene_specs:
                             m_tot_g = const_mass_by_gi[gi_k] + math.fsum(m_var_in[vi] for vi in v_idxs_g)
                             m_conc_ss_by_gi[gi_k] = m_tot_g
-                            for j_s, rs_pair in enumerate(g_sites_k):
-                                site_mol_by_rid_spos[rs_pair] = math.fsum(
-                                    m_var_in[vi] for vi in v_idxs_g if j_s in var_subpops[vi][4]
-                                )
-                    for gi_z in kin_specs_by_gi:
-                        if gi_z not in site_locs_by_gi:
+                            for rs_pair, vis_s in site_vis_g:
+                                site_mol_by_rid_spos[rs_pair] = math.fsum(m_var_in[vi] for vi in vis_s)
+                        for gi_z in zero_site_kin_genes:
                             m_conc_ss_by_gi[gi_z] = const_mass_by_gi[gi_z]
 
-                    for cid_u, comp in enumerate(coupled_components):
-                        gi_cp = int(comp["gi"])
-                        if gi_cp < 0:
-                            continue
-                        m_tot_cp = max(1e-300, m_conc_ss_by_gi[gi_cp])
+                    for comp_sf, gi_sf, vi_sf in _single_full_comp_specs:
+                        m_tot_sf = m_conc_ss_by_gi[gi_sf]
+                        comp_sf["m_conc"] = m_tot_sf if m_tot_sf > 1e-300 else 1e-300
+                        comp_sf["subpops"][0]["weight"] = 1.0 if m_var_in[vi_sf] > 0.0 else 0.0
+
+                    for cid_u, comp, gi_cp, ents_rs_cp, ents_slots_cp, compiled_rets in _multi_subpop_comp_specs:
+                        m_tot_cp = m_conc_ss_by_gi[gi_cp]
+                        if m_tot_cp <= 1e-300:
+                            m_tot_cp = 1e-300
                         comp["m_conc"] = m_tot_cp
-                        if gi_cp in single_full_gene_set and len(comp["subpops"]) == 1 and len(comp["subpops"][0]["indices"]) == len(comp["entries"]):
-                            comp["subpops"][0]["weight"] = 1.0 if m_var_in[var_indices_by_gi[gi_cp][0]] > 0.0 else 0.0
-                            continue
-                        ents_cp = comp["entries"]
-                        ej_cp = comp_entry_j_list[cid_u]
-                        u_air_new = [
-                            site_mol_by_rid_spos.get((rid_e, spos_e), 0.0) / m_tot_cp
-                            for _us, _ue, rid_e, spos_e in ents_cp
-                        ]
-                        comp["u_air"] = u_air_new
-                        grp_sp_w: dict[tuple[int, ...], float] = {}
-                        for vi in var_indices_by_gi.get(gi_cp, ()):
-                            mv_k = m_var_in[vi]
-                            if mv_k <= 0.0:
-                                continue
-                            jset_v = var_subpops[vi][4]
-                            ret_e = tuple(e_i for e_i, j_e in enumerate(ej_cp) if j_e in jset_v)
-                            if ret_e:
-                                grp_sp_w[ret_e] = grp_sp_w.get(ret_e, 0.0) + (mv_k / m_tot_cp)
-                        if grp_sp_w:
-                            new_subpops: list[dict[str, Any]] = []
-                            for tup_e, w_sp in sorted(grp_sp_w.items(), key=lambda kv: (-kv[1], kv[0])):
-                                sc_key = (cid_u, tup_e)
-                                cached_sp = subpop_static_cache.get(sc_key)
-                                if cached_sp is None:
-                                    idx_l = list(tup_e)
-                                    spans_sp = [(int(ents_cp[i_s][0]), int(ents_cp[i_s][1])) for i_s in idx_l]
-                                    cached_sp = {
-                                        "indices": idx_l,
-                                        "local_pos": {r_idx: loc_i for loc_i, r_idx in enumerate(idx_l)},
-                                        "pred_idx": _build_subpop_pred_idx(
-                                            ents_cp, idx_l, eff_overlap_mode, steric_gap_nt=eff_clash_gap_nt
-                                        ),
-                                        "spans": spans_sp,
-                                        "tm_topo": (
-                                            compile_transfer_matrix_topology(
-                                                spans_sp,
-                                                eff_clash_gap_nt,
-                                                eff_close_site_mode in COOPERATIVE_CLOSE_SITE_MODES,
-                                            )
-                                            if comp.get("use_coop_tm") and len(spans_sp) >= 3
-                                            else None
-                                        ),
-                                        "z_sub": [0.0] * len(idx_l),
-                                    }
-                                    subpop_static_cache[sc_key] = cached_sp
-                                new_subpops.append({**cached_sp, "weight": w_sp})
-                            comp["subpops"] = new_subpops
+                        inv_m_cp = 1.0 / m_tot_cp
+                        if HAS_NUMPY and sm_vals_list:
+                            comp["u_air"] = [
+                                (sm_vals_list[sl_i] * inv_m_cp if sl_i >= 0 else 0.0)
+                                for sl_i in ents_slots_cp
+                            ]
                         else:
+                            comp["u_air"] = [
+                                site_mol_by_rid_spos.get(rs_e, 0.0) * inv_m_cp
+                                for rs_e in ents_rs_cp
+                            ]
+                        act_subpops: list[dict[str, Any]] = []
+                        for _tup_e, vis_tup, csp_obj in compiled_rets:
+                            if len(vis_tup) == 1:
+                                w_sp = m_var_in[vis_tup[0]] * inv_m_cp
+                            elif len(vis_tup) == 2:
+                                w_sp = (m_var_in[vis_tup[0]] + m_var_in[vis_tup[1]]) * inv_m_cp
+                            else:
+                                w_sp = math.fsum(m_var_in[vi_x] for vi_x in vis_tup) * inv_m_cp
+                            if w_sp > 0.0:
+                                csp_obj["weight"] = w_sp
+                                act_subpops.append(csp_obj)
+                        if act_subpops:
+                            comp["subpops"] = act_subpops
+                        else:
+                            ents_cp = comp["entries"]
                             idxs_0 = list(range(len(ents_cp)))
                             comp["subpops"] = [
                                 {
@@ -12691,41 +13139,68 @@ def run_continuous_langmuir_simulation(
                                 }
                             ]
 
-                    base_tot_m_cds = max(1e-12, math.fsum(m_conc_list))
-                    cur_tot_m_cds = math.fsum(m_conc_ss_by_gi)
-                    cds_scale_cur = cur_tot_m_cds / base_tot_m_cds
+                    cur_tot_m_cds = float(np.sum(m_ss_np)) if (HAS_NUMPY and m_ss_np is not None) else math.fsum(m_conc_ss_by_gi)
+                    cds_scale_cur = cur_tot_m_cds / _base_tot_m_cds_const
                     coupled_recs_k: list[dict[str, Any]] = []
                     for rec in active_group_records:
                         rid_r = int(rec["rec_id"])
                         cds_b_m = float(rec.get("cds_base_mol") or 0.0) * cds_scale_cur
                         sp_b_m = float(rec.get("sponge_base_mol") or 0.0) * cds_scale_cur
-                        s_mol_new = [
-                            (
-                                site_mol_by_rid_spos.get((rid_r, i), 0.0)
-                                if rec["s_gi"][i] >= 0
-                                else (
-                                    cds_b_m
-                                    if rec["s_gi"][i] == -2
-                                    else (sp_b_m if rec["s_gi"][i] == -3 else bg_sink_cap)
+                        if HAS_NUMPY and m_ss_np is not None and "_s_gi_np" in rec:
+                            sgi_arr = rec["_s_gi_np"]
+                            if len(sgi_arr) > 0:
+                                mol_arr = np.where(
+                                    sgi_arr >= 0,
+                                    m_ss_np[rec["_s_gi_clip_np"]],
+                                    np.where(sgi_arr == -2, cds_b_m, np.where(sgi_arr == -3, sp_b_m, bg_sink_cap)),
                                 )
-                            )
-                            for i in range(len(rec["s_gi"]))
-                        ]
-                        rec["s_mol"] = s_mol_new
-                        rec["mol_site"] = np.asarray(s_mol_new, dtype=np.float64) if HAS_NUMPY else s_mol_new
-                        if not rec["coupled_refs"]:
-                            f_sol, stp = _solve_1d_langmuir_free_guide(
-                                rec["mol_site"], rec["ka_arr"], float(rec["f_tot"]), x_init=float(rec["f_free"])
-                            )
-                            solver_steps_total += stp
-                            rec["f_free"] = f_sol
+                                ms_pos_arr = rec.get("_ms_pos_np")
+                                if ms_pos_arr is not None and sm_vals_np is not None:
+                                    ms_slot_arr = rec["_ms_slot_np"]
+                                    mol_arr[ms_pos_arr] = np.where(ms_slot_arr >= 0, sm_vals_np[np.maximum(0, ms_slot_arr)], 0.0)
+                            else:
+                                mol_arr = np.empty(0, dtype=np.float64)
+                            rec["mol_site"] = mol_arr
+                            if not rec["coupled_refs"]:
+                                f_sol, stp = _solve_1d_langmuir_free_guide(
+                                    mol_arr, rec["ka_arr"], float(rec["f_tot"]), x_init=float(rec["f_free"])
+                                )
+                                solver_steps_total += stp
+                                rec["f_free"] = f_sol
+                            else:
+                                unc_arr = mol_arr[rec["_unc_mask_np"]]
+                                rec["unc_mol_np"] = unc_arr
+                                coupled_recs_k.append(rec)
                         else:
-                            c_refs_p = rec["coupled_refs"]
-                            unc_m_l = [s_mol_new[sp_i] for sp_i in range(len(rec["s_ka"])) if sp_i not in c_refs_p]
-                            rec["unc_mol_list"] = unc_m_l
-                            if HAS_NUMPY:
-                                rec["unc_mol_np"] = np.asarray(unc_m_l, dtype=np.float64)
-                            coupled_recs_k.append(rec)
+                            s_mol_new = [
+                                (
+                                    (
+                                        m_conc_ss_by_gi[rec["s_gi"][i]]
+                                        if rec["s_gi"][i] in single_full_gene_set
+                                        else site_mol_by_rid_spos.get((rid_r, i), 0.0)
+                                    )
+                                    if rec["s_gi"][i] >= 0
+                                    else (
+                                        cds_b_m
+                                        if rec["s_gi"][i] == -2
+                                        else (sp_b_m if rec["s_gi"][i] == -3 else bg_sink_cap)
+                                    )
+                                )
+                                for i in range(len(rec["s_gi"]))
+                            ]
+                            rec["s_mol"] = s_mol_new
+                            rec["mol_site"] = s_mol_new
+                            if not rec["coupled_refs"]:
+                                f_sol, stp = _solve_1d_langmuir_free_guide(
+                                    rec["mol_site"], rec["ka_arr"], float(rec["f_tot"]), x_init=float(rec["f_free"])
+                                )
+                                solver_steps_total += stp
+                                rec["f_free"] = f_sol
+                            else:
+                                c_refs_p = rec["coupled_refs"]
+                                unc_m_l = [s_mol_new[sp_i] for sp_i in range(len(rec["s_ka"])) if sp_i not in c_refs_p]
+                                rec["unc_mol_list"] = unc_m_l
+                                coupled_recs_k.append(rec)
 
                     if coupled_recs_k:
                         n_ck = len(coupled_recs_k)
@@ -12736,30 +13211,48 @@ def run_continuous_langmuir_simulation(
                             min(u_maxs_k[i], math.log(max(1e-300, float(coupled_recs_k[i]["f_free"]))))
                             for i in range(n_ck)
                         ]
-                        batched_k_plan = (
-                            compile_batched_coop_newton_plan(
+                        if HAS_NUMPY:
+                            if not update_batched_coop_newton_plan_masses(
+                                _cached_batched_k_plan,
                                 coupled_recs_k,
                                 coupled_components,
                                 active_group_records,
-                                steric_gap_nt=eff_steric_gap_nt,
-                                close_site_mode=eff_close_site_mode,
-                            )
-                            if HAS_NUMPY
-                            else None
-                        )
-                        for _nwk in range(30):
+                            ):
+                                _cached_batched_k_plan = compile_batched_coop_newton_plan(
+                                    coupled_recs_k,
+                                    coupled_components,
+                                    active_group_records,
+                                    steric_gap_nt=eff_steric_gap_nt,
+                                    close_site_mode=eff_close_site_mode,
+                                )
+                            batched_k_plan = _cached_batched_k_plan
+                        else:
+                            batched_k_plan = None
+                        prev_gnorm_k: float | None = None
+                        force_hess_k = bool(_cached_h_inv_k is None or _cached_h_nck != n_ck)
+                        chord_streak_k = 0
+                        for _nwk in range(45):
                             check_cooperative_cancel()
                             coupled_outer_iterations += 1
                             solver_steps_total += n_ck
-                            if batched_k_plan is not None and HAS_NUMPY:
-                                phi_k, g_np_k, h_flat_k, f_vk = eval_batched_coop_newton_step(
+                            used_chord_k = False
+                            du_k: list[float] = []
+                            grad_dot_du = 0.0
+                            if (
+                                batched_k_plan is not None
+                                and HAS_NUMPY
+                                and n_ck >= 8
+                                and not force_hess_k
+                                and chord_streak_k < 3
+                                and _cached_h_inv_k is not None
+                            ):
+                                phi_k, g_np_k, _, f_vk = eval_batched_coop_newton_step(
                                     batched_k_plan,
                                     u_ck,
                                     compute_grad=True,
-                                    compute_hess=True,
+                                    compute_hess=False,
                                     cap_f_to_ftot=False,
                                 )
-                                h_np_k = h_flat_k.reshape((n_ck, n_ck))
                                 for comp in batched_k_plan["other_comps"]:
                                     mg_c = float(comp["m_conc"])
                                     ents_c = comp["entries"]
@@ -12773,110 +13266,163 @@ def run_continuous_langmuir_simulation(
                                         if wk <= 0.0:
                                             continue
                                         idxs_o = sp_o["indices"]
-                                        lnz_o, th_o, cov_o = _eval_subpop_lnz_thetas_cov_unified(
+                                        lnz_o, th_o = _eval_subpop_lnz_thetas_only_unified(
                                             comp, sp_o, [zf_c[ri] for ri in idxs_o]
                                         )
                                         mw = mg_c * wk
                                         phi_k += mw * lnz_o
                                         for al, ra in enumerate(idxs_o):
                                             ca = rid_to_ck.get(ents_c[ra][2])
-                                            if ca is None:
+                                            if ca is not None:
+                                                g_np_k[ca] += mw * th_o[al]
+                                gnorm_k = float(np.max(np.abs(g_np_k))) if n_ck > 0 else 0.0
+                                if gnorm_k <= inner_tol:
+                                    break
+                                if prev_gnorm_k is None or gnorm_k <= 0.65 * prev_gnorm_k:
+                                    du_np_k = _cached_h_inv_k @ (-g_np_k)
+                                    gdot_c = float(np.dot(g_np_k, du_np_k))
+                                    if math.isfinite(gdot_c) and gdot_c < -1e-30:
+                                        g_vk = g_np_k.tolist()
+                                        du_k = du_np_k.tolist()
+                                        grad_dot_du = gdot_c
+                                        used_chord_k = True
+                                        chord_streak_k += 1
+                                if not used_chord_k:
+                                    force_hess_k = True
+
+                            if not used_chord_k:
+                                if batched_k_plan is not None and HAS_NUMPY:
+                                    phi_k, g_np_k, h_flat_k, f_vk = eval_batched_coop_newton_step(
+                                        batched_k_plan,
+                                        u_ck,
+                                        compute_grad=True,
+                                        compute_hess=True,
+                                        cap_f_to_ftot=False,
+                                    )
+                                    h_np_k = h_flat_k.reshape((n_ck, n_ck))
+                                    for comp in batched_k_plan["other_comps"]:
+                                        mg_c = float(comp["m_conc"])
+                                        ents_c = comp["entries"]
+                                        zf_c = [
+                                            active_group_records[rid]["s_ka"][spos]
+                                            * (f_vk[rid_to_ck[rid]] if rid in rid_to_ck else float(active_group_records[rid]["f_free"]))
+                                            for _us, _ue, rid, spos in ents_c
+                                        ]
+                                        for sp_o in comp["subpops"]:
+                                            wk = float(sp_o["weight"])
+                                            if wk <= 0.0:
                                                 continue
-                                            g_np_k[ca] += mw * th_o[al]
-                                            for bl, rb in enumerate(idxs_o):
-                                                cb = rid_to_ck.get(ents_c[rb][2])
-                                                if cb is not None:
-                                                    h_np_k[ca, cb] += mw * cov_o[al][bl]
-                                g_vk = g_np_k.tolist()
-                                h_mk: Any = h_np_k
-                            else:
-                                f_vk = [math.exp(max(-700.0, min(50.0, uc))) for uc in u_ck]
-                                g_vk = [0.0] * n_ck
-                                h_mk = [[0.0] * n_ck for _ in range(n_ck)]
-                                phi_k = 0.0
-                                for ic, rec in enumerate(coupled_recs_k):
-                                    fc = f_vk[ic]
-                                    ftc = f_tots_k[ic]
-                                    if HAS_NUMPY and len(rec["unc_ka_list"]) > 0:
-                                        kf_np_k = rec["unc_ka_np"] * fc
-                                        dn_np_k = 1.0 + kf_np_k
-                                        th_np_k = kf_np_k / dn_np_k
-                                        mol_np_k = rec["unc_mol_np"]
-                                        bnd_u = float(np.sum(mol_np_k * th_np_k))
-                                        diag_u = fc + float(np.sum(mol_np_k * (th_np_k / dn_np_k)))
-                                        phi_u = (fc - ftc * u_ck[ic]) + float(
-                                            np.sum(
-                                                mol_np_k
-                                                * np.where(
-                                                    kf_np_k < 1e8,
-                                                    np.log1p(kf_np_k),
-                                                    np.log(np.maximum(1.0, kf_np_k)) + 1.0 / np.maximum(1.0, kf_np_k),
+                                            idxs_o = sp_o["indices"]
+                                            lnz_o, th_o, cov_o = _eval_subpop_lnz_thetas_cov_unified(
+                                                comp, sp_o, [zf_c[ri] for ri in idxs_o]
+                                            )
+                                            mw = mg_c * wk
+                                            phi_k += mw * lnz_o
+                                            for al, ra in enumerate(idxs_o):
+                                                ca = rid_to_ck.get(ents_c[ra][2])
+                                                if ca is None:
+                                                    continue
+                                                g_np_k[ca] += mw * th_o[al]
+                                                for bl, rb in enumerate(idxs_o):
+                                                    cb = rid_to_ck.get(ents_c[rb][2])
+                                                    if cb is not None:
+                                                        h_np_k[ca, cb] += mw * cov_o[al][bl]
+                                    g_vk = g_np_k.tolist()
+                                    h_mk: Any = h_np_k
+                                else:
+                                    f_vk = [math.exp(max(-700.0, min(50.0, uc))) for uc in u_ck]
+                                    g_vk = [0.0] * n_ck
+                                    h_mk = [[0.0] * n_ck for _ in range(n_ck)]
+                                    phi_k = 0.0
+                                    for ic, rec in enumerate(coupled_recs_k):
+                                        fc = f_vk[ic]
+                                        ftc = f_tots_k[ic]
+                                        if HAS_NUMPY and len(rec["unc_ka_list"]) > 0:
+                                            kf_np_k = rec["unc_ka_np"] * fc
+                                            dn_np_k = 1.0 + kf_np_k
+                                            th_np_k = kf_np_k / dn_np_k
+                                            mol_np_k = rec["unc_mol_np"]
+                                            bnd_u = float(np.sum(mol_np_k * th_np_k))
+                                            diag_u = fc + float(np.sum(mol_np_k * (th_np_k / dn_np_k)))
+                                            phi_u = (fc - ftc * u_ck[ic]) + float(
+                                                np.sum(
+                                                    mol_np_k
+                                                    * np.where(
+                                                        kf_np_k < 1e8,
+                                                        np.log1p(kf_np_k),
+                                                        np.log(np.maximum(1.0, kf_np_k)) + 1.0 / np.maximum(1.0, kf_np_k),
+                                                    )
                                                 )
                                             )
-                                        )
-                                    else:
-                                        bnd_u = 0.0
-                                        diag_u = fc
-                                        phi_u = fc - ftc * u_ck[ic]
-                                        uks = rec["unc_ka_list"]
-                                        ums = rec["unc_mol_list"]
-                                        for ui in range(len(uks)):
-                                            kf = uks[ui] * fc
-                                            dn = 1.0 + kf
-                                            th_u = kf / dn
-                                            ms = ums[ui]
-                                            bnd_u += ms * th_u
-                                            diag_u += ms * (th_u / dn)
-                                            phi_u += ms * (math.log1p(kf) if kf < 1e8 else (math.log(kf) + 1.0 / kf))
-                                    phi_k += phi_u
-                                    g_vk[ic] = fc + bnd_u - ftc
-                                    h_mk[ic][ic] = diag_u
-                                for comp in coupled_components:
-                                    mg_c = float(comp["m_conc"])
-                                    ents_c = comp["entries"]
-                                    zf_c = [
-                                        active_group_records[rid]["s_ka"][spos]
-                                        * (f_vk[rid_to_ck[rid]] if rid in rid_to_ck else float(active_group_records[rid]["f_free"]))
-                                        for _us, _ue, rid, spos in ents_c
-                                    ]
-                                    for sp_o in comp["subpops"]:
-                                        wk = float(sp_o["weight"])
-                                        if wk <= 0.0:
-                                            continue
-                                        idxs_o = sp_o["indices"]
-                                        lnz_o, th_o, cov_o = _eval_subpop_lnz_thetas_cov_unified(
-                                            comp, sp_o, [zf_c[ri] for ri in idxs_o]
-                                        )
-                                        mw = mg_c * wk
-                                        phi_k += mw * lnz_o
-                                        for al, ra in enumerate(idxs_o):
-                                            ca = rid_to_ck.get(ents_c[ra][2])
-                                            if ca is None:
+                                        else:
+                                            bnd_u = 0.0
+                                            diag_u = fc
+                                            phi_u = fc - ftc * u_ck[ic]
+                                            uks = rec["unc_ka_list"]
+                                            ums = rec["unc_mol_list"]
+                                            for ui in range(len(uks)):
+                                                kf = uks[ui] * fc
+                                                dn = 1.0 + kf
+                                                th_u = kf / dn
+                                                ms = ums[ui]
+                                                bnd_u += ms * th_u
+                                                diag_u += ms * (th_u / dn)
+                                                phi_u += ms * (math.log1p(kf) if kf < 1e8 else (math.log(kf) + 1.0 / kf))
+                                        phi_k += phi_u
+                                        g_vk[ic] = fc + bnd_u - ftc
+                                        h_mk[ic][ic] = diag_u
+                                    for comp in coupled_components:
+                                        mg_c = float(comp["m_conc"])
+                                        ents_c = comp["entries"]
+                                        zf_c = [
+                                            active_group_records[rid]["s_ka"][spos]
+                                            * (f_vk[rid_to_ck[rid]] if rid in rid_to_ck else float(active_group_records[rid]["f_free"]))
+                                            for _us, _ue, rid, spos in ents_c
+                                        ]
+                                        for sp_o in comp["subpops"]:
+                                            wk = float(sp_o["weight"])
+                                            if wk <= 0.0:
                                                 continue
-                                            g_vk[ca] += mw * th_o[al]
-                                            for bl, rb in enumerate(idxs_o):
-                                                cb = rid_to_ck.get(ents_c[rb][2])
-                                                if cb is not None:
-                                                    h_mk[ca][cb] += mw * cov_o[al][bl]
-                            gnorm_k = max((abs(v) for v in g_vk), default=0.0)
-                            if gnorm_k <= inner_tol:
-                                break
-                            if HAS_NUMPY and n_ck >= 8:
-                                try:
-                                    h_np_solve = np.array(h_mk, dtype=np.float64, copy=True)
-                                    h_np_solve.flat[:: n_ck + 1] += 1e-18
-                                    du_k = np.linalg.solve(h_np_solve, -np.asarray(g_vk, dtype=np.float64)).tolist()
-                                except Exception:
+                                            idxs_o = sp_o["indices"]
+                                            lnz_o, th_o, cov_o = _eval_subpop_lnz_thetas_cov_unified(
+                                                comp, sp_o, [zf_c[ri] for ri in idxs_o]
+                                            )
+                                            mw = mg_c * wk
+                                            phi_k += mw * lnz_o
+                                            for al, ra in enumerate(idxs_o):
+                                                ca = rid_to_ck.get(ents_c[ra][2])
+                                                if ca is None:
+                                                    continue
+                                                g_vk[ca] += mw * th_o[al]
+                                                for bl, rb in enumerate(idxs_o):
+                                                    cb = rid_to_ck.get(ents_c[rb][2])
+                                                    if cb is not None:
+                                                        h_mk[ca][cb] += mw * cov_o[al][bl]
+                                gnorm_k = max((abs(v) for v in g_vk), default=0.0)
+                                if gnorm_k <= inner_tol:
+                                    break
+                                if HAS_NUMPY and n_ck >= 8:
+                                    try:
+                                        h_np_solve = np.array(h_mk, dtype=np.float64, copy=True)
+                                        h_np_solve.flat[:: n_ck + 1] += 1e-18
+                                        _cached_h_inv_k = np.linalg.inv(h_np_solve)
+                                        _cached_h_nck = n_ck
+                                        force_hess_k = False
+                                        chord_streak_k = 0
+                                        du_k = (_cached_h_inv_k @ (-np.asarray(g_vk, dtype=np.float64))).tolist()
+                                    except Exception:
+                                        _cached_h_inv_k = None
+                                        du_k = _solve_spd_linear_system_cholesky(
+                                            h_mk.tolist() if hasattr(h_mk, "tolist") else h_mk, [-v for v in g_vk]
+                                        )
+                                else:
                                     du_k = _solve_spd_linear_system_cholesky(
                                         h_mk.tolist() if hasattr(h_mk, "tolist") else h_mk, [-v for v in g_vk]
                                     )
-                            else:
-                                du_k = _solve_spd_linear_system_cholesky(
-                                    h_mk.tolist() if hasattr(h_mk, "tolist") else h_mk, [-v for v in g_vk]
-                                )
+                                grad_dot_du = math.fsum(g_vk[i] * du_k[i] for i in range(n_ck))
+                            prev_gnorm_k = gnorm_k
                             max_duk = max((abs(v) for v in du_k), default=0.0)
                             alp_k = min(1.0, 10.0 / max_duk) if max_duk > 10.0 else 1.0
-                            grad_dot_du = math.fsum(g_vk[i] * du_k[i] for i in range(n_ck))
                             accepted_uk = False
                             for _lsk in range(14):
                                 ut_k = [min(u_maxs_k[i], max(-700.0, u_ck[i] + alp_k * du_k[i])) for i in range(n_ck)]
@@ -12953,32 +13499,47 @@ def run_continuous_langmuir_simulation(
                                     break
                                 alp_k *= 0.5
                             if not accepted_uk:
+                                if used_chord_k:
+                                    force_hess_k = True
+                                    continue
                                 break
+                            if alp_k < 0.25:
+                                force_hess_k = True
                         for ic, rec in enumerate(coupled_recs_k):
                             rec["f_free"] = min(f_tots_k[ic], math.exp(u_ck[ic]))
-                        _refresh_all_component_thetas()
+                        if refresh_thetas:
+                            _refresh_all_component_thetas()
 
                 if var_subpops:
-                    _apply_var_masses_and_re_solve(m_var_cur, inner_tol=1e-14)
+                    _apply_var_masses_and_re_solve(
+                        m_var_cur,
+                        inner_tol=(1e-5 if _defer_coupled_solve_to_kinetic_loop else 1e-14),
+                        refresh_thetas=False,
+                    )
                     m_var_eq = _eval_eq_var_masses_at_current_f()
                     res_var = [m_var_eq[i] - m_var_cur[i] for i in range(len(var_subpops))]
                     cur_mrna_res = max((abs(v) for v in res_var), default=0.0)
                     aa_hist: list[tuple[list[float], list[float]]] = []
                     n_var = len(var_subpops)
                     c_caps = [var_subpops[i][2] for i in range(n_var)]
+                    thetas_refreshed_cur = False
 
                     for km_iter in range(200):
                         check_cooperative_cancel()
                         if cur_mrna_res <= 1e-13:
+                            if not thetas_refreshed_cur:
+                                _refresh_all_component_thetas()
+                                thetas_refreshed_cur = True
                             if _compute_max_coupled_mass_residual(active_group_records) > 1e-13:
-                                _apply_var_masses_and_re_solve(m_var_cur, inner_tol=1e-14)
+                                _apply_var_masses_and_re_solve(m_var_cur, inner_tol=1e-14, refresh_thetas=True)
+                                thetas_refreshed_cur = True
                                 m_var_eq = _eval_eq_var_masses_at_current_f()
                                 res_var = [m_var_eq[i] - m_var_cur[i] for i in range(n_var)]
                                 cur_mrna_res = max((abs(v) for v in res_var), default=0.0)
                             if cur_mrna_res <= 1e-13 and _compute_max_coupled_mass_residual(active_group_records) <= 1e-13:
                                 break
                         coupled_kinetic_mrna_iters += 1
-                        step_in_tol = 1e-14 if cur_mrna_res <= 1e-8 else min(1e-6, max(1e-13, 0.002 * cur_mrna_res))
+                        step_in_tol = 1e-14 if cur_mrna_res <= 1e-8 else min(1e-7, max(1e-13, 1e-3 * cur_mrna_res))
                         aa_hist.append((list(m_var_cur), list(res_var)))
                         if len(aa_hist) > 6:
                             aa_hist.pop(0)
@@ -13034,6 +13595,7 @@ def run_continuous_langmuir_simulation(
                                         m_var_eq = eq_aa
                                         res_var = res_aa
                                         cur_mrna_res = norm_aa
+                                        thetas_refreshed_cur = False
                                         used_aa = True
 
                         if not used_aa:
@@ -13043,13 +13605,17 @@ def run_continuous_langmuir_simulation(
                                 for i in range(n_var)
                             ]
                             _apply_var_masses_and_re_solve(m_pic, inner_tol=step_in_tol)
+                            thetas_refreshed_cur = False
                             m_var_cur = m_pic
                             m_var_eq = _eval_eq_var_masses_at_current_f()
                             res_var = [m_var_eq[i] - m_var_cur[i] for i in range(n_var)]
                             cur_mrna_res = max((abs(v) for v in res_var), default=0.0)
 
+                    if not thetas_refreshed_cur:
+                        _refresh_all_component_thetas()
                     # Independent post-loop verification of BOTH subpopulation & gene-level mRNA steady-state residuals!
                     m_var_eq_fin = _eval_eq_var_masses_at_current_f()
+                    _m_var_eq_fin_saved = m_var_eq_fin
                     sub_res_fin = max(
                         (abs(m_var_cur[i] - m_var_eq_fin[i]) for i in range(n_var)),
                         default=0.0,
@@ -13060,6 +13626,12 @@ def run_continuous_langmuir_simulation(
                         dg_fin = abs(m_conc_ss_by_gi[gi_chk] - m_eq_gene)
                         if dg_fin > gene_res_fin:
                             gene_res_fin = dg_fin
+                    if HAS_NUMPY:
+                        for _rec_fin in active_group_records:
+                            if "_s_gi_np" in _rec_fin and isinstance(_rec_fin.get("mol_site"), np.ndarray):
+                                _rec_fin["s_mol"] = _rec_fin["mol_site"].tolist()
+                            if isinstance(_rec_fin.get("unc_mol_np"), np.ndarray):
+                                _rec_fin["unc_mol_list"] = _rec_fin["unc_mol_np"].tolist()
                     mrna_steady_state_max_residual = max(sub_res_fin, gene_res_fin)
                     mrna_steady_state_converged = bool(
                         math.isfinite(mrna_steady_state_max_residual) and mrna_steady_state_max_residual <= 1e-12
@@ -13069,23 +13641,29 @@ def run_continuous_langmuir_simulation(
                     mrna_steady_state_converged = True
 
             # Evaluate final per-isoform calibrated effective survivals & surviving isoform share shifts
+            _fast_skip_alloc_fin = bool(point_prediction_only and skip_isoform_bounds_and_alloc and _m_var_eq_fin_saved is not None)
             for gi_k, (has_exp_k, z0_eff, specs_b) in kin_specs_by_gi.items():
                 gn_k = genes[gi_k]
                 g_sites_k = site_locs_by_gi.get(gi_k, [])
                 s_ratio_sum = 0.0
                 m_sub_fin: list[float] = []
                 rep_b_acc: dict[str, float] = {}
-                for w_b, s_ref_b, c_unrep_b, jl_b in specs_b:
+                for idx_sp_b, (w_b, s_ref_b, c_unrep_b, jl_b) in enumerate(specs_b):
                     if w_b <= 0.0:
                         m_sub_fin.append(0.0)
                         continue
-                    sb_r, al_b = (
-                        _eval_kin_subpop_surv(has_exp_k, g_sites_k, jl_b, collect_alloc=True)
-                        if jl_b
-                        else (1.0, {})
-                    )
+                    if not jl_b:
+                        sb_r, al_b = 1.0, {}
+                        m_sub_v = c_unrep_b
+                    elif _fast_skip_alloc_fin and _m_var_eq_fin_saved is not None and (gi_k, idx_sp_b) in _spec_vidx_map and c_unrep_b > 0.0:
+                        m_sub_v = _m_var_eq_fin_saved[_spec_vidx_map[(gi_k, idx_sp_b)]]
+                        sb_r = m_sub_v / c_unrep_b
+                        al_b = {}
+                    else:
+                        sb_r, al_b = _eval_kin_subpop_surv(has_exp_k, g_sites_k, jl_b, collect_alloc=True)
+                        m_sub_v = c_unrep_b * sb_r
                     s_ratio_sum += w_b * (sb_r / s_ref_b)
-                    m_sub_fin.append(c_unrep_b * sb_r)
+                    m_sub_fin.append(m_sub_v)
                     if al_b:
                         loss_ub = (w_b / s_ref_b) * (1.0 - sb_r)
                         for mn_b, fr_b in al_b.items():
@@ -13288,7 +13866,7 @@ def run_continuous_langmuir_simulation(
     for gi, g_sites in gene_active_sites_by_gi.items():
         gn = genes[gi]
         # Always serialize non-negative binding activities `z_m = K_a * f_free * m_sh` for exact channel parity (`0.0` diff under `point_prediction_only`)
-        if True:
+        if not skip_cf_sites and (cf_only_for_genes is None or gn in cf_only_for_genes):
             cf_entries_g: list[list[Any]] = []
             for rid_g, spos_g in g_sites:
                 rec_g = active_group_records[rid_g]
@@ -13305,57 +13883,56 @@ def run_continuous_langmuir_simulation(
 
         subpop_specs_g: list[tuple[float, list[int]]] = []
         has_explicit_iso_g = utr_isoform_profiles is not None and gn in utr_isoform_profiles
-        if has_explicit_iso_g and utr_isoform_profiles is not None:
-            grouped_g: dict[tuple[int, ...], float] = {}
-            for iso_e in utr_isoform_profiles[gn]:
-                sh = float(iso_e["expressionShare"])
-                if sh <= 1e-12:
-                    continue
-                ret_j: list[int] = []
-                for j_s, (rid_g, spos_g) in enumerate(g_sites):
-                    rec_g_s = active_group_records[rid_g]
-                    _gn_m, tx_m, us_m, ue_m, _st_m, _ug_m = rec_g_s["s_meta"][spos_g]
-                    if _isoform_entry_retains_site(
-                        iso_e,
-                        us_m,
-                        ue_m,
-                        tx_m,
-                        site_owner_keys=rec_g_s.get("owner_keys"),
-                        all_gene_entries=utr_isoform_profiles[gn],
-                    ):
-                        ret_j.append(j_s)
-                if ret_j:
-                    tup_j = tuple(ret_j)
-                    grouped_g[tup_j] = grouped_g.get(tup_j, 0.0) + sh
-            for tup_j, w_j in grouped_g.items():
-                subpop_specs_g.append((w_j, list(tup_j)))
-        else:
-            u_g_list = [float(active_group_records[rid_g]["s_air"][spos_g]) for rid_g, spos_g in g_sites]
-            if max(u_g_list) - min(u_g_list) <= 1e-9:
-                u0_g = max(0.0, min(1.0, u_g_list[0]))
-                if u0_g > 1e-12:
-                    subpop_specs_g.append((u0_g, list(range(len(g_sites)))))
-            else:
-                uniq_u_g: list[float] = []
-                for uv in sorted(u_g_list):
-                    if uv <= 1e-12:
-                        continue
-                    if not uniq_u_g or (uv - uniq_u_g[-1]) > 1e-11:
-                        uniq_u_g.append(min(1.0, uv))
-                prev_a_g = 0.0
-                for alpha_g in uniq_u_g:
-                    w_d = alpha_g - prev_a_g
-                    prev_a_g = alpha_g
-                    if w_d <= 1e-12:
-                        continue
-                    idxs_d = [j_s for j_s, uv in enumerate(u_g_list) if uv >= alpha_g - 1e-11]
-                    if idxs_d:
-                        subpop_specs_g.append((w_d, idxs_d))
-
         if gi in kinetic_surv_override_by_gi:
             surv_final = kinetic_surv_override_by_gi[gi]
             rep_frac_by_mirna = kinetic_rep_alloc_by_gi.get(gi, {})
         else:
+            if has_explicit_iso_g and utr_isoform_profiles is not None:
+                grouped_g: dict[tuple[int, ...], float] = {}
+                for iso_e in utr_isoform_profiles[gn]:
+                    sh = float(iso_e["expressionShare"])
+                    if sh <= 1e-12:
+                        continue
+                    ret_j: list[int] = []
+                    for j_s, (rid_g, spos_g) in enumerate(g_sites):
+                        rec_g_s = active_group_records[rid_g]
+                        _gn_m, tx_m, us_m, ue_m, _st_m, _ug_m = rec_g_s["s_meta"][spos_g]
+                        if _isoform_entry_retains_site(
+                            iso_e,
+                            us_m,
+                            ue_m,
+                            tx_m,
+                            site_owner_keys=rec_g_s.get("owner_keys"),
+                            all_gene_entries=utr_isoform_profiles[gn],
+                        ):
+                            ret_j.append(j_s)
+                    if ret_j:
+                        tup_j = tuple(ret_j)
+                        grouped_g[tup_j] = grouped_g.get(tup_j, 0.0) + sh
+                for tup_j, w_j in grouped_g.items():
+                    subpop_specs_g.append((w_j, list(tup_j)))
+            else:
+                u_g_list = [float(active_group_records[rid_g]["s_air"][spos_g]) for rid_g, spos_g in g_sites]
+                if max(u_g_list) - min(u_g_list) <= 1e-9:
+                    u0_g = max(0.0, min(1.0, u_g_list[0]))
+                    if u0_g > 1e-12:
+                        subpop_specs_g.append((u0_g, list(range(len(g_sites)))))
+                else:
+                    uniq_u_g: list[float] = []
+                    for uv in sorted(u_g_list):
+                        if uv <= 1e-12:
+                            continue
+                        if not uniq_u_g or (uv - uniq_u_g[-1]) > 1e-11:
+                            uniq_u_g.append(min(1.0, uv))
+                    prev_a_g = 0.0
+                    for alpha_g in uniq_u_g:
+                        w_d = alpha_g - prev_a_g
+                        prev_a_g = alpha_g
+                        if w_d <= 1e-12:
+                            continue
+                        idxs_d = [j_s for j_s, uv in enumerate(u_g_list) if uv >= alpha_g - 1e-11]
+                        if idxs_d:
+                            subpop_specs_g.append((w_d, idxs_d))
             surv_final, rep_frac_by_mirna = _eval_partition_survival_for_gene(
                 g_sites,
                 subpop_specs_g,
@@ -13370,7 +13947,7 @@ def run_continuous_langmuir_simulation(
             rep_by_gene_mirna[gn] = rep_frac_by_mirna
 
         # Whole-gene multi-site isoform co-occurrence bounds across ALL physical sites (including non-overlapping distant sites!)
-        if point_prediction_only or has_explicit_iso_g or len(g_sites) < 2:
+        if point_prediction_only or skip_isoform_bounds_and_alloc or has_explicit_iso_g or len(g_sites) < 2:
             surv_bounds_by_gi[gi] = (surv_final, surv_final, surv_final, surv_final, 0.0)
         else:
             u_g_all = [float(active_group_records[rid_g]["s_air"][spos_g]) for rid_g, spos_g in g_sites]
@@ -13440,7 +14017,7 @@ def run_continuous_langmuir_simulation(
             st["remaining"] = vc - b_int
             if b_int > 0 and st["remaining"] <= 0:
                 saturated_genes += 1
-            if b_int > 0 and not point_prediction_only:
+            if b_int > 0 and not point_prediction_only and not skip_isoform_bounds_and_alloc:
                 alloc_m = largest_remainder_counts(bnd_map, b_int, min_positive=False)
                 if not include_match_rows:
                     for m_k, cnt_m in alloc_m.items():
@@ -13660,6 +14237,9 @@ def simulate_expression_profile(
     collect_adopted_site_details: bool = False,
     include_match_rows: bool = True,
     point_prediction_only: bool = False,
+    skip_cf_sites: bool = False,
+    cf_only_for_genes: set[str] | None = None,
+    skip_isoform_bounds_and_alloc: bool = False,
     auto_scan_utr_sequences: bool = True,
     apo_ago2_turnover_ratio: float = DEFAULT_APO_AGO2_TURNOVER_RATIO,
     cds_decoy_demand_fraction: float = 0.0,
@@ -13849,6 +14429,9 @@ def simulate_expression_profile(
                 collect_adopted_site_details=collect_adopted_site_details,
                 include_match_rows=include_match_rows,
                 point_prediction_only=point_prediction_only,
+                skip_cf_sites=skip_cf_sites,
+                cf_only_for_genes=cf_only_for_genes,
+                skip_isoform_bounds_and_alloc=skip_isoform_bounds_and_alloc,
                 input_type=input_type,
                 apo_ago2_turnover_ratio=apo_ago2_turnover_ratio,
                 cds_decoy_demand_fraction=cds_decoy_demand_fraction,
@@ -13923,7 +14506,9 @@ def simulate_expression_profile(
     )
     expressed_mrna_genes = {g for g, st in mrna_profile.items() if int(st["virtual_count"]) > 0}
     coverage_by_mirna = (
-        {} if point_prediction_only else classify_mirna_db_coverage(conn, list(mirna_weights.keys()), expressed_mrna_genes)
+        {}
+        if (point_prediction_only or skip_isoform_bounds_and_alloc)
+        else classify_mirna_db_coverage(conn, list(mirna_weights.keys()), expressed_mrna_genes)
     )
 
     # Populate AGO2 pool coverage summary on discrete modes as well when absent
@@ -14694,12 +15279,20 @@ def run_analysis(
         "paper_benchmark_v1_24_0",
         "paper_benchmark_v1_24_1",
         "paper_benchmark_v1_24_1_lineage_stoich",
+        "paper_benchmark_v1_25_0",
+        "paper_benchmark_v1_25_0_lineage_stoich",
         "paper_benchmark_v2_0",
         "upregulation_top20_loading_only",
         "direct_repression_depletion_only",
     } and _matches_preset(raw_preset):
         resolved_preset_id = raw_preset
         resolved_preset_label = ANALYSIS_PRESET_PROFILES[raw_preset]["label"]
+    elif _matches_preset("paper_benchmark_v1_25_0"):
+        resolved_preset_id = "paper_benchmark_v1_25_0"
+        resolved_preset_label = ANALYSIS_PRESET_PROFILES["paper_benchmark_v1_25_0"]["label"]
+    elif _matches_preset("paper_benchmark_v1_25_0_lineage_stoich"):
+        resolved_preset_id = "paper_benchmark_v1_25_0_lineage_stoich"
+        resolved_preset_label = ANALYSIS_PRESET_PROFILES["paper_benchmark_v1_25_0_lineage_stoich"]["label"]
     elif _matches_preset("paper_benchmark_v1_24_1"):
         resolved_preset_id = "paper_benchmark_v1_24_1"
         resolved_preset_label = ANALYSIS_PRESET_PROFILES["paper_benchmark_v1_24_1"]["label"]
@@ -15619,6 +16212,7 @@ def build_option_provenance(
     executed_effective_config_hash: str | None = None,
     validation_maturity_tier: str | None = None,
     overridden_config_fields: list[str] | None = None,
+    write_disk: bool = True,
 ) -> tuple[dict[str, Any], str]:
     job_id = str(state.get("jobId") or "")
     if db_content_hash is not None:
@@ -15669,9 +16263,10 @@ def build_option_provenance(
         "optionParameters": parameters,
     }
     prov_filename = f"provenance_{safe_slug(option_name)}_{option_run_id}.json"
-    prov_path = results_root / job_id / prov_filename
-    prov_path.parent.mkdir(parents=True, exist_ok=True)
-    prov_path.write_text(json.dumps(prov, ensure_ascii=False, indent=2), encoding="utf-8")
+    if write_disk:
+        prov_path = results_root / job_id / prov_filename
+        prov_path.parent.mkdir(parents=True, exist_ok=True)
+        prov_path.write_text(json.dumps(prov, ensure_ascii=False, indent=2), encoding="utf-8")
     return prov, prov_filename
 
 
@@ -15727,7 +16322,8 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
         masked_tf_drivers_pert = None
     option_run_id = uuid.uuid4().hex[:10]
 
-    state = load_analysis_state(results_root, job_id)
+    in_mem_state = payload.get("_inMemoryState")
+    state = in_mem_state if isinstance(in_mem_state, dict) else load_analysis_state(results_root, job_id)
     with _open_pinned_reference_snapshot(db_path) as (conn, _pinned_bundle, pinned_db_hash):
         _check_state_with_pinned_conn(state, db_path, conn, pinned_db_hash)
 
@@ -15861,7 +16457,7 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                 masked_target_mirnas=masked_target_mirnas,
                 masked_site_keys=masked_site_keys,
                 site_affinity_overrides=user_site_aff_overrides,
-                include_coupled_snapshot=bool(phys_cfg["target_depletion"]),
+                include_coupled_snapshot=bool(phys_cfg["target_depletion"] and not point_prediction_only_s2),
             )
             correction_r = {str(k): float(v) for k, v in recomp_a["correction_r"].items()}
             data_a = {str(k): float(v) for k, v in recomp_a["data_a"].items()}
@@ -16170,9 +16766,26 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
             masked_target_mirnas=masked_target_mirnas,
             masked_site_keys=masked_site_keys,
             physical_site_affinity_overrides=user_site_aff_overrides,
-            include_coupled_snapshot=bool(phys_cfg["target_depletion"]),
+            include_coupled_snapshot=bool(phys_cfg["target_depletion"] and not point_prediction_only_s2),
             collect_adopted_site_details=bool(payload.get("collectAdoptedSiteDetails")),
             include_match_rows=False,
+            point_prediction_only=bool(point_prediction_only_s2),
+            skip_cf_sites=bool(
+                point_prediction_only_s2
+                and cf_equilibrium_mode in {"resolved_supply_intervention", "fixed_post_loading_virtual"}
+                and eff_matching_mode in CONTINUOUS_MATCHING_MODES
+                and bool(per_guide_eq_a)
+            ),
+            cf_only_for_genes=(
+                direct_target_genes
+                if (
+                    point_prediction_only_s2
+                    and parse_bool_flag(payload.get("_skipSibOthChannels"), default=False)
+                    and cf_equilibrium_mode == "fixed_endpoint_activities"
+                )
+                else None
+            ),
+            skip_isoform_bounds_and_alloc=bool(point_prediction_only_s2),
             apo_ago2_turnover_ratio=apo_turn_s2,
             cds_decoy_demand_fraction=cds_decoy_s2,
             nonconserved_seed_sponge_fraction=seed_sponge_s2,
@@ -16354,6 +16967,12 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
             repression_data_a=repression_data_a if repression_data_a else None,
         )
 
+        _skip_init_cf_eval = bool(
+            cf_equilibrium_mode in {"resolved_supply_intervention", "fixed_post_loading_virtual"}
+            and eff_matching_mode in CONTINUOUS_MATCHING_MODES
+            and bool(per_guide_eq_a)
+            and bool(simulation.get("per_guide_equilibrium"))
+        )
         (
             data_b_rows,
             changed_1_5x_rows,
@@ -16377,8 +16996,16 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
             repression_by_gene_mirna_b=simulation["repression_by_gene_mirna"],
             bound_ago2_by_mirna_a=bound_ago2_by_mirna_a,
             bound_ago2_by_mirna_b=simulation.get("bound_ago2_by_gene_mirna"),
-            counterfactual_sites_a=counterfactual_sites_a if eff_matching_mode in CONTINUOUS_MATCHING_MODES else None,
-            counterfactual_sites_b=simulation.get("counterfactual_gene_state") if eff_matching_mode in CONTINUOUS_MATCHING_MODES else None,
+            counterfactual_sites_a=(
+                None
+                if _skip_init_cf_eval
+                else (counterfactual_sites_a if eff_matching_mode in CONTINUOUS_MATCHING_MODES else None)
+            ),
+            counterfactual_sites_b=(
+                None
+                if _skip_init_cf_eval
+                else (simulation.get("counterfactual_gene_state") if eff_matching_mode in CONTINUOUS_MATCHING_MODES else None)
+            ),
             utr_isoform_profiles=utr_isoform_profiles,
             baseline_subpop_calibration_by_gene=baseline_subpop_cal_a,
             continuous_survival_formula=continuous_survival_formula,
@@ -16391,6 +17018,10 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
             masked_tf_drivers=masked_tf_drivers_pert,
             exclude_lineage_specific_edges=bool(payload.get("excludeLineageSpecificTfEdges", True)),
             conn=conn,
+            fast_point_only=bool(
+                point_prediction_only_s2
+                and parse_bool_flag(payload.get("_skipSibOthChannels"), default=False)
+            ),
         )
 
         existing_b_genes = {str(r["Gene_Symbol"]) for r in data_b_rows}
@@ -16604,6 +17235,16 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
             all_eq_m = sorted(set(per_guide_eq_a) | set(per_guide_eq_b_init) | set(base_weights) | set(variant_weights))
             inert_comp_id = "__inert_ago2_competitor__"
             base_masked_set = set(masked_target_mirnas or ())
+            skip_sib_oth_channels_s2 = parse_bool_flag(payload.get("_skipSibOthChannels"), default=False)
+            init_f_free_b: dict[str, float] | None = (
+                {
+                    str(mk): float(vk.get("freeAgo2PerMrna", 0.0))
+                    for mk, vk in per_guide_eq_b_init.items()
+                    if isinstance(vk, dict) and float(vk.get("freeAgo2PerMrna", 0.0)) > 0.0
+                }
+                if isinstance(per_guide_eq_b_init, dict) and per_guide_eq_b_init
+                else init_f_free_a
+            )
 
             def _run_cf_sim(
                 w_cf: dict[str, float],
@@ -16615,6 +17256,7 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                 obs_occ_cf: bool = cellular_occ_obs_s2,
                 is_base_cf: bool = False,
                 base_cal_cf: dict[str, dict[str, Any]] | None = baseline_subpop_cal_a,
+                warm_f_free: dict[str, float] | None = init_f_free_a,
             ) -> tuple[dict[str, Any], float]:
                 m_mask = (base_masked_set | extra_mask) if extra_mask else (base_masked_set if base_masked_set else None)
                 sim_c = simulate_expression_profile(
@@ -16655,13 +17297,15 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                     physical_site_affinity_overrides=user_site_aff_overrides,
                     include_match_rows=False,
                     point_prediction_only=True,
+                    skip_cf_sites=True,
+                    skip_isoform_bounds_and_alloc=True,
                     apo_ago2_turnover_ratio=apo_turn_s2,
                     cds_decoy_demand_fraction=cds_decoy_s2,
                     nonconserved_seed_sponge_fraction=seed_sponge_s2,
                     precomputed_mrna_profile_and_ranks=precomp_stab_mrna,
                     tissue_code=str(state.get("tissue") or "") or None,
                     local_accessibility_mode=str(eff_cfg_step2.get("localAccessibilityMode") or "off"),
-                    initial_f_free_by_guide=init_f_free_a,
+                    initial_f_free_by_guide=warm_f_free,
                 )
                 ld_c = float(sim_c["matching_diagnostics"].get("loadedAgo2PerMrna", 0.0))
                 occ_c = (ld_c / rho_state) if rho_state > 0.0 else 0.0
@@ -16742,29 +17386,80 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                     if m_c not in pert_set_cf and m_c not in sib_set_cf and acc_b_cf and m_c in acc_b_cf
                 } or None
 
-                # Independently re-solve baseline `(AAA)` and post-perturbation `(BBB)` from pre-loading supplies
-                sim_aaa, occ_aaa = _run_cf_sim(
-                    u_a_cf,
-                    acc_cf=None,
-                    fix_cf=(
-                        {m: rho_state * u_a_cf[m] / base_mirna_weight_sum for m in all_eq_m}
-                        if cellular_occ_obs_s2 and active_fraction == 1.0
-                        else _cap_fixed_if_no_load_comp(u_a_cf)
-                    ),
-                    is_base_cf=True,
+                # Reuse already-solved baseline `(AAA)` and post-perturbation `(BBB)` when supply boundary matches State A & State B (`0.0` ULP!)
+                fix_aaa_cf = (
+                    {m: rho_state * u_a_cf[m] / base_mirna_weight_sum for m in all_eq_m}
+                    if cellular_occ_obs_s2 and active_fraction == 1.0
+                    else _cap_fixed_if_no_load_comp(u_a_cf)
                 )
-                cal_aaa = sim_aaa.get("baseline_subpop_calibration_by_gene")
-                _da_aaa, corr_aaa, data_a_aaa, _ = compute_correction_and_data_a(sim_aaa["expression_rows"])
-                sim_bbb, occ_bbb = _run_cf_sim(
-                    u_b_cf,
-                    acc_cf=acc_b_cf,
-                    fix_cf=fixed_bbb_boundary if fixed_bbb_boundary is not None else _cap_fixed_if_no_load_comp(u_b_cf),
-                    base_cal_cf=cal_aaa,
+                fix_bbb_cf = fixed_bbb_boundary if fixed_bbb_boundary is not None else _cap_fixed_if_no_load_comp(u_b_cf)
+                can_reuse_state_ab_cf = bool(
+                    post_fixed_loaded_risc is None
+                    and not post_loading_measured
+                    and fix_aaa_cf is None
+                    and fix_bbb_cf is None
+                    and eff_active_fraction_b == active_fraction
+                    and eff_occ_obs_b == cellular_occ_obs_s2
+                    and bool(matched_data_a)
+                    and bool(repression_data_a)
+                    and (
+                        continuous_survival_formula != "coupled_steady_state_kinetic"
+                        or coupled_kinetic_calibration_mode != "baseline_calibrated"
+                        or baseline_subpop_cal_a is not None
+                    )
                 )
-                lfc_bbb_map = _lfc_vs_ref(sim_bbb, corr_aaa, data_a_aaa, sim_aaa)
-
-                eq_aaa_cf = sim_aaa.get("per_guide_equilibrium") or {}
-                eq_bbb_cf = sim_bbb.get("per_guide_equilibrium") or {}
+                if can_reuse_state_ab_cf:
+                    cal_aaa = baseline_subpop_cal_a
+                    corr_aaa = correction_r
+                    data_a_aaa = data_a
+                    sim_aaa = {
+                        "matched_counts_by_gene": matched_data_a,
+                        "repression_sums_by_gene": repression_data_a,
+                        "summary": {"correctedVirtualMrnaMolecules": corrected_virtual_mrna_a},
+                        "per_guide_equilibrium": per_guide_eq_a,
+                    }
+                    occ_aaa = (
+                        math.fsum(float((per_guide_eq_a.get(m_c) or {}).get("loadedAgo2PerMrna", 0.0)) for m_c in all_eq_m)
+                        / rho_state
+                        if rho_state > 0.0
+                        else 0.0
+                    )
+                    sim_bbb = simulation
+                    occ_bbb = (
+                        float(simulation["matching_diagnostics"].get("loadedAgo2PerMrna", 0.0)) / rho_state
+                        if rho_state > 0.0
+                        else 0.0
+                    )
+                    lfc_bbb_map = {
+                        str(rc_s1["Gene_Symbol"]): (
+                            float(rc_s1["log2_fold_change"])
+                            if isinstance(rc_s1["log2_fold_change"], (int, float)) and math.isfinite(float(rc_s1["log2_fold_change"]))
+                            else 0.0
+                        )
+                        for rc_s1 in stage1_rows
+                    }
+                    eq_aaa_cf = per_guide_eq_a
+                    eq_bbb_cf = per_guide_eq_b_init
+                else:
+                    sim_aaa, occ_aaa = _run_cf_sim(
+                        u_a_cf,
+                        acc_cf=None,
+                        fix_cf=fix_aaa_cf,
+                        is_base_cf=True,
+                        warm_f_free=init_f_free_a,
+                    )
+                    cal_aaa = sim_aaa.get("baseline_subpop_calibration_by_gene")
+                    _da_aaa, corr_aaa, data_a_aaa, _ = compute_correction_and_data_a(sim_aaa["expression_rows"])
+                    sim_bbb, occ_bbb = _run_cf_sim(
+                        u_b_cf,
+                        acc_cf=acc_b_cf,
+                        fix_cf=fix_bbb_cf,
+                        base_cal_cf=cal_aaa,
+                        warm_f_free=init_f_free_b,
+                    )
+                    lfc_bbb_map = _lfc_vs_ref(sim_bbb, corr_aaa, data_a_aaa, sim_aaa)
+                    eq_aaa_cf = sim_aaa.get("per_guide_equilibrium") or {}
+                    eq_bbb_cf = sim_bbb.get("per_guide_equilibrium") or {}
                 loaded_a_cf = {
                     m_c: float((eq_aaa_cf.get(m_c) or {}).get("loadedAgo2PerMrna", 0.0))
                     for m_c in all_eq_m
@@ -16816,17 +17511,51 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                 occ_interm = occ_aaa
                 pert_order_label = "supply_hold_direct"
                 if delta_up > 1e-12:
-                    # Inert pre-loading competitor holds exact AGO2 loading displacement (`<= 100%` capacity) without direct MRE binding
-                    w_m_disp = dict(u_a_cf)
-                    w_m_disp[inert_comp_id] = delta_up
-                    sim_m, occ_interm = _run_cf_sim(
-                        w_m_disp,
-                        acc_cf=None,
-                        fix_cf=_cap_fixed_if_no_load_comp(w_m_disp),
-                        extra_mask={inert_comp_id},
-                        base_cal_cf=cal_aaa,
+                    # Inert pre-loading competitor holds exact AGO2 loading displacement (`<= 100%` capacity) without direct MRE binding.
+                    # Memoize on `_inMemoryState` when shared-Mock perturbations apply identical `delta_up` (`0.0` ULP).
+                    _in_mem_st_cf = payload.get("_inMemoryState")
+                    _inert_disp_cache = (
+                        _in_mem_st_cf.setdefault("_cachedInertDispByKey", {})
+                        if (
+                            isinstance(_in_mem_st_cf, dict)
+                            and can_reuse_state_ab_cf
+                            and not user_site_aff_overrides
+                            and not masked_site_keys
+                        )
+                        else None
                     )
-                    lfc_p_disp_map = _lfc_vs_ref(sim_m, corr_aaa, data_a_aaa, sim_aaa)
+                    _inert_disp_key = (
+                        round(float(delta_up), 12),
+                        str(eff_matching_mode),
+                        str(continuous_survival_formula),
+                        str(coupled_kinetic_calibration_mode),
+                        str(close_site_interaction_mode),
+                        int(steric_exclusion_gap_nt),
+                        round(float(active_fraction), 8),
+                        round(float(apo_turn_s2), 8),
+                        round(float(cds_decoy_s2), 8),
+                        round(float(seed_sponge_s2), 8),
+                        str(post_binding_efficacy_mode),
+                        str(eff_cfg_step2.get("localAccessibilityMode") or "off"),
+                        str(state.get("tissue") or ""),
+                        tuple(sorted(base_masked_set)),
+                    )
+                    if _inert_disp_cache is not None and _inert_disp_key in _inert_disp_cache:
+                        lfc_p_disp_map, occ_interm = _inert_disp_cache[_inert_disp_key]
+                    else:
+                        w_m_disp = dict(u_a_cf)
+                        w_m_disp[inert_comp_id] = delta_up
+                        sim_m, occ_interm = _run_cf_sim(
+                            w_m_disp,
+                            acc_cf=None,
+                            fix_cf=_cap_fixed_if_no_load_comp(w_m_disp),
+                            extra_mask={inert_comp_id},
+                            base_cal_cf=cal_aaa,
+                            warm_f_free=init_f_free_a,
+                        )
+                        lfc_p_disp_map = _lfc_vs_ref(sim_m, corr_aaa, data_a_aaa, sim_aaa)
+                        if _inert_disp_cache is not None:
+                            _inert_disp_cache[_inert_disp_key] = (lfc_p_disp_map, occ_interm)
                     lfc_p_direct_map = {
                         g_k: lfc_baa_sup_map.get(g_k, 0.0) - lfc_p_disp_map.get(g_k, 0.0)
                         for g_k in baseline_tpm
@@ -16899,6 +17628,7 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                         acc_cf=acc_no_ch,
                         fix_cf=fix_no_ch,
                         base_cal_cf=cal_aaa,
+                        warm_f_free=init_f_free_b,
                     )
                     lfc_no_ch = _lfc_vs_ref(sim_no_ch, corr_aaa, data_a_aaa, sim_aaa)
                     return (
@@ -16908,12 +17638,21 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                         True,
                     )
 
-                lfc_aba_sup_map, occ_aba_sup, sib_order_label, sib_re_solved = _eval_capacity_feasible_channel(
-                    sib_set_cf, acc_aba
-                )
-                lfc_aab_sup_map, occ_aab_sup, oth_order_label, oth_re_solved = _eval_capacity_feasible_channel(
-                    oth_set_cf, acc_aab
-                )
+                if skip_sib_oth_channels_s2 and not sib_supply_changed and not oth_supply_changed:
+                    lfc_aba_sup_map, occ_aba_sup, sib_order_label, sib_re_solved = {}, occ_aaa, "skipped_point_benchmark", False
+                    lfc_aab_sup_map, occ_aab_sup, oth_order_label, oth_re_solved = (
+                        dict(lfc_p_disp_map),
+                        occ_interm,
+                        "displacement_assigned_point_benchmark",
+                        False,
+                    )
+                else:
+                    lfc_aba_sup_map, occ_aba_sup, sib_order_label, sib_re_solved = _eval_capacity_feasible_channel(
+                        sib_set_cf, acc_aba
+                    )
+                    lfc_aab_sup_map, occ_aab_sup, oth_order_label, oth_re_solved = _eval_capacity_feasible_channel(
+                        oth_set_cf, acc_aab
+                    )
 
                 stage1_lfc_map = {
                     str(r_s1["Gene_Symbol"]): float(r_s1["log2_fold_change"])
@@ -17451,10 +18190,13 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
             tf_lfc_row = float(row.get("tf_cascade_log2fc", 0.0) or 0.0)
             has_exp_iso = utr_isoform_profiles is not None and g in utr_isoform_profiles
             gene_iso_assumption = "explicit_transcripts" if has_exp_iso else eff_iso_assumption
-            cf_a_g = (counterfactual_sites_a or {}).get(g)
-            cf_b_g = cf_sites_b_map.get(g)
-            comb_cf_g = (cf_a_g or []) + (cf_b_g or [])
-            has_ambig_site = len(comb_cf_g) >= 2 and any(1e-9 < float(ent[4]) < 1.0 - 1e-9 for ent in comb_cf_g)
+            cf_a_g = None if point_prediction_only_s2 else (counterfactual_sites_a or {}).get(g)
+            cf_b_g = None if point_prediction_only_s2 else cf_sites_b_map.get(g)
+            comb_cf_g = [] if point_prediction_only_s2 else ((cf_a_g or []) + (cf_b_g or []))
+            has_ambig_site = (not point_prediction_only_s2) and len(comb_cf_g) >= 2 and any(
+                1e-9 < float(ent[4]) < 1.0 - 1e-9 for ent in comb_cf_g
+            )
+            _cached_apa_pair_g: tuple[float, float] | None = None
             if (
                 (not point_prediction_only_s2)
                 and eff_matching_mode in CONTINUOUS_MATCHING_MODES
@@ -17786,7 +18528,12 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                 distal_airs_u = [
                     float(ent[4]) for ent in comb_cf_g if 1e-6 < float(ent[4]) < 1.0 - 1e-6
                 ]
-                has_unmeasured_distal_apa = bool((not has_pinned_apa_u) and distal_airs_u and abs(mid_lfc - tf_lfc_row) > 1e-6)
+                has_unmeasured_distal_apa = bool(
+                    (not point_prediction_only_s2)
+                    and (not has_pinned_apa_u)
+                    and distal_airs_u
+                    and abs(mid_lfc - tf_lfc_row) > 1e-6
+                )
                 guar_u = "explicit_transcripts_provided" if has_exp_iso else "exact_unique_configuration"
                 scope_u = (
                     "explicit_gene_transcript_profile"
@@ -17804,6 +18551,7 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                         steric_gap_nt=eff_steric_gap_for_cf,
                         close_site_mode=close_site_interaction_mode,
                     )
+                    _cached_apa_pair_g = (apa_lo_v, apa_hi_v)
                     row["apa_unmeasured_min_log2fc"] = round(apa_lo_v, 6)
                     row["apa_unmeasured_max_log2fc"] = round(apa_hi_v, 6)
                     min_abs_apa = 0.0 if (apa_lo_v <= 0.0 <= apa_hi_v) else min(abs(apa_lo_v), abs(apa_hi_v))
@@ -17847,17 +18595,20 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                 or (site_isoform_ratios is not None and g in site_isoform_ratios)
             )
             distal_airs_all = [float(ent[4]) for ent in comb_cf_g if 1e-6 < float(ent[4]) < 1.0 - 1e-6]
-            if (not has_pinned_apa_all) and distal_airs_all and abs(mid_lfc - tf_lfc_row) > 1e-6:
-                apa_lo_all, apa_hi_all = evaluate_tandem_apa_threshold_sweep_bounds(
-                    cf_a_g,
-                    cf_b_g,
-                    mid_lfc=mid_lfc,
-                    tf_lfc_offset=tf_lfc_row,
-                    survival_formula=continuous_survival_formula,
-                    overlap_mode=eff_ov_for_cf,
-                    steric_gap_nt=eff_steric_gap_for_cf,
-                    close_site_mode=close_site_interaction_mode,
-                )
+            if (not point_prediction_only_s2) and (not has_pinned_apa_all) and distal_airs_all and abs(mid_lfc - tf_lfc_row) > 1e-6:
+                if _cached_apa_pair_g is not None:
+                    apa_lo_all, apa_hi_all = _cached_apa_pair_g
+                else:
+                    apa_lo_all, apa_hi_all = evaluate_tandem_apa_threshold_sweep_bounds(
+                        cf_a_g,
+                        cf_b_g,
+                        mid_lfc=mid_lfc,
+                        tf_lfc_offset=tf_lfc_row,
+                        survival_formula=continuous_survival_formula,
+                        overlap_mode=eff_ov_for_cf,
+                        steric_gap_nt=eff_steric_gap_for_cf,
+                        close_site_mode=close_site_interaction_mode,
+                    )
                 row["apa_unmeasured_min_log2fc"] = round(apa_lo_all, 6)
                 row["apa_unmeasured_max_log2fc"] = round(apa_hi_all, 6)
                 min_abs_all = 0.0 if (apa_lo_all <= 0.0 <= apa_hi_all) else min(abs(apa_lo_all), abs(apa_hi_all))
@@ -20198,6 +20949,7 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
             db_content_hash=pinned_db_hash,
             executed_effective_config_hash=eff_hash_step2,
             validation_maturity_tier=val_tier_pert,
+            write_disk=not bool(payload.get("skipDiskCsv") or payload.get("_skipDiskCsv")),
         )
 
     uncertain_gene_symbols_set = {
@@ -20267,8 +21019,16 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
         "log2_fold_change",
         "calibrated_log2_fold_change",
         "calibrated_candidate_1_5x",
+        "calibrated_ago2_eviction_log2fc",
+        "baseline_repression_headroom_log2fc",
+        "antagonistic_direct_vs_eviction_cancellation",
         "fractional_derepression_eta",
         "competition_hijack_z_score",
+        "calibrated_perturbed_mirna_log2fc",
+        "calibrated_sibling_family_log2fc",
+        "calibrated_other_mirnas_log2fc",
+        "calibrated_nonlinear_interaction_log2fc",
+        "calibrated_tf_cascade_log2fc",
         "compositional_tpm_log2fc",
         "mechanism_class",
         "zero_effect_reason",
@@ -20398,21 +21158,31 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
         )
         for ch_k, ch_v in cal_chs.items():
             r_cal[ch_k] = round(ch_v, 8)
-        comp_derep_v = (
+        eviction_linear_v = (
             float(cal_chs["calibrated_sibling_family_log2fc"])
             + float(cal_chs["calibrated_other_mirnas_log2fc"])
-            + (float(cal_chs["calibrated_nonlinear_interaction_log2fc"]) if not is_dir_cal else 0.0)
         )
+        comp_derep_v = eviction_linear_v + (float(cal_chs["calibrated_nonlinear_interaction_log2fc"]) if not is_dir_cal else 0.0)
+        eviction_amp_v = eviction_linear_v if is_dir_cal else comp_derep_v
+        dir_cal_ch_v = float(cal_chs["calibrated_perturbed_mirna_log2fc"])
+        is_tug_of_war_cancel = bool(
+            is_dir_cal
+            and float(r_cal.get("dataA_tpm") or 0.0) > 0.0
+            and ((dir_cal_ch_v <= -0.08 and eviction_amp_v >= 0.10) or (dir_cal_ch_v >= 0.08 and eviction_amp_v <= -0.10))
+        )
+        r_cal["calibrated_ago2_eviction_log2fc"] = round(eviction_amp_v, 8)
+        r_cal["baseline_repression_headroom_log2fc"] = round(headroom_lfc_v, 6)
+        r_cal["antagonistic_direct_vs_eviction_cancellation"] = is_tug_of_war_cancel
         eta_hij_v = (
             compute_fractional_derepression_eta(
-                competition_derepression_log2fc=comp_derep_v,
+                competition_derepression_log2fc=eviction_amp_v,
                 baseline_repression_headroom_log2fc=headroom_lfc_v,
             )
             if float(r_cal.get("dataA_tpm") or 0.0) > 0.0
             else 0.0
         )
         r_cal["fractional_derepression_eta"] = round(eta_hij_v, 6)
-        r_cal["_comp_derep_pos_tmp"] = max(0.0, comp_derep_v)
+        r_cal["_comp_derep_pos_tmp"] = max(0.0, eviction_amp_v)
         is_cal_15 = bool(abs(cal_lfc_v) >= math.log2(1.5) - 1e-9)
         r_cal["calibrated_candidate_1_5x"] = is_cal_15
         if is_cal_15 and float(r_cal.get("dataA_tpm") or 0.0) > 0.0:
@@ -20461,7 +21231,7 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                 "staticPredLog2FC": round(static_ts_pred_lfc, 4),
                 "deltaVsStaticLog2FC": round(delta_vs_ts, 4),
                 "phenomenonClass": phenom_cls,
-                "y": round(raw_lfc_v, 4),
+                "y": round(mirage_eff_lfc, 4),
                 "rawLog2FC": round(raw_lfc_v, 4),
                 "yCal": round(cal_lfc_v, 4),
                 "calibratedLog2FC": round(cal_lfc_v, 4),
@@ -20526,6 +21296,9 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
             for _sync_k in (
                 "calibrated_log2_fold_change",
                 "calibrated_candidate_1_5x",
+                "calibrated_ago2_eviction_log2fc",
+                "baseline_repression_headroom_log2fc",
+                "antagonistic_direct_vs_eviction_cancellation",
                 "fractional_derepression_eta",
                 "competition_hijack_z_score",
             ):
@@ -20536,6 +21309,9 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
             for _sync_k in (
                 "calibrated_log2_fold_change",
                 "calibrated_candidate_1_5x",
+                "calibrated_ago2_eviction_log2fc",
+                "baseline_repression_headroom_log2fc",
+                "antagonistic_direct_vs_eviction_cancellation",
                 "fractional_derepression_eta",
                 "competition_hijack_z_score",
             ):
@@ -20670,6 +21446,9 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                 "log2_fold_change",
                 "calibrated_log2_fold_change",
                 "calibrated_candidate_1_5x",
+                "calibrated_ago2_eviction_log2fc",
+                "baseline_repression_headroom_log2fc",
+                "antagonistic_direct_vs_eviction_cancellation",
                 "fractional_derepression_eta",
                 "competition_hijack_z_score",
                 "calibrated_perturbed_mirna_log2fc",
@@ -20778,6 +21557,8 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
     }
 
     plot_y_axis_limit = 2.0
+    _use_cal_plot_y = amplitude_calibration_mode_s2 not in {"none", "off", "uncalibrated", "raw_biophysical"}
+    _plot_y_col = "calibrated_log2_fold_change" if _use_cal_plot_y else "log2_fold_change"
     expressed_all_rows = [r for r in data_b_rows if float(r.get("dataA_tpm", 0.0)) > 0.0]
     hist_bin_edges = [-2.0 + 0.25 * k for k in range(17)]  # 16 bins spanning [-2.0, +2.0]
     hist_counts = [0] * 16
@@ -20788,7 +21569,7 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
     expressed_lfc_vals: list[float] = []
     for r_all in expressed_all_rows:
         mech_counts_all[str(r_all.get("mechanism_class", "unchanged"))] += 1
-        raw_y = r_all.get("log2_fold_change", 0.0)
+        raw_y = r_all.get(_plot_y_col, r_all.get("log2_fold_change", 0.0))
         yv = float(raw_y) if isinstance(raw_y, (int, float)) and math.isfinite(float(raw_y)) else 0.0
         expressed_lfc_vals.append(yv)
         if yv > plot_y_axis_limit:
@@ -20802,23 +21583,35 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                 hist_direct_counts[b_idx] += 1
     median_expressed_lfc = round(_median_float(expressed_lfc_vals), 4) if expressed_lfc_vals else 0.0
 
+    def _row_eff_y(row_d: dict[str, Any]) -> float:
+        rv = row_d.get(_plot_y_col, row_d.get("log2_fold_change", 0.0))
+        return float(rv) if isinstance(rv, (int, float)) and math.isfinite(float(rv)) else 0.0
+
     shifted_rows = [
         r
         for r in data_b_rows
-        if r["direction"] != "unchanged"
+        if (r["direction"] != "unchanged" or (_use_cal_plot_y and bool(r.get("calibrated_candidate_1_5x"))))
         and isinstance(r["log2_fold_change"], (int, float))
         and math.isfinite(float(r["log2_fold_change"]))
         and float(r["dataA_tpm"]) > 0
     ]
-    shifted_rows.sort(key=lambda r: (-abs(float(r["log2_fold_change"])), -float(r["dataA_tpm"])))
-    bg_rows = [r for r in data_b_rows if r["direction"] == "unchanged" and float(r["dataA_tpm"]) >= 1.0]
+    shifted_rows.sort(key=lambda r: (-abs(_row_eff_y(r)), -float(r["dataA_tpm"])))
+    bg_rows = [
+        r
+        for r in data_b_rows
+        if r["direction"] == "unchanged"
+        and not (_use_cal_plot_y and bool(r.get("calibrated_candidate_1_5x")))
+        and float(r["dataA_tpm"]) >= 1.0
+    ]
     bg_step = max(1, len(bg_rows) // 60)
     sampled_bg = bg_rows[::bg_step][:60]
     shown_shifted = shifted_rows[:160]
     plot_points = []
     shown_overflow_cnt = 0
     for r in (shown_shifted + sampled_bg):
-        yv = float(r["log2_fold_change"]) if isinstance(r["log2_fold_change"], (int, float)) else 0.0
+        yv = _row_eff_y(r)
+        raw_yv = float(r["log2_fold_change"]) if isinstance(r["log2_fold_change"], (int, float)) else 0.0
+        cal_yv = float(r.get("calibrated_log2_fold_change", raw_yv) or 0.0)
         ov_dir: str | None = None
         if yv > plot_y_axis_limit:
             ov_dir = "up"
@@ -20831,6 +21624,8 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                 "g": str(r["Gene_Symbol"]),
                 "x": round(math.log10(max(0.1, float(r["dataA_tpm"]))), 3),
                 "y": round(yv, 4),
+                "yRaw": round(raw_yv, 4),
+                "yCal": round(cal_yv, 4),
                 "m": str(r["mechanism_class"]),
                 "r": str(r["gene_role"]),
                 "ov": ov_dir,
@@ -21030,6 +21825,44 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
         },
         "warnings": all_warnings,
         "topChanges": changed_1_5x_rows[:25],
+        "threeTabCandidateRows": {
+            "directRepressionRows": sorted(
+                [
+                    r_t
+                    for r_t in expressed_all_rows
+                    if str(r_t.get("Gene_Symbol") or "") in direct_target_genes and _row_eff_y(r_t) <= -0.10
+                ],
+                key=lambda r_t: (_row_eff_y(r_t), -float(r_t.get("dataA_tpm", 0.0)), str(r_t.get("Gene_Symbol") or "")),
+            )[:25],
+            "zeroSiteHijackRows": sorted(
+                [
+                    r_t
+                    for r_t in expressed_all_rows
+                    if str(r_t.get("Gene_Symbol") or "") not in direct_target_genes
+                    and str(r_t.get("mechanism_class") or "") != "secondary_tf_cascade"
+                    and float(r_t.get("calibrated_ago2_eviction_log2fc") or 0.0) >= 0.05
+                ],
+                key=lambda r_t: (
+                    -float(r_t.get("calibrated_ago2_eviction_log2fc") or 0.0),
+                    -_row_eff_y(r_t),
+                    str(r_t.get("Gene_Symbol") or ""),
+                ),
+            )[:25],
+            "tugOfWarAndTrapRows": sorted(
+                [
+                    r_t
+                    for r_t in expressed_all_rows
+                    if bool(r_t.get("antagonistic_direct_vs_eviction_cancellation"))
+                    or str(r_t.get("nonlinear_phenomenon_class") or "")
+                    in {"phenomenon_3_saturation_paralog_buffering", "phenomenon_4_apa_isoform_flip"}
+                ],
+                key=lambda r_t: (
+                    0 if bool(r_t.get("antagonistic_direct_vs_eviction_cancellation")) else 1,
+                    -abs(float(r_t.get("mirage_vs_targetscan_delta_log2fc") or 0.0)),
+                    str(r_t.get("Gene_Symbol") or ""),
+                ),
+            )[:25],
+        },
     }
     if return_in_mem_rows:
         ret_pert_dict["inMemoryDataBRows"] = data_b_rows

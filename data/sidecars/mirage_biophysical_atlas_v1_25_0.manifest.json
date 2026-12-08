@@ -1,0 +1,111 @@
+{
+  "sidecarFormatVersion": 4,
+  "sidecarFile": "mirage_biophysical_atlas_v1_25_0.npz",
+  "sidecarSha256": "8eb1f8f1347b43cff083476c14ac2762df431b03f03db4dec23605a3a45305f0",
+  "sidecarBytes": 198921,
+  "allowPickle": false,
+  "referenceDbContentHash": "sha256:39c7fc2661f1d31f9c32994beac611d7644768e95ddfce7849f0845314f76a51",
+  "referenceDbFileSha256VerifiedUnchanged": "b8c7e6a49cbd2df2c6bacb4fd688c731c60d9184e3aa8bdcc0a2e234e0fb3318",
+  "refflatAnnotationSource": "hg38_refFlat.txt.gz",
+  "refflatSha256": "8d6bb2d024c1c0c466ed5f2cb05eeb1c9d1ccba03d8c525ffac5a0fab790da1e",
+  "refflatCodingGenesWithSpliced3UtrCount": 18984,
+  "sampleTrue3UtrLengthsNt": {
+    "HERC4": 2804,
+    "HMGA2": 2999,
+    "SOCS1": 426,
+    "IGF2BP1": 6701,
+    "BACH1": 3315,
+    "ZEB2": 5370,
+    "PTEN": 6458,
+    "GAPDH": 201
+  },
+  "markovTransitionRowSums": {
+    "A": 1.0,
+    "U": 1.0,
+    "G": 1.0,
+    "C": 1.0
+  },
+  "markovStationaryDistribution": {
+    "A": 0.2800689839841198,
+    "U": 0.3138277276033478,
+    "G": 0.18743962961948132,
+    "C": 0.21866365879305105
+  },
+  "siteTypeKdOrthogonalizationMarginal1D": {
+    "7mer-a1": {
+      "slopeCsPerLnKd": 0.035815,
+      "interceptCs": 0.00012,
+      "meanContextScore": -0.111732,
+      "meanPredictedLnKd": -3.123065
+    },
+    "7mer-m8": {
+      "slopeCsPerLnKd": 0.0429,
+      "interceptCs": 0.004528,
+      "meanContextScore": -0.156859,
+      "meanPredictedLnKd": -3.761947
+    },
+    "8mer": {
+      "slopeCsPerLnKd": 0.048601,
+      "interceptCs": -0.025968,
+      "meanContextScore": -0.242087,
+      "meanPredictedLnKd": -4.446774
+    }
+  },
+  "siteTypeBivariateKdAndUtrOrthogonalization": {
+    "perSiteType": {
+      "7mer-a1": {
+        "siteCount": 51637,
+        "interceptB0": -0.194879,
+        "slopeLnKdB1": 0.044583,
+        "slopeLnUtrB2": 0.026489,
+        "r2UnivariateLnKd": 0.187706,
+        "r2BivariateLnKdPlusLnUtr": 0.244803,
+        "meanEfficacyCentered055": 0.549985,
+        "spearmanEfficacyVsLnUtr": -0.014705,
+        "spearmanEfficacyVsLnKd": -0.014263
+      },
+      "7mer-m8": {
+        "siteCount": 98982,
+        "interceptB0": -0.281365,
+        "slopeLnKdB1": 0.049672,
+        "slopeLnUtrB2": 0.038513,
+        "r2UnivariateLnKd": 0.163402,
+        "r2BivariateLnKdPlusLnUtr": 0.250872,
+        "meanEfficacyCentered055": 0.549987,
+        "spearmanEfficacyVsLnUtr": -0.013434,
+        "spearmanEfficacyVsLnKd": -0.023352
+      },
+      "8mer": {
+        "siteCount": 75334,
+        "interceptB0": -0.647487,
+        "slopeLnKdB1": 0.062307,
+        "slopeLnUtrB2": 0.085392,
+        "r2UnivariateLnKd": 0.10263,
+        "r2BivariateLnKdPlusLnUtr": 0.290233,
+        "meanEfficacyCentered055": 0.550437,
+        "spearmanEfficacyVsLnUtr": -0.012306,
+        "spearmanEfficacyVsLnKd": -0.018396
+      }
+    },
+    "pooledGuideSiteCount": 225953,
+    "pooledSpearmanEfficacyVsLnUtr": -0.014228,
+    "pooledSpearmanEfficacyVsLnKd": -0.002969,
+    "pooledMeanEfficacy": 0.550137,
+    "perturbationRnaSeqLabelsUsed": 0
+  },
+  "counts": {
+    "seed7Count": 2064,
+    "geneHalfLifeCount": 21106,
+    "geneHalfLifeMeasuredLiteratureCount": 166,
+    "geneHalfLifeFunctionalClassPriorCount": 1564,
+    "geneHalfLifeMedianFallbackCount": 19376,
+    "curatedSignedTfEdgeCount": 1688,
+    "curatedDistinctTfCount": 261
+  },
+  "scientificSources": {
+    "S1_seedSponge": "Row-normalized human 3'UTR dinucleotide Markov chain (row_sum == 1.0, stationary pi P = pi) + RefSeq spliced 3'UTR length scaling + McGeary et al. Science 2019 seed-GC K_D scaling",
+    "S3_bivariateKdUtrOrthogonalContext": "Zero-leakage unsupervised bivariate OLS residualization of TargetScan context_score against McGeary predicted_ln_kd and ln(RefSeq spliced 3'UTR length) across 225,953 guide-specific sites, centered at 0.55",
+    "S4_mrnaHalfLife": "Provenance-tiered basal human mRNA turnover (Tier 0: Herzog 2017 SLAM-seq / Agarwal & Kelley 2022 consensus; Tier 1: gene-family prior; Tier 2: transcriptome median fallback; zero MRE double-counting)",
+    "S5_signedTfRegulon": "PMID/tier-annotated direct human TF activation/repression interactions (CollecTRI / DoRothEA A / TRRUST v2 + lineage-tagged literature edges)"
+  }
+}

@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import Counter
 import math
 from typing import Any
+from mirage_core._runtime import engine_proxy as _ec
 from mirage_core.types_and_constants import (
     DEFAULT_CLOSE_SITE_INTERACTION_MODE,
     DEFAULT_CONTINUOUS_SURVIVAL_FORMULA,
@@ -57,14 +58,36 @@ def _eval_subpop_survival_and_thetas_from_activities(
     n_it = len(activity_items)
     if n_it == 0:
         return 1.0, []
+    if n_it == 1:
+        _tx0, _us0, ue0, raw_e0, val_v0, ugid0, is_act0 = activity_items[0]
+        if not is_act0:
+            th0 = max(0.0, min(1.0, val_v0))
+        elif overlap_mode == "independent" or (ue0 <= 0 and ugid0 < 0):
+            th0 = val_v0 / (1.0 + val_v0)
+        else:
+            z0 = max(0.0, val_v0)
+            th0 = z0 / (1.0 + z0)
+        eff0 = min(4.5, max(0.0, float(raw_e0)))
+        if survival_formula == "multiplicative_destabilization":
+            prod0 = max(0.0, 1.0 - (1.0 - math.pow(2.0, -eff0)) * th0) if th0 > 0.0 else 1.0
+            return max(math.pow(2.0, -4.5), min(1.0, prod0)), [th0]
+        if survival_formula in {"steady_state_kinetic_rate", "coupled_steady_state_kinetic"}:
+            r0 = ((math.pow(2.0, eff0) - 1.0) * th0) if th0 > 0.0 else 0.0
+            return max(math.pow(2.0, -4.5), min(1.0, 1.0 / (1.0 + max(0.0, r0)))), [th0]
+        l0 = (th0 * float(raw_e0)) if th0 > 0.0 else 0.0
+        return math.pow(2.0, -min(4.5, max(0.0, l0))), [th0]
 
     thetas_out = [0.0] * n_it
     need_cov = close_site_mode in {"proximate_cooperative", "boltzmann_cooperative", "boltzmann_cooperative_13nt"} and n_it >= 2
     need_mult = survival_formula == "multiplicative_destabilization"
-    alphas = [
-        1.0 - math.pow(2.0, -min(4.5, max(0.0, float(it[3]))))
-        for it in activity_items
-    ]
+    alphas = (
+        [
+            1.0 - math.pow(2.0, -min(4.5, max(0.0, float(it[3]))))
+            for it in activity_items
+        ]
+        if need_mult
+        else []
+    )
     mult_comp_prod = 1.0
     # Store intra-component joint occupancy overrides `(idx_a, idx_b) -> theta_ab` when two items belong to the same coupled component
     joint_occ_override: dict[tuple[int, int], float] = {}
@@ -104,7 +127,8 @@ def _eval_subpop_survival_and_thetas_from_activities(
             for ii in idx_list_u:
                 th_u = max(0.0, activity_items[ii][4]) / denom_u
                 thetas_out[ii] = th_u
-                loss_u += alphas[ii] * th_u
+                if need_mult:
+                    loss_u += alphas[ii] * th_u
             if need_mult and loss_u > 0.0:
                 mult_comp_prod *= max(0.0, 1.0 - min(1.0, loss_u))
             if need_cov and len(idx_list_u) >= 2:
@@ -129,7 +153,8 @@ def _eval_subpop_survival_and_thetas_from_activities(
                     for ii in c_idxs:
                         th_c = max(0.0, activity_items[ii][4]) / denom_c
                         thetas_out[ii] = th_c
-                        loss_c += alphas[ii] * th_c
+                        if need_mult:
+                            loss_c += alphas[ii] * th_c
                     if need_mult and loss_c > 0.0:
                         mult_comp_prod *= max(0.0, 1.0 - min(1.0, loss_c))
                     if need_cov and len(c_idxs) >= 2:
@@ -170,15 +195,6 @@ def _eval_subpop_survival_and_thetas_from_activities(
                         continue
                     s_end = sorted(comp_idxs, key=lambda ii: (activity_items[ii][2], activity_items[ii][1], ii))
                     m_c = len(s_end)
-                    pred_c: list[int] = []
-                    for r_one in range(1, m_c + 1):
-                        s_r = activity_items[s_end[r_one - 1]][1]
-                        p_r = 0
-                        for q_one in range(r_one - 1, 0, -1):
-                            if activity_items[s_end[q_one - 1]][2] + steric_gap_nt < s_r:
-                                p_r = q_one
-                                break
-                        pred_c.append(p_r)
                     z_vec_c = [max(0.0, activity_items[ii][4]) for ii in s_end]
                     use_boltzmann_coop_z = close_site_mode in {
                         "proximate_cooperative",
@@ -214,6 +230,15 @@ def _eval_subpop_survival_and_thetas_from_activities(
                             )
                             mult_comp_prod *= max(0.0, min(1.0, math.exp(min(0.0, ln_z_surv - ln_zc))))
                     else:
+                        pred_c: list[int] = []
+                        for r_one in range(1, m_c + 1):
+                            s_r = activity_items[s_end[r_one - 1]][1]
+                            p_r = 0
+                            for q_one in range(r_one - 1, 0, -1):
+                                if activity_items[s_end[q_one - 1]][2] + steric_gap_nt < s_r:
+                                    p_r = q_one
+                                    break
+                            pred_c.append(p_r)
                         if need_cov:
                             ln_zc, th_vec_c, cov_c = _ec._eval_interval_dp_lnz_occupancies_and_cov(pred_c, z_vec_c)
                             for loc_a in range(m_c):
@@ -256,15 +281,20 @@ def _eval_subpop_survival_and_thetas_from_activities(
         return max(math.pow(2.0, -4.5), min(1.0, prod_tot)), thetas_out
 
     if survival_formula in {"steady_state_kinetic_rate", "coupled_steady_state_kinetic"}:
-        rate_sum = (
-            math.fsum(
-                (math.pow(2.0, min(4.5, max(0.0, float(activity_items[ii][3])))) - 1.0) * thetas_out[ii]
-                for ii in range(n_it)
-                if thetas_out[ii] > 0.0
-            )
-            + coop_kinetic_rate_synergy
-        )
-        return max(math.pow(2.0, -4.5), min(1.0, 1.0 / (1.0 + max(0.0, rate_sum)))), thetas_out
+        rate_terms: list[float] = []
+        for ii in range(n_it):
+            th_ii = thetas_out[ii]
+            if th_ii > 0.0:
+                ev_ii = float(activity_items[ii][3])
+                if ev_ii > 0.0:
+                    rate_terms.append(((2.0 ** (4.5 if ev_ii > 4.5 else ev_ii)) - 1.0) * th_ii)
+        rate_sum = math.fsum(rate_terms) + coop_kinetic_rate_synergy
+        s_kin_v = 1.0 / (1.0 + (rate_sum if rate_sum > 0.0 else 0.0))
+        if s_kin_v > 1.0:
+            s_kin_v = 1.0
+        elif s_kin_v < 0.04419417382415922:
+            s_kin_v = 0.04419417382415922
+        return s_kin_v, thetas_out
 
     l_raw = math.fsum(thetas_out[ii] * float(activity_items[ii][3]) for ii in range(n_it) if thetas_out[ii] > 0.0) + coop_log_synergy
     return math.pow(2.0, -min(4.5, max(0.0, l_raw))), thetas_out
@@ -3590,6 +3620,7 @@ def evaluate_gene_counterfactual_channels(
     steric_gap_nt: int = 0,
     close_site_mode: str = DEFAULT_CLOSE_SITE_INTERACTION_MODE,
     return_recon_error: bool = False,
+    fast_point_only: bool = False,
 ) -> tuple[float, float, float, float] | tuple[float, float, float, float, float]:
     """Compute potential-outcomes survival attribution `(perturbed_lfc, sibling_lfc, other_lfc, nonlinear_interaction_lfc[, recon_err_lfc])`.
 
@@ -3606,6 +3637,11 @@ def evaluate_gene_counterfactual_channels(
     list_b = sites_b or []
     if not list_a and not list_b:
         return (0.0, 0.0, 0.0, 0.0, p_lfc) if return_recon_error else (0.0, 0.0, 0.0, 0.0)
+    if fast_point_only and p_set:
+        if not any((bool(e) and str(e[0]) in p_set) for e in list_a) and not any(
+            (bool(e) and str(e[0]) in p_set) for e in list_b
+        ):
+            return (0.0, 0.0, p_lfc, 0.0, 0.0) if return_recon_error else (0.0, 0.0, p_lfc, 0.0)
 
     map_a = _index_serialized_cf_entries(list_a)
     map_b = _index_serialized_cf_entries(list_b)
@@ -3763,9 +3799,134 @@ def evaluate_gene_counterfactual_channels(
     if pert_unchanged and sib_unchanged and other_unchanged and not return_recon_error:
         return 0.0, 0.0, 0.0, 0.0
 
+    # Precompile invariant 1D component topology per subpopulation once across all 4 channel states (`0.0` ULP!)
+    _can_precomp_kin_cf = bool(
+        overlap_mode == "competitive"
+        and survival_formula in {"steady_state_kinetic_rate", "coupled_steady_state_kinetic"}
+        and close_site_mode in {"boltzmann_cooperative", "boltzmann_cooperative_13nt"}
+    )
+    _cf_precomp_subpops: list[tuple[float, list[tuple[Any, ...]]] | None] = []
+    if _can_precomp_kin_cf:
+        _clash_cf = _ec.resolve_effective_steric_clash_gap_nt(steric_gap_nt, close_site_mode)
+        _reach_cf = max(steric_gap_nt, 35)
+        _min_coop_cf = max(_clash_cf, 8)
+        _cfac_cf = _ec.COOP_CATALYTIC_BURST_BOLTZMANN
+        for _wt_p, _jl_p in subpop_specs:
+            _by_tx_p: dict[str, list[tuple[int, int, int, float, int]]] = {}
+            _ok_p = True
+            for _pos_j, _ki in enumerate(_jl_p):
+                _uk = union_keys[_ki]
+                _ra = map_a.get(_uk)
+                _rb = map_b.get(_uk)
+                _src = _rb if _rb is not None else _ra
+                if _src is None or int(_src[2]) <= 0 or int(_src[1]) > int(_src[2]):
+                    _ok_p = False
+                    break
+                if (_ra is not None and not _ra[7]) or (_rb is not None and not _rb[7]):
+                    _ok_p = False
+                    break
+                if _ra is not None and _rb is not None and abs(float(_ra[4]) - float(_rb[4])) > 1e-14:
+                    _ok_p = False
+                    break
+                _tb = "" if has_explicit_utr else (str(_src[0]).split(".", 1)[0] if _src[0] else "")
+                _rt_k = math.pow(2.0, min(4.5, max(0.0, float(_src[4])))) - 1.0
+                _by_tx_p.setdefault(_tb, []).append((int(_src[1]), int(_src[2]), _ki, _rt_k, _pos_j))
+            if not _ok_p:
+                _cf_precomp_subpops.append(None)
+                continue
+            _ne_tx_p = [_tk for _tk in _by_tx_p if _tk]
+            if len(_ne_tx_p) == 1 and "" in _by_tx_p:
+                _by_tx_p[_ne_tx_p[0]].extend(_by_tx_p.pop(""))
+            _ops_p: list[tuple[Any, ...]] = []
+            for _tx_items in _by_tx_p.values():
+                _bs = sorted(_tx_items, key=lambda x: (x[0], x[1], x[4]))
+                _cc = [_bs[0]]
+                _ce = _bs[0][1]
+                _cl = []
+                for _nx in _bs[1:]:
+                    if _nx[0] <= _ce + _reach_cf:
+                        _cc.append(_nx)
+                        if _nx[1] > _ce:
+                            _ce = _nx[1]
+                    else:
+                        _cl.append(_cc)
+                        _cc = [_nx]
+                        _ce = _nx[1]
+                _cl.append(_cc)
+                for _comp_p in _cl:
+                    if len(_comp_p) == 1:
+                        _x0 = _comp_p[0]
+                        _ops_p.append(("s1", _x0[2], _x0[3]))
+                    elif len(_comp_p) == 2:
+                        _se = sorted(_comp_p, key=lambda x: (x[1], x[0], x[4]))
+                        _a0, _a1 = _se[0], _se[1]
+                        _gp = _a1[0] - _a0[1] - 1
+                        _om = _ec.cooperative_boltzmann_factor(_gp, steric_gap_nt=_clash_cf, close_site_mode=close_site_mode)
+                        _bw = (_cfac_cf * (_a0[3] + _a1[3])) if (_om > 0.0 and _min_coop_cf <= _gp <= 35) else 0.0
+                        _ops_p.append(("s2", _a0[2], _a0[3], _a1[2], _a1[3], _om, _bw))
+                    else:
+                        _se = sorted(_comp_p, key=lambda x: (x[1], x[0], x[4]))
+                        _sp_c = [(_x[0], _x[1]) for _x in _se]
+                        _tp_c = _ec.compile_transfer_matrix_topology(_sp_c, _clash_cf, True)
+                        _ops_p.append(("sm", _sp_c, _tp_c, tuple(_x[2] for _x in _se), tuple(_x[3] for _x in _se)))
+            _cf_precomp_subpops.append((_wt_p, _ops_p))
+    else:
+        _cf_precomp_subpops = [None] * len(subpop_specs)
+
+    _surv_floor_cf = math.pow(2.0, -4.5)
+
     def _eval_cf_surv_only(use_b_for_chan: tuple[bool, bool, bool]) -> float:
         s_acc = unrep_w
-        for wt, j_list in subpop_specs:
+        for idx_sp_cf, (wt, j_list) in enumerate(subpop_specs):
+            pre_sp = _cf_precomp_subpops[idx_sp_cf]
+            if pre_sp is not None:
+                _wt_c, ops_c = pre_sp
+                rate_sum = 0.0
+                for op in ops_c:
+                    kind = op[0]
+                    if kind == "s1":
+                        k0, rt0 = op[1], op[2]
+                        rc0 = map_b.get(union_keys[k0]) if use_b_for_chan[chan_of_k[k0]] else map_a.get(union_keys[k0])
+                        z0 = float(rc0[5]) if (rc0 is not None and rc0[5] > 0.0) else 0.0
+                        if z0 > 0.0:
+                            rate_sum += rt0 * (z0 / (1.0 + z0))
+                    elif kind == "s2":
+                        k0, rt0, k1, rt1, om2, bw2 = op[1], op[2], op[3], op[4], op[5], op[6]
+                        rc0 = map_b.get(union_keys[k0]) if use_b_for_chan[chan_of_k[k0]] else map_a.get(union_keys[k0])
+                        rc1 = map_b.get(union_keys[k1]) if use_b_for_chan[chan_of_k[k1]] else map_a.get(union_keys[k1])
+                        z0 = float(rc0[5]) if (rc0 is not None and rc0[5] > 0.0) else 0.0
+                        z1 = float(rc1[5]) if (rc1 is not None and rc1[5] > 0.0) else 0.0
+                        z01 = om2 * z0 * z1
+                        inv_z = 1.0 / (1.0 + z0 + z1 + z01)
+                        rate_sum += rt0 * ((z0 + z01) * inv_z) + rt1 * ((z1 + z01) * inv_z)
+                        if bw2 > 0.0 and z01 > 0.0:
+                            rate_sum += bw2 * (z01 * inv_z)
+                    else:
+                        sp_c, tp_c, kis_c, rts_c = op[1], op[2], op[3], op[4]
+                        z_c = [
+                            (float(rc_m[5]) if (rc_m is not None and rc_m[5] > 0.0) else 0.0)
+                            for k_m in kis_c
+                            for rc_m in ((map_b.get(union_keys[k_m]) if use_b_for_chan[chan_of_k[k_m]] else map_a.get(union_keys[k_m])),)
+                        ]
+                        _lnz, th_c, _cov, adj_c = _ec.eval_cooperative_transfer_matrix_with_adjacent_pairs(
+                            sp_c,
+                            z_c,
+                            steric_gap_nt=steric_gap_nt,
+                            close_site_mode=close_site_mode,
+                            compute_cov=False,
+                            compute_adjacent_pairs=True,
+                            precompiled_topology=tp_c,
+                        )
+                        for loc_i, th_v in enumerate(th_c):
+                            if th_v > 0.0:
+                                rate_sum += rts_c[loc_i] * th_v
+                        if adj_c:
+                            for (qa, rb), p_ab in adj_c.items():
+                                if p_ab > 0.0:
+                                    rate_sum += _ec.COOP_CATALYTIC_BURST_BOLTZMANN * (rts_c[qa] + rts_c[rb]) * p_ab
+                s_sp = max(_surv_floor_cf, min(1.0, 1.0 / (1.0 + max(0.0, rate_sum))))
+                s_acc += wt * s_sp
+                continue
             act_items: list[tuple[str, int, int, float, float, int, bool]] = []
             for k_i in j_list:
                 ch = chan_of_k[k_i]
@@ -3952,6 +4113,3 @@ def _build_component_isoform_subpopulations(
             }
         )
     return subpops_nested, "nested_tandem_apa_monotonic"
-
-
-from mirage_core import engine_core as _ec  # noqa: E402

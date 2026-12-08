@@ -1,7 +1,6 @@
-# MiRAGE v1.23.2 runtime & benchmark dependencies (Python >= 3.10)
-# Core web server (`server/app.py`, `server/analysis.py`) and database builder
-# (`scripts/init_db.py`, `scripts/fetch_reference_data.py`) run on the Python >= 3.10
-# standard library alone (pure-Python fallbacks are regression-tested).
-# NumPy accelerates dense coupled-equilibrium Jacobians and is used by
-# `scripts/run_benchmark_evaluation.py`.
+# MiRAGE v1.25.0 runtime & benchmark dependencies (Python >= 3.10)
+# Core web server (`mirage serve` / `server/app.py`), engine (`mirage_core`), and database builder
+# (`mirage init-db` / `scripts/init_db.py`, `scripts/fetch_reference_data.py`) run on the Python >= 3.10
+# standard library alone (pure-Python fallbacks are regression-tested to < 1e-12 parity).
+# NumPy accelerates vectorized coupled-equilibrium Newton/transfer-matrix kernels and benchmark replays.
 numpy>=1.26.0,<3.0.0

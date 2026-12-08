@@ -6,7 +6,7 @@
     <title>MiRAGE:MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</title>
     <meta
       name="description"
-      content="MiRAGE v1.24.1 — Stoichiometric AGO2-RISC Competition, Immutable-DB Biophysical Sidecar Atlas (S1/S2/S3/S4/S5), AQ-seq &amp; AGO2-IP Native Support, Sub-Second CSR Solver, SVD-Certified Reverse Deconvolution, and Prospective Protocol Designer."
+      content="MiRAGE v1.25.0 — Closed-System Stoichiometric AGO2-RISC Competition, Unsupervised Bivariate Orthogonal Sidecar Atlas (S1–S5), Zero-Parameter 80S/Turner L8, 3-Quantity Derepression Contract, 2^3 Shapley Cell-Context Rewiring, and 10-Min Prospective EXT-03 Designer."
     />
     <link rel="stylesheet" href="/styles.css" />
   </head>
@@ -26,7 +26,7 @@
         <div>
           <div class="brand-title-row">
             <h1>MiRAGE</h1>
-            <span class="version-pill" id="versionPill">v1.24.1</span>
+            <span class="version-pill" id="versionPill">v1.25.0</span>
           </div>
           <p class="tool-expansion">MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</p>
         </div>
@@ -65,11 +65,11 @@
       <div class="reference-strip" id="referenceStrip"></div>
     </div>
 
-    <section class="showcase-banner" id="signatureShowcaseBar" aria-label="静的配列予測では見えない4大非線形生命現象の1クリック実演">
+    <section class="showcase-banner" id="signatureShowcaseBar" aria-label="静的配列予測では見えない5大非線形生命現象の1クリック実演">
       <div class="showcase-banner-head">
         <div>
-          <strong>なぜ静的配列予測 (TargetScan単独) では不十分なのか — 4大非線形現象 1クリック実証ショーケース</strong>
-          <span>クリックすると実例データを読み込み、有限AGO2追い出し脱抑制・5′ isomiR再配線・FWL共線逆推定・用量相転移スイートスポットをTargetScan対比スプリットビューで再現します。</span>
+          <strong>なぜ静的配列予測 (TargetScan単独) では不十分なのか — 5大非線形現象 1クリック実証ショーケース</strong>
+          <span>クリックすると実例データを読み込み、有限AGO2追い出し脱抑制・5′ isomiR再配線・FWL共線逆推定・用量相転移スイートスポット・細胞文脈パラドックス(2^3 Shapley)を即座に再現します。</span>
         </div>
       </div>
       <div class="showcase-card-grid" id="showcaseCardGrid">
@@ -92,6 +92,11 @@
           <span class="showcase-kicker">現象 4 · 用量相転移×治療窓</span>
           <strong>miR-155 Mimic 用量曲線 (5%–50%) における直接抑制プラトーと脱抑制毒性相転移</strong>
           <small>低用量(10–15%)での特異的直接抑制と高用量(50%)でのHMGA2脱抑制立ち上がりから至適治療窓を特定</small>
+        </button>
+        <button type="button" class="showcase-card" data-showcase-id="showcase_cell_context_shapley">
+          <span class="showcase-kicker">現象 5 · 細胞文脈パラドックス (2^3 Shapley)</span>
+          <strong>同一 miR-155 Mimic 導入が細胞背景間で応答反転する理由の 2^3=8 Shapley 厳密分解</strong>
+          <small>内因性miRNome組成 (M)・背景mRNAスポンジ場 (T)・実効AGO2:mRNA量比 (R) への閉形式帰属</small>
         </button>
       </div>
     </section>
@@ -244,11 +249,13 @@
             <label class="preset-select-label">
               <span>計算条件プリセット（課題別選択・1クリック再現）</span>
               <select id="presetProfileSelect" name="presetProfile">
-                <optgroup label="推奨課題別プリセット (v1.24.1)">
-                  <option value="upregulation_top20_loading_only" selected>急性上昇候補を20件選ぶ（装填競合のみ）</option>
+                <optgroup label="推奨課題別プリセット (v1.25.0)">
+                  <option value="paper_benchmark_v1_25_0" selected>機構を統合解析する（v1.25.0 完全検証標準：7nt立体排除＋教師なし2変数直交S3＋3量脱抑制契約）</option>
+                  <option value="paper_benchmark_v1_25_0_lineage_stoich">細胞株実測事前×経験ベイズAGO1-4/mRNAから化学量論を自動較正する（v1.25.0 L9系譜較正）</option>
+                  <option value="upregulation_top20_loading_only">急性上昇候補を20件選ぶ（装填競合のみ）</option>
                   <option value="direct_repression_depletion_only">直接抑制候補を順位づける（標的結合減衰のみ）</option>
-                  <option value="paper_benchmark_v1_24_1">機構を統合解析する（v1.24.1 完全検証標準：S1+CDS統合シンク＋LOO再較正＋2層脱抑制指標）</option>
-                  <option value="paper_benchmark_v1_24_1_lineage_stoich">細胞系譜×内因性AGO/TNRC6量から化学量論を自動較正する（v1.24.1 L9系譜較正）</option>
+                  <option value="paper_benchmark_v1_24_1">機構互換比較（v1.24.1 標準統合：S1+CDS統合シンク＋LOO再較正＋2層脱抑制指標）</option>
+                  <option value="paper_benchmark_v1_24_1_lineage_stoich">機構互換比較（v1.24.1 L9系譜化学量論較正）</option>
                   <option value="paper_benchmark_v1_24_0">機構互換比較（v1.24.0 2段階占有/効率監査＋創発的CVaR治療窓）</option>
                   <option value="paper_benchmark_v1_23_5">機構互換比較（v1.23.5 標準統合：正規化S1スポンジ＋部位型内KD直交S3＋出典階層S4＋S5 TF）</option>
                   <option value="paper_benchmark_v1_23_4">機構互換比較（v1.23.4 サイドカー統合設定）</option>
@@ -325,7 +332,7 @@
                 <span>同一転写産物内の近接部位距離則</span>
                 <select id="closeSiteInteractionMode" name="closeSiteInteractionMode">
                   <option value="none" selected>Seed重複のみ排他 (標準 · gap=0 nt)</option>
-                  <option value="boltzmann_cooperative_13nt">1D Boltzmann転送行列 (13-nt AGO2排他＋8–35 nt TNRC6協同 · v1.23推奨)</option>
+                  <option value="boltzmann_cooperative_13nt">1D Boltzmann転送行列 (7-nt AGO2立体排除＋8–35 nt TNRC6協同 · v1.25推奨)</option>
                   <option value="ago2_footprint_steric">AGO2立体排他フットプリント (gap ≤ 8 nt 排他)</option>
                   <option value="proximate_cooperative">近接協同 + 極近接排他 (8–35 nt 協同増強 / ≤ 6 nt 排他)</option>
                 </select>
@@ -375,7 +382,23 @@
                 <span>摂動振幅校正モード (amplitudeCalibrationMode)</span>
                 <select id="amplitudeCalibrationMode" name="amplitudeCalibrationMode">
                   <option value="raw_biophysical" selected>未校正・物理生値 (raw_biophysical)</option>
-                  <option value="nested_cv_calibrated">合成天井遵守・ネストCV振幅校正 (v1.23推奨)</option>
+                  <option value="nested_cv_calibrated">合成天井遵守・ネストCV振幅校正 (v1.25推奨)</option>
+                </select>
+              </label>
+
+              <label class="expert-only" id="stoichiometryModeWrap" hidden>
+                <span>細胞系譜×AGO1-4/mRNA化学量論モード (L9 stoichiometryMode)</span>
+                <select id="stoichiometryMode" name="stoichiometryMode">
+                  <option value="fixed_canonical" selected>標準基準量比 (fixed_canonical · ρ=0.048)</option>
+                  <option value="lineage_and_ago_mrna_calibrated">細胞株実測事前×経験ベイズAGO1-4/TNRC6較正 (lineage_and_ago_mrna_calibrated)</option>
+                </select>
+              </label>
+
+              <label class="expert-only" id="localAccessibilityModeWrap" hidden>
+                <span>局所3′UTR到達性・80Sシャドウ遮蔽 (L8 localAccessibilityMode)</span>
+                <select id="localAccessibilityMode" name="localAccessibilityMode">
+                  <option value="off" selected>OFF: S3二変量直交効率のみ (標準)</option>
+                  <option value="ribosome_and_structure_shielded">ON: 80S終止コドンシャドウ(1–21nt) + Turner ΔΔG_open (310.15 K)</option>
                 </select>
               </label>
 
@@ -1009,8 +1032,9 @@
           <div id="validationDesignerPanel" class="validation-designer" hidden></div>
 
           <div class="table-wrap option-table-wrap" id="optionTableWrap" hidden>
+            <div class="ts-filter-bar candidate-category-bar" id="candidateCategoryTabs" role="tablist" aria-label="検証候補3現象カテゴリ切替"></div>
             <table>
-              <caption>検証候補遺伝子一覧 (Data A vs Data B)</caption>
+              <caption>検証候補遺伝子一覧 (校正済み制御 log2FC 統一 · 3量脱抑制契約)</caption>
               <thead>
                 <tr>
                   <th>Gene Symbol / Transcript</th>
@@ -1018,8 +1042,8 @@
                   <th>Data A TPM</th>
                   <th>Data B TPM</th>
                   <th>方向</th>
-                  <th>制御FC (Reg log2FC / 生TPM log2比)</th>
-                  <th>反実仮想5チャネル帰属 / 占有差 / 許容区間(UTR×親和性)</th>
+                  <th>校正制御FC (Cal log2FC / 物理生LFC)</th>
+                  <th>反実仮想5チャネル帰属 / AGO2追い出し・ηゲージ / 許容区間</th>
                 </tr>
               </thead>
               <tbody id="optionGeneTable"></tbody>
@@ -1057,7 +1081,7 @@
     <footer class="app-footer">
       <p>
         If you use MiRAGE in your research, please cite: Hara, T. (2026).
-        <em>MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</em> (Version 1.24.1).
+        <em>MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</em> (Version 1.25.0).
         <a href="https://doi.org/10.5281/zenodo.21832889" target="_blank" rel="noopener noreferrer">MiRAGE プロジェクトの DOI</a>
       </p>
       <p>

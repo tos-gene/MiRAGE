@@ -290,8 +290,10 @@ def freeze_ext03_preregistration_from_stage1(
                 )
             rec_by_donor[d_id] = float(rec_d)
 
-    if len(rec_by_donor) < 2:
-        raise ValueError("Preflight Fail-Closed: at least 2 RNA-unmeasured Stage-1 BLUP donors are required for EXT-03.")
+    if len(rec_by_donor) < 3:
+        raise ValueError(
+            "Preflight Fail-Closed: at least 3 RNA-unmeasured Stage-1 BLUP donors are required for EXT-03 (matching Gate G7)."
+        )
 
     if registered_at:
         reg_dt = parse_iso8601_tz(registered_at)
@@ -552,13 +554,17 @@ def build_ext03_wetlab_execution_kit(
          (`isTemplateDraft = True`, `readyToFreeze = False` until real wet-lab measurements & external registration URL exist).
     """
     import contextlib
-    import sqlite3
+    import math
 
+    from mirage_core import engine_core as A
+    from mirage_core.atlas_sidecar import get_biophysical_sidecar_atlas
     from mirage_core.io_sqlite import open_readonly_sqlite
+    from mirage_core.mediation import student_t_crit_975_continuous
     from mirage_core.presets import DEFAULT_CANONICAL_PRESET_ID
     from mirage_core.sdk import MirageEngine, resolve_lineage_mirna_profile
 
     db_resolved = Path(db_path).resolve()
+    db_content_hash = A.compute_reference_db_content_hash(db_resolved)
     cl_clean = str(cell_line or "HeLa").strip()
     tissue_map = {
         "hela": ("endometrium", "cancer"),
@@ -571,6 +577,7 @@ def build_ext03_wetlab_execution_kit(
     eff_mir_prof: dict[str, float] | str = (
         mirna_profile if mirna_profile is not None else resolve_lineage_mirna_profile(cl_clean)
     )
+    sc_atlas = get_biophysical_sidecar_atlas()
 
     with MirageEngine(db_path=db_resolved) as eng:
         dr_res = eng.dose_response(
@@ -591,34 +598,37 @@ def build_ext03_wetlab_execution_kit(
             extra_options={"pointPredictionOnly": True, "_returnInMemoryRows": True, "_skipDiskCsv": True},
         )
         rows_b = list(pert_res.get("inMemoryDataBRows") or [])
-        direct_set = set(pert_res.get("directTargetGenes") or ())
-        direct_cands = [
+        direct_rows_all = [
             r
             for r in rows_b
-            if str(r.get("Gene_Symbol") or "") in direct_set
-            and float(r.get("dataA_tpm") or 0.0) >= 15.0
-            and float(r.get("calibrated_log2_fold_change") or 0.0) <= -0.25
+            if bool(str(r.get("target_site_types") or "").strip())
+            or float(r.get("perturbed_mirna_log2fc") or 0.0) < -1e-5
         ]
+        direct_cands = [
+            r
+            for r in direct_rows_all
+            if float(r.get("dataA_tpm") or 0.0) >= 15.0
+            and float(r.get("calibrated_log2_fold_change") or 0.0) <= -0.20
+        ]
+        if not direct_cands:
+            direct_cands = list(direct_rows_all)
         direct_cands.sort(key=lambda r: (float(r.get("calibrated_log2_fold_change") or 0.0), -float(r.get("dataA_tpm") or 0.0)))
-        top_direct_genes = [str(r["Gene_Symbol"]) for r in direct_cands[:5]] or (sorted(direct_set)[:3] or ["PRIMARY_TARGET"])
+        top_direct_genes = [str(r["Gene_Symbol"]) for r in direct_cands[:5]] or ["PRIMARY_TARGET"]
+        flank_utr_seq = (getattr(sc_atlas, "gene_utr_sequences", None) or {}).get(top_direct_genes[0])
         primary_card = eng.protocol_card(
             perturbed_mirna=str(pert_res.get("mirna") or perturbed_mirna),
             target_gene=top_direct_genes[0],
             perturbation_row=(direct_cands[0] if direct_cands else None),
+            flanking_utr_sequence=flank_utr_seq,
         )
 
     zb_sum = pert_res.get("zeroSiteBlindSpotSummary") or {}
-    hijack_sensors = list(zb_sum.get("top20ByFractionalDerepressionEta") or zb_sum.get("top20BlindSpotCandidates") or [])[:5]
+    # Sort hijack sensors by physical eviction amplitude (`scoredEffectLog2FC`), NOT bare `eta` (`G-14`)!
+    hijack_sensors = list(zb_sum.get("top20BlindSpotCandidates") or zb_sum.get("top20ByFractionalDerepressionEta") or [])[:5]
     sweet_spot = dr_res.get("emergentSpecificitySweetSpot") or {}
     curve = list(dr_res.get("curve") or [])
 
     with contextlib.closing(open_readonly_sqlite(db_resolved)) as conn:
-        db_hash = hashlib.sha256(
-            json.dumps(
-                [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").fetchall()],
-                sort_keys=True,
-            ).encode("utf-8")
-        ).hexdigest()[:16]
         guide_row = conn.execute(
             "SELECT canonical_name, sequence FROM mirna_catalog WHERE canonical_name = ?",
             (str(pert_res.get("mirna") or perturbed_mirna),),
@@ -628,28 +638,75 @@ def build_ext03_wetlab_execution_kit(
 
     n_rep = max(4, int(biological_replicates))
     doses_sorted = tuple(round(float(d), 3) for d in dose_grid_nm)
+
+    # Biostatistical Power Calculations (`G-17`):
+    # 1) Quadrant-II Indirect Derepression MDES at 80% power, two-sided alpha=0.05 (`sigma_paired = 0.10 log2FC`)
+    sigma_paired = 0.10
+    t_alpha = student_t_crit_975_continuous(float(max(2, n_rep - 1)))
+    t_beta80 = 0.841621  # normal/t quantile for 80% power
+    mdes_hijack_80 = round((t_alpha + t_beta80) * sigma_paired / math.sqrt(float(n_rep)), 4)
+    lead_hijack_lfc = round(float(hijack_sensors[0].get("scoredEffectLog2FC") or 0.0), 4) if hijack_sensors else 0.0
+    # 2) Stage-2A Binomial Donor-Pass Power (`G4`: >= ceil(0.75 * N) donors inside bounds at per-donor p_hit = 0.85)
+    p_hit = 0.85
+    k_min = math.ceil(0.75 * n_rep)
+    binom_power_g4 = round(
+        sum(math.comb(n_rep, k) * (p_hit ** k) * ((1.0 - p_hit) ** (n_rep - k)) for k in range(k_min, n_rep + 1)),
+        4,
+    )
+    power_audit = {
+        "biologicalReplicates": n_rep,
+        "pairedIndirectSdAssumedLog2FC": sigma_paired,
+        "quadrant2HijackMdes80PctLog2FC": mdes_hijack_80,
+        "leadHijackSensorPredictedLog2FC": lead_hijack_lfc,
+        "hijackPoweredAt80Pct": bool(lead_hijack_lfc >= mdes_hijack_80),
+        "stage2BinomialMinPassDonors": k_min,
+        "stage2AssumedPerDonorHitProb": p_hit,
+        "stage2GateG4BinomialPower": binom_power_g4,
+    }
+
     # Latin-square / SVD batch-orthogonal plate assignment across 2 independent batches B1, B2
+    # Includes 2 dedicated 3-stage reference calibration units (`CAL_REF_01..02`) + `n_rep` RNA-unmeasured BLUP units (`G-06`)
     stage1_schedule: list[dict[str, Any]] = []
+    s1_blank_rows: list[str] = []
+    panel_csv_str = ",".join(top_direct_genes[:4])
+    for ref_i in (1, 2):
+        ref_uid = f"{cl_clean.upper()}_CAL_REF_{ref_i:02d}"
+        batch_id = f"B{ref_i}"
+        for d_idx, d_nm in enumerate(doses_sorted):
+            samp_id = f"{ref_uid}_S1_D{d_idx + 1}"
+            stage1_schedule.append(
+                {
+                    "donorId": ref_uid,
+                    "sampleId": samp_id,
+                    "batchId": batch_id,
+                    "doseNm": d_nm,
+                    "unitRole": "three_stage_reference_calibration",
+                    "assay": "AGO2_RIP_AQseq_plus_RIP_occupancy_plus_12gene_RTqPCR",
+                }
+            )
+            s1_blank_rows.append(f"{ref_uid}\t{samp_id}\t{batch_id}\t{d_nm}\t\t\t\tpanel_mean_log2_drop\t{panel_csv_str}\t")
     for rep_i in range(1, n_rep + 1):
-        unit_id = f"{cl_clean.upper()}_BIO_U{rep_i:02d}"
+        unit_id = f"{cl_clean.upper()}_BLUP_U{rep_i:02d}"
         batch_id = f"B{((rep_i - 1) % 2) + 1}"
         for d_idx, d_nm in enumerate(doses_sorted):
+            samp_id = f"{unit_id}_S1_D{d_idx + 1}"
             stage1_schedule.append(
                 {
                     "donorId": unit_id,
-                    "sampleId": f"{unit_id}_S1_D{d_idx + 1}",
+                    "sampleId": samp_id,
                     "batchId": batch_id,
                     "doseNm": d_nm,
-                    "assay": "AGO2_RIP_AQseq_loading_calibration",
+                    "unitRole": "ago2_loading_only_blup_heldout_donor",
+                    "assay": "AGO2_RIP_AQseq_loading_only_no_RNA_measured",
                 }
             )
+            s1_blank_rows.append(f"{unit_id}\t{samp_id}\t{batch_id}\t{d_nm}\t\t\t\t\t\t")
     four_arm_schedule: list[dict[str, Any]] = []
     arms_4 = ("intact", "mediator_deletion", "restored", "unrelated_control")
     for rep_i in range(1, n_rep + 1):
         unit_id = f"{cl_clean.upper()}_MED_U{rep_i:02d}"
         batch_id = f"B{((rep_i - 1) % 2) + 1}"
-        # Every biological unit contains all 4 arms inside the SAME batch -> strictly orthogonal (`batchConfounded = False`)!
-        for a_idx, arm_name in enumerate(arms_4):
+        for arm_name in arms_4:
             four_arm_schedule.append(
                 {
                     "biologicalUnitId": unit_id,
@@ -661,16 +718,62 @@ def build_ext03_wetlab_execution_kit(
             )
 
     stage1_blank_tsv = (
-        f"# MiRAGE v{MODEL_VERSION} EXT-03 Stage-1 AGO2-Loading Pilot Blank Intake TSV (isTemplateDraft=True)\n"
-        f"# cell_line: {cl_clean} | perturbed_mirna: {canon_mir} | guide_sequence_5to3: {guide_seq}\n"
-        "# Fill measured ago2_loaded_share_pct and ISO-8601 UTC measured_at BEFORE running `mirage preregister-ext03`.\n"
-        "donor_id\tsample_id\tbatch_id\tdose_nm\tago2_loaded_share_pct\tmeasured_at\n"
+        f"# MiRAGE v{MODEL_VERSION} EXT-03 Stage-1 3-Stage Reference + BLUP AGO2-Loading Blank Intake TSV (isTemplateDraft=True)\n"
+        f"# cell_line: {cl_clean} | perturbed_mirna: {canon_mir} | guide_sequence_5to3: {guide_seq} | db_hash: {db_content_hash}\n"
+        "# Fill all 3 stages on *_CAL_REF_* rows, and ONLY ago2_loaded_share_pct + measured_at on *_BLUP_U* rows (leave RNA blank on BLUP donors!).\n"
+        "donor_id\tsample_id\tbatch_id\tdose_nm\tago2_loaded_share_pct\ttarget_site_occupancy\trna_mean_direct_log2_drop\trna_estimand\ttarget_panel_genes\tmeasured_at\n"
+        + "\n".join(s1_blank_rows)
+        + "\n"
     )
     blanks_s2 = build_blank_blind_intake_tsvs(
         "UNREGISTERED_DRAFT_RUN_PREREGISTER_EXT03_FIRST",
-        [f"{cl_clean.upper()}_HELDOUT_U{i:02d}" for i in range(1, n_rep + 1)],
+        [f"{cl_clean.upper()}_BLUP_U{i:02d}" for i in range(1, n_rep + 1)],
         top_direct_genes,
     )
+
+    # Build drag-and-drop IDT DNA & RNA oligo bulk order sheets (`G-17`)
+    dna_order_rows = ["Name\tSequence\tScale\tPurification"]
+    rna_order_rows = ["Name\tSequence_5to3_RNA\tScale\tModification"]
+    if guide_seq:
+        rna_order_rows.append(f"{canon_mir}_WT_guide\t{guide_seq}\t100nm\t5Phos")
+    ed_sites = list(
+        primary_card.get("deltaMreEditingSites")
+        or ((primary_card.get("fourArmCrisprMediationPlan") or {}).get("editedSites"))
+        or []
+    )
+    if ed_sites:
+        mut0 = ed_sites[0].get("mutationDesign") or {}
+        if mut0.get("compensatoryRescueMimicRna5to3"):
+            rna_order_rows.append(
+                f"{canon_mir}_{top_direct_genes[0]}_Arm4_Orthogonal_Rescue\t{mut0['compensatoryRescueMimicRna5to3']}\t100nm\t5Phos"
+            )
+        rna_order_rows.append("cel-miR-67_Unrelated_Control_guide\tUCACAACCUCCUAGAAAGAGUAGA\t100nm\t5Phos")
+        psi0 = mut0.get("psiCheck2ReporterOligos")
+        if isinstance(psi0, dict):
+            wt_s_seq = psi0.get("wtSenseDna5to3") or psi0.get("wildTypeSenseDna5to3")
+            wt_as_seq = psi0.get("wtAntisenseDna5to3") or psi0.get("wildTypeAntisenseDna5to3")
+            if wt_s_seq and wt_as_seq:
+                dna_order_rows.append(f"{top_direct_genes[0]}_psiCHECK2_WT_Sense\t{wt_s_seq}\t25nm\tSTD")
+                dna_order_rows.append(f"{top_direct_genes[0]}_psiCHECK2_WT_Antisense\t{wt_as_seq}\t25nm\tSTD")
+            dna_order_rows.append(f"{top_direct_genes[0]}_psiCHECK2_dMRE_Sense\t{psi0['deltaMreSenseDna5to3']}\t25nm\tSTD")
+            dna_order_rows.append(f"{top_direct_genes[0]}_psiCHECK2_dMRE_Antisense\t{psi0['deltaMreAntisenseDna5to3']}\t25nm\tSTD")
+        endo0 = mut0.get("endogenousEditingConstructs")
+        if isinstance(endo0, dict):
+            dna_order_rows.append(
+                f"{top_direct_genes[0]}_H840A_epegRNA_template\t{endo0.get('epegRnaTevopreQ1FullDna5to3', endo0['pegRna3PrimeExtension5to3'])}\t100nm\tSTD"
+            )
+            dna_order_rows.append(
+                f"{top_direct_genes[0]}_HDR_120nt_ssODN\t{endo0.get('hdrSsodnPhosphorothioateSense5to3', endo0['hdrSsodnSenseDna5to3'])}\t100nm\tSTD"
+            )
+    apa_c = primary_card.get("apaWitnessQpcrAssay")
+    if isinstance(apa_c, dict):
+        for tag_p, key_p in (("APA_Proximal", "proximalCommonPrimers"), ("APA_Distal", "distalExtendedPrimers")):
+            pr_d = apa_c.get(key_p)
+            if isinstance(pr_d, dict):
+                dna_order_rows.append(f"{top_direct_genes[0]}_{tag_p}_Fwd\t{pr_d['forwardPrimer5to3']}\t25nm\tSTD")
+                dna_order_rows.append(f"{top_direct_genes[0]}_{tag_p}_Rev\t{pr_d['reversePrimer5to3']}\t25nm\tSTD")
+    idt_dna_tsv = "\n".join(dna_order_rows) + "\n"
+    idt_rna_tsv = "\n".join(rna_order_rows) + "\n"
 
     opt_sh = sweet_spot.get("sweetSpotSharePct")
     win_sh = sweet_spot.get("safeSpecificityWindowSharePct") or [None, None]
@@ -678,25 +781,27 @@ def build_ext03_wetlab_execution_kit(
         f"# MiRAGE v{MODEL_VERSION} EXT-03 Prospective Two-Stage Wet-Lab Execution Protocol",
         "",
         f"- **Status**: `DRAFT_BENCH_KIT` (`isTemplateDraft = True`, `readyToFreeze = False` — zero fabricated measurements)",
+        f"- **Reference DB Content Hash**: `{db_content_hash}`",
         f"- **Cell System**: `{cl_clean}` (`{tissue_c}` / `{cond_c}`)",
         f"- **Perturbed Guide**: `{canon_mir}` (`5'-{guide_seq}-3'`)",
         f"- **Model Emergent Specificity Sweet-Spot**: `{opt_sh}%` loaded AGO2 share (safe specificity window: `{win_sh[0]}% – {win_sh[1]}%`)",
         f"- **Primary Direct Target Panel**: `{', '.join(top_direct_genes)}`",
         f"- **Quadrant-II Non-Target Hijack Sensors**: `{', '.join(str(s['geneSymbol']) for s in hijack_sensors) or 'N/A'}`",
+        f"- **Statistical Power Audit**: Stage-2A Gate `G4` binomial pass power = `{binom_power_g4:.1%}` (`>= {k_min}/{n_rep}` donors); Quadrant-II Hijack `MDES_80% = +{mdes_hijack_80:.3f} log2FC` (lead sensor predicted `{lead_hijack_lfc:+.3f} log2FC`)",
         "",
-        "## Phase 1 (Pre-Registration Calibration): 5-Dose AGO2-IP / AQ-seq Loading Curve",
-        f"1. Seed `N = {n_rep}` independent biological passages across batch-balanced blocks `B1`, `B2` (`>= 2` passages per batch).",
+        "## Phase 1 (Pre-Registration Calibration): 2 Reference 3-Stage Units + N >= 4 BLUP AGO2-Loading Units",
+        f"1. Seed `2` dedicated 3-stage reference passages (`{cl_clean.upper()}_CAL_REF_01..02`) + `N = {n_rep}` held-out BLUP passages (`{cl_clean.upper()}_BLUP_U01..U{n_rep:02d}`) across batch-balanced blocks `B1`, `B2`.",
         f"2. Transfect `{canon_mir}` mimic at `{', '.join(str(d) + ' nM' for d in doses_sorted)}` (`<= 2.0%` serial-dilution pipetting tolerance); harvest at `24 h`.",
-        "3. Quantify AGO2-loaded guide fraction via AGO2-RIP + AQ-seq (`inputType='aqseq'`, 5'-end exact + UMI) and record `ago2_loaded_share_pct` + UTC `measured_at` in `stage1_pilot_blank.tsv`.",
+        "3. On `CAL_REF` rows, measure all 3 stages (`ago2_loaded_share_pct`, `target_site_occupancy`, `rna_mean_direct_log2_drop`); on `BLUP` rows, measure **AGO2 loading ONLY** (leave RNA blank so Phase 2 stays strictly out-of-sample!).",
         "4. Deposit frozen predictions on OSF/Zenodo and execute `mirage preregister-ext03` to mint `<preregistrationSha256>.json` **prior** to Phase 2.",
         "",
-        "## Phase 2 (Blinded Prospective Falsification): Held-Out Dose RNA-seq & 4-Arm MRE Rescue",
-        "1. Administer the BLUP-inverted donor/passage-specific mimic concentration (`recommendedDoseNmByDonor`) on held-out biological units (`t_heldout > t_registered`).",
+        "## Phase 2 (Blinded Prospective Falsification): Held-Out Dose RNA/qPCR & 4-Arm MRE Rescue",
+        "1. Administer the BLUP-inverted donor/passage-specific mimic concentration (`recommendedDoseNmByDonor`) on the held-out `BLUP` biological units (`t_heldout > t_registered`).",
         f"2. Execute the 4-arm batch-orthogonal causal mediation assay on `{top_direct_genes[0]}` (`intact` WT 3'UTR, `mediator_deletion` seed-MRE CRISPR/reporter deletion, `restored` compensatory seed-rescue duplex, `unrelated_control` non-cognate guide) with all 4 arms co-processed per biological unit.",
         "3. Populate `<sha256>.heldout_rna_blank.tsv` and `<sha256>.mediation_4arm_blank.tsv` and run `mirage evaluate-ext03` (7-gate parameter-immutable audit).",
         "",
         "## Primary Target 3'UTR Mutagenesis & Rescue Card",
-        str(primary_card.get("markdown") or ""),
+        str(primary_card.get("markdown") or primary_card.get("markdownProtocol") or ""),
     ]
     protocol_md = "\n".join(md_lines).rstrip() + "\n"
 
@@ -708,21 +813,27 @@ def build_ext03_wetlab_execution_kit(
         p_s1 = out_p / "stage1_pilot_blank.tsv"
         p_ho = out_p / "heldout_rna_blank.tsv"
         p_m4 = out_p / "mediation_4arm_blank.tsv"
+        p_idt_dna = out_p / "idt_dna_bulk_order.tsv"
+        p_idt_rna = out_p / "idt_rna_mimic_duplexes.tsv"
         p_js = out_p / "ext03_design_manifest.json"
         p_md.write_text(protocol_md, encoding="utf-8")
         p_s1.write_text(stage1_blank_tsv, encoding="utf-8")
         p_ho.write_text(blanks_s2["heldoutRnaBlankTsv"], encoding="utf-8")
         p_m4.write_text(blanks_s2["mediation4ArmBlankTsv"], encoding="utf-8")
+        p_idt_dna.write_text(idt_dna_tsv, encoding="utf-8")
+        p_idt_rna.write_text(idt_rna_tsv, encoding="utf-8")
         written = {
             "benchProtocolMarkdown": str(p_md),
             "stage1PilotBlankTsv": str(p_s1),
             "heldoutRnaBlankTsv": str(p_ho),
             "mediation4ArmBlankTsv": str(p_m4),
+            "idtDnaBulkOrderTsv": str(p_idt_dna),
+            "idtRnaMimicDuplexesTsv": str(p_idt_rna),
             "designManifestJson": str(p_js),
         }
 
     kit_obj: dict[str, Any] = {
-        "schema": "mirage_ext03_wetlab_execution_kit_v1_24_1",
+        "schema": "mirage_ext03_wetlab_execution_kit_v1_25_0",
         "modelVersion": MODEL_VERSION,
         "isTemplateDraft": True,
         "readyToFreeze": False,
@@ -731,9 +842,11 @@ def build_ext03_wetlab_execution_kit(
         "condition": cond_c,
         "perturbedMirna": canon_mir,
         "guideSequence5To3": guide_seq,
-        "referenceSchemaDigest": db_hash,
+        "referenceDbContentHash": db_content_hash,
+        "referenceSchemaDigest": db_content_hash,
         "doseGridNm": list(doses_sorted),
         "biologicalReplicates": n_rep,
+        "powerAudit": power_audit,
         "emergentSpecificitySweetSpot": sweet_spot,
         "frozenDoseModelCurve": curve,
         "primaryDirectTargetPanel": top_direct_genes,
@@ -741,6 +854,10 @@ def build_ext03_wetlab_execution_kit(
         "stage1PlateSchedule": stage1_schedule,
         "fourArmMediationSchedule": four_arm_schedule,
         "benchProtocolMarkdown": protocol_md,
+        "idtOrderSheets": {
+            "idtDnaBulkOrderTsv": idt_dna_tsv,
+            "idtRnaMimicDuplexesTsv": idt_rna_tsv,
+        },
         "blankTemplates": {
             "stage1PilotBlankTsv": stage1_blank_tsv,
             **blanks_s2,

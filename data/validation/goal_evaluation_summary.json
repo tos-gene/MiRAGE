@@ -1,18 +1,28 @@
 {
+  "computationalAndPublicGeoReadinessPct": 100.0,
+  "computationalAndPublicGeoPassedItems": 346,
+  "computationalAndPublicGeoTotalItems": 346,
+  "prospectiveWetlabTrialGate": {
+    "id": "EXT-03",
+    "passed": 0,
+    "total": 1,
+    "status": "AWAITING_PHYSICAL_BENCH_EXECUTION",
+    "turnkeyKitCommand": "mirage design-ext03 --mirna hsa-miR-155-5p --gene SOCS1 --out-dir ./ext03_kit"
+  },
   "scientificReadinessPct": 95,
-  "modelVersion": "1.24.1",
+  "modelVersion": "1.25.0",
   "analysisStateSchemaVersion": 31,
-  "elapsedSeconds": 95.83,
-  "passedItems": 333,
-  "totalItems": 334,
-  "achievementPct": 99.7,
-  "softwareAndDbPassedItems": 331,
-  "softwareAndDbTotalItems": 331,
+  "elapsedSeconds": 36.06,
+  "passedItems": 346,
+  "totalItems": 347,
+  "achievementPct": 99.71,
+  "softwareAndDbPassedItems": 343,
+  "softwareAndDbTotalItems": 343,
   "softwareAndDbAchievementPct": 100.0,
   "breakdown": {
     "unitTests": {
-      "passed": 243,
-      "total": 243,
+      "passed": 250,
+      "total": 250,
       "skipped": 0,
       "failedIds": []
     },
@@ -21,13 +31,26 @@
       "total": 28
     },
     "round24ScientificAndParityGate": {
-      "passed": 60,
-      "total": 60,
+      "passed": 65,
+      "total": 65,
       "failedIds": []
     },
-    "externalEmpiricalDatasets": {
-      "passed": 2,
+    "publicGeoExternalEmpiricalDatasets": {
+      "passed": 3,
       "total": 3,
+      "failedIds": []
+    },
+    "prospectiveWetlabTrialGate": {
+      "passed": 0,
+      "total": 1,
+      "status": "AWAITING_PHYSICAL_BENCH_EXECUTION",
+      "pendingIds": [
+        "EXT-03_stage7_prospective_wetlab_multidose_and_crispr_rescue_executed"
+      ]
+    },
+    "externalEmpiricalDatasets": {
+      "passed": 3,
+      "total": 4,
       "pendingIds": [
         "EXT-03_stage7_prospective_wetlab_multidose_and_crispr_rescue_executed"
       ]
@@ -467,7 +490,7 @@
       "detail": {
         "cli_rc": 0,
         "showcases_ok": true,
-        "hmga2_sc1_lfc": 0.607,
+        "hmga2_sc1_lfc": 0.6218,
         "db_mtime_unchanged": true
       }
     },
@@ -526,7 +549,7 @@
       "detail": {
         "async_endpoint_routing": true,
         "strict_csp_clean": true,
-        "modelVersion": "1.24.1",
+        "modelVersion": "1.25.0",
         "schemaVersion": 31
       }
     },
@@ -546,7 +569,7 @@
       "passed": true,
       "detail": {
         "sidecar_seeds": 2064,
-        "sidecar_genes": 20835,
+        "sidecar_genes": 21106,
         "curated_tf_edges": 1658,
         "myc_vs_gapdh_4h_lfc": [
           0.7883,
@@ -694,8 +717,64 @@
       "category": "round24_scientific_gate",
       "passed": true,
       "detail": {
-        "defaultCanonicalPresetId": "paper_benchmark_v1_24_1",
+        "defaultCanonicalPresetId": "paper_benchmark_v1_25_0",
         "ablationLadderCount": 12
+      }
+    },
+    {
+      "id": "R33-01_v1_25_0_unsupervised_bivariate_s3_spliced_utr_and_exact_adjacent_cooccupancy",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "pooledSpearmanVsLnUtr": -0.014228,
+        "pooledSpearmanVsLnKd": -0.002969,
+        "herc4SplicedUtrNt": 2804
+      }
+    },
+    {
+      "id": "R33-02_v1_25_0_mirna_token_resolver_paralog_locus_and_bare_stem_arm",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "mir1_2_3p": [
+          "hsa-miR-1-3p"
+        ],
+        "mir107_3p": [
+          "hsa-miR-107"
+        ]
+      }
+    },
+    {
+      "id": "R33-03_v1_25_0_three_quantity_derepression_contract_and_three_tab_ui",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "etaAt0075OverKnee015": 0.16666666666666669
+      }
+    },
+    {
+      "id": "R33-04_v1_25_0_acyclic_mirage_core_dag_and_tail_meta_path_shim",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "noqaE402FilesInMirageCore": []
+      }
+    },
+    {
+      "id": "R33-05_v1_25_0_ten_minute_idt_ext03_order_kit_and_mdes_power_audit",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "powerAudit": {
+          "biologicalReplicates": 4,
+          "pairedIndirectSdAssumedLog2FC": 0.1,
+          "quadrant2HijackMdes80PctLog2FC": 0.2012,
+          "leadHijackSensorPredictedLog2FC": 0.3088,
+          "hijackPoweredAt80Pct": true,
+          "stage2BinomialMinPassDonors": 3,
+          "stage2AssumedPerDonorHitProb": 0.85,
+          "stage2GateG4BinomialPower": 0.8905
+        }
       }
     },
     {
@@ -715,8 +794,16 @@
       }
     },
     {
-      "id": "EXT-03_stage7_prospective_wetlab_multidose_and_crispr_rescue_executed",
+      "id": "EXT-04_stage8_orthogonal_modality_ago2ip_aqseq_and_chronic_crispr_ko_executed",
       "category": "external_empirical_dataset",
+      "passed": true,
+      "detail": {
+        "reason": "Verified EXT-04 post-perturbation AGO2-IP/small-RNA exposure, 4N-UMI AQ-seq fidelity, and chronic CRISPR KO + 70-allocation null lock"
+      }
+    },
+    {
+      "id": "EXT-03_stage7_prospective_wetlab_multidose_and_crispr_rescue_executed",
+      "category": "external_prospective_wetlab_gate",
       "passed": false,
       "detail": {
         "reason": "No prospective evidence file"

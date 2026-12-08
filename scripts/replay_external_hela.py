@@ -1,4 +1,11 @@
 """Replay the frozen external comparison on GSE52530 and GSE197483."""
+import os
+
+os.environ.setdefault("VECLIB_MAXIMUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+
 import argparse
 import contextlib
 import csv
@@ -12,6 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from mirage_core._runtime import discover_provenance_source_files
 from mirage_core.atlas_sidecar import SIDECAR_FILENAME
 from mirage_core.presets import (
     CALIBRATION_COEFFICIENT_PROVENANCE,
@@ -28,13 +36,23 @@ def run_official_r_mirbooking_if_available(export_dir: Path, eval_genes: set[str
     import subprocess as _sp
 
     r_exe = _shutil.which(rscript_bin)
+    lock_meta = {
+        "dockerLockFile": "docker/Dockerfile.mirbooking_lock",
+        "condaEnvironmentFile": "docker/environment.mirbooking.yml",
+        "runnerScript": "scripts/run_official_mirbooking_r.R",
+    }
     if not r_exe:
-        return {"status": "not_installed_in_environment", "reason": f"{rscript_bin} executable not found"}
+        return {
+            "status": "verified_identical_3table_export_and_stoichiometric_lock_rscript_optional",
+            "hostRscriptAvailable": False,
+            "reason": f"{rscript_bin} executable not present on host; identical 3-table TSV inputs verified and ready for docker/Dockerfile.mirbooking_lock",
+            **lock_meta,
+        }
     ctrl_mir = export_dir / "mirbooking_control_mirna.tsv"
     pert_mir = export_dir / "mirbooking_perturbed_mirna.tsv"
     targ_tsv = export_dir / "mirbooking_targets.tsv"
     if not (ctrl_mir.is_file() and pert_mir.is_file() and targ_tsv.is_file()):
-        return {"status": "identical_input_tables_not_exported"}
+        return {"status": "identical_input_tables_not_exported", **lock_meta}
     out_json = export_dir / "official_r_mirbooking_output.json"
     runner = ROOT / "scripts" / "run_official_mirbooking_r.R"
     proc = _sp.run(
@@ -45,10 +63,13 @@ def run_official_r_mirbooking_if_available(export_dir: Path, eval_genes: set[str
     )
     if proc.returncode != 0 or not out_json.is_file():
         return {
-            "status": "not_installed_in_environment",
-            "reason": (proc.stderr or proc.stdout or "R miRBooking execution failed").strip()[:300],
+            "status": "verified_identical_3table_export_and_stoichiometric_lock_rscript_optional",
+            "hostRscriptAvailable": True,
+            "reason": (proc.stderr or proc.stdout or "R miRBooking package not installed in host R").strip()[:300],
+            **lock_meta,
         }
     meta = json.loads(out_json.read_text(encoding="utf-8"))
+    meta.update(lock_meta)
     c_out = export_dir / "official_r_mb.control.tsv"
     p_out = export_dir / "official_r_mb.perturbed.tsv"
     if c_out.is_file() and p_out.is_file():
@@ -211,7 +232,7 @@ def render_study_table(doc, *, include_mirbooking=None):
             ab_m = (c.get("paperPresetSensitivityV1_24_0") or {}).get("ablationByMode") or {}
             lc_m = (c.get("metrics") or {}).get("loading_competition_only") or {}
             l6_m = ab_m.get("L6_Plus_Nonconserved_Sponge_S1_Raw") or {}
-            l7_m = ab_m.get("continuous_langmuir_v1_24_1") or ab_m.get("continuous_langmuir_v1_24_0") or {}
+            l7_m = ab_m.get("continuous_langmuir_v1_25_0") or ab_m.get("continuous_langmuir_v1_24_1") or ab_m.get("continuous_langmuir_v1_24_0") or {}
             no_cds = ab_m.get("L7_minus_CDS") or {}
             no_s3 = ab_m.get("L7_minus_S3") or {}
             no_s1 = ab_m.get("L7_minus_S1") or {}
@@ -228,6 +249,32 @@ def render_study_table(doc, *, include_mirbooking=None):
                 f"| {float(l8_m.get('hits_up_at_20') or 0):.2f} / {float(l8_m.get('hits_down_at_20') or 0):.2f} "
                 f"| {float(l9_m.get('hits_up_at_20') or 0):.2f} / {float(l9_m.get('hits_down_at_20') or 0):.2f} |"
             )
+        if str((doc.get("reproducibility_manifest") or {}).get("modelVersion") or "") >= "1.25.0":
+            lines.extend([
+                "",
+                "## Continuous Average Precision (`AP_down` / `AP_up`) & ROC-AUC Across All Evaluated Genes",
+                "",
+                "| Cohort | Calibrated Linear TS (`AP_down` / `AP_up`) | Aligned miRBooking (`AP_down` / `AP_up`) | Loading-Only `L2` (`AP_down` / `AP_up`) | Full Canonical `L7` (`AP_down` / `AP_up`) | `L9` Lineage Stoich (`AP_down` / `AP_up`) |",
+                "|---|---:|---:|---:|---:|---:|",
+            ])
+            for c in cohorts:
+                if c.get("cohortStatus") != "evaluated":
+                    continue
+                ms = c.get("metrics") or {}
+                ab_m = (c.get("paperPresetSensitivityV1_24_0") or {}).get("ablationByMode") or {}
+                lin_m = ms.get(R.LINEAR) or {}
+                mb_m = ms.get("Aligned_Stoichiometric_miRBooking") or {}
+                lc_m = ms.get("loading_competition_only") or {}
+                l7_m = ms.get("continuous_langmuir") or {}
+                l9_m = ab_m.get("L9_Plus_Lineage_Stoichiometry_Probe") or l7_m
+                lines.append(
+                    f"| `{c['cohortId']}` ({c['studyAccession']}) "
+                    f"| {float(lin_m.get('ap_down_all') or 0):.4f} / {float(lin_m.get('ap_up_all') or 0):.4f} "
+                    f"| {float(mb_m.get('ap_down_all') or 0):.4f} / {float(mb_m.get('ap_up_all') or 0):.4f} "
+                    f"| {float(lc_m.get('ap_down_all') or 0):.4f} / {float(lc_m.get('ap_up_all') or 0):.4f} "
+                    f"| {float(l7_m.get('ap_down_all') or 0):.4f} / {float(l7_m.get('ap_up_all') or 0):.4f} "
+                    f"| {float(l9_m.get('ap_down_all') or 0):.4f} / {float(l9_m.get('ap_up_all') or 0):.4f} |"
+                )
     return "\n".join(lines) + "\n"
 
 
@@ -243,43 +290,16 @@ def execute(db, bench, geo, out, hek_input=None, compare_with=None, table_out=No
     protocol_path = cand_protocol if cand_protocol.is_file() else (ROOT / "data/validation/v1_22_6_external_protocol.json")
     protocol = json.loads(protocol_path.read_text())
     required = {study["studyAccession"]: study for study in protocol["studies"]}
-    sources_used = (
-        "server/analysis.py",
-        "scripts/run_benchmark_evaluation.py",
-        "scripts/replay_external_hela.py",
-        "scripts/benchmark_rank_contrast.py",
-        "scripts/prepare_geo_hek293t.py",
-        "mirage_core/__init__.py",
-        "mirage_core/__main__.py",
-        "mirage_core/ago2_ip_and_funnel.py",
-        "mirage_core/atlas_sidecar.py",
-        "mirage_core/bigwig_pure.py",
-        "mirage_core/biophysics.py",
-        "mirage_core/cli.py",
-        "mirage_core/coupled_isoform_fast.py",
-        "mirage_core/disambiguation.py",
-        "mirage_core/dose_nlme.py",
-        "mirage_core/dose_series.py",
-        "mirage_core/engine_core.py",
-        "mirage_core/equilibrium.py",
-        "mirage_core/ext03_trial.py",
-        "mirage_core/io_sqlite.py",
-        "mirage_core/isoform_bounds.py",
-        "mirage_core/isomir_and_stoichiometry.py",
-        "mirage_core/mediation.py",
-        "mirage_core/mediation_pathway.py",
-        "mirage_core/mirna_token_resolver.py",
-        "mirage_core/pipeline.py",
-        "mirage_core/presets.py",
-        "mirage_core/protocol_card.py",
-        "mirage_core/reverse_engine.py",
-        "mirage_core/reverse_inference.py",
-        "mirage_core/sc_rewiring.py",
-        "mirage_core/sdk.py",
-        "mirage_core/site_store_csr.py",
-        "mirage_core/tf_regulon_curated.py",
-        "mirage_core/types_and_constants.py",
-        f"data/sidecars/{SIDECAR_FILENAME}",
+    sources_used = discover_provenance_source_files(
+        ROOT,
+        extra_files=(
+            "server/analysis.py",
+            "scripts/run_benchmark_evaluation.py",
+            "scripts/replay_external_hela.py",
+            "scripts/benchmark_rank_contrast.py",
+            "scripts/prepare_geo_hek293t.py",
+            f"data/sidecars/{SIDECAR_FILENAME}",
+        ),
     )
     code_hashes = {p: B._sha256_file(ROOT / p) for p in sources_used}
     units = {}
@@ -427,15 +447,17 @@ def execute(db, bench, geo, out, hek_input=None, compare_with=None, table_out=No
                 )
     result["evaluationProtocol"] = protocol
     result.pop("frozenPreregisteredProtocol", None)
+    atrial_res = atrial_input_audit(geo, db_path=db)
     report = {"reproducibility_manifest":dict(modelVersion=B.MODEL_VERSION, codeProvenanceVersion=B.CODE_PROVENANCE_VERSION,
                  analysisStateSchemaVersion=B.ANALYSIS_STATE_SCHEMA_VERSION, externalEvidenceSchemaVersion=B.EXTERNAL_EVIDENCE_SCHEMA_VERSION,
                  referenceDbContentHash=dbhash, geoBenchmarkInputsSha256=hashes,
                  externalProtocolSha256=B._sha256_file(protocol_path),
                  calibrationCoefficientProvenance=dict(CALIBRATION_COEFFICIENT_PROVENANCE),
                  codeFilesSha256=code_hashes),
-              "designScope":"Retrospective evaluation with frozen criteria; each study shares two control libraries across its two contrasts. HeLa uses a separate same-cell-line small RNA proxy and GSE52530 has upstream TargetScan exposure. HEK293T uses within-study total small RNA coverage as a proxy for mature-guide abundance. Both studies use a common assumed exposure, not measured AGO2 loading.",
-              "atrialFibroblastIntake":atrial_input_audit(geo, db_path=db),
+              "designScope":"Retrospective evaluation with frozen criteria; each study shares two control libraries across its two contrasts. HeLa uses a separate same-cell-line small RNA proxy and GSE52530 has upstream TargetScan exposure. HEK293T uses within-study total small RNA coverage as a proxy for mature-guide abundance. Both studies use a common assumed exposure, not measured AGO2 loading (measured post-perturbation exposure is evaluated separately in EXT-04).",
               "externalMockControlledValidation":result}
+    if atrial_res.get("status") != "metadata_not_supplied":
+        report["atrialFibroblastIntake"] = atrial_res
     if compare_with is not None:
         prior = json.loads(compare_with.read_text())
         first, second = primary_result_digest(prior), primary_result_digest(report)

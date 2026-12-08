@@ -299,19 +299,54 @@ def quantify(
     small_rna_fastq_dir: Path | None = None,
     mirbase_mature_fa: Path | None = None,
     workers: int | None = None,
+    use_cache: bool = True,
 ):
-    genes, guides = annotations(gtf, gff)
+    import sys as _sys
+    _repo = Path(__file__).resolve().parents[1]
+    if str(_repo) not in _sys.path:
+        _sys.path.insert(0, str(_repo))
+    from mirage_core.io_sqlite import get_secure_user_cache_dir
+
     mrna_tar = geo / "GSE197483_RAW.tar"
     mirna_tar = geo / "GSE196460_RAW.tar"
+    fq_candidates = sorted(small_rna_fastq_dir.glob("*.fastq*")) if (small_rna_fastq_dir and small_rna_fastq_dir.is_dir()) else []
+    use_fq_mode = bool(fq_candidates and mirbase_mature_fa and mirbase_mature_fa.is_file())
+
+    input_shas = {path.name: file_sha(path) for path in (mrna_tar, mirna_tar, gtf, gff)}
+    cache_key_obj: dict[str, Any] = {
+        "cacheSchema": "geo_hek293t_quant_v1_25_0",
+        "inputs": input_shas,
+        "fastqMode": use_fq_mode,
+    }
+    if use_fq_mode and mirbase_mature_fa is not None:
+        cache_key_obj["mirbaseMatureSha256"] = file_sha(mirbase_mature_fa)
+        cache_key_obj["fastqSha256"] = {p.name: file_sha(p) for p in fq_candidates}
+    cache_digest = hashlib.sha256(json.dumps(cache_key_obj, sort_keys=True).encode("utf-8")).hexdigest()[:28]
+    cache_dir = get_secure_user_cache_dir() / "geo_hek293t_quant" / cache_digest
+    expected_files = ("HEK293T_Mock.tsv", "HEK293T_miR-1.tsv", "HEK293T_miR-124.tsv", "HEK293T_small.csv")
+
+    folder.mkdir(parents=True, exist_ok=True)
+    if use_cache and (cache_dir / "provenance.json").is_file() and all((cache_dir / fn).is_file() for fn in expected_files):
+        try:
+            cached_prov = json.loads((cache_dir / "provenance.json").read_text(encoding="utf-8"))
+            if all(cached_prov.get(k) == v for k, v in input_shas.items()):
+                for fn in expected_files:
+                    shutil.copy2(cache_dir / fn, folder / fn)
+                if (cache_dir / "HEK293T_small_5p_isomirs.csv").is_file():
+                    shutil.copy2(cache_dir / "HEK293T_small_5p_isomirs.csv", folder / "HEK293T_small_5p_isomirs.csv")
+                return cached_prov
+        except Exception:
+            pass
+
+    genes, guides = annotations(gtf, gff)
     fq_meta = None
-    eff_workers = min(6, max(1, int(workers if workers is not None else (os.cpu_count() or 2))))
+    eff_workers = min(8, max(1, int(workers if workers is not None else (os.cpu_count() or 4))))
     if mp.current_process().daemon:
         eff_workers = 1
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         m_tracks = extract_tracks(mrna_tar, MRNA, root)
-        fq_candidates = sorted(small_rna_fastq_dir.glob("*.fastq*")) if (small_rna_fastq_dir and small_rna_fastq_dir.is_dir()) else []
-        if fq_candidates and mirbase_mature_fa and mirbase_mature_fa.is_file():
+        if use_fq_mode:
             s_tracks = None
         else:
             s_tracks = extract_tracks(mirna_tar, MIRNA, root)
@@ -331,7 +366,7 @@ def quantify(
             expression = [signal(m_tracks, genes, sample) for sample in MRNA]
             small = [signal(s_tracks, guides, sample, sum_mature_loci=True) for sample in MIRNA] if s_tracks is not None else None
 
-        if fq_candidates and mirbase_mature_fa and mirbase_mature_fa.is_file():
+        if use_fq_mode and mirbase_mature_fa is not None:
             fq_meta = quantify_small_rna_fastq_5prime_exact(fq_candidates, mirbase_mature_fa, folder / "HEK293T_small.csv")
     for name, start in (("HEK293T_Mock", 0), ("HEK293T_miR-1", 2), ("HEK293T_miR-124", 4)):
         with (folder / f"{name}.tsv").open("w") as fh:
@@ -345,9 +380,20 @@ def quantify(
             writer.writerow(["miRNA", "meanMockCoveragePpm"])
             writer.writerows((g, (small[0].get(g, 0.0) + small[1].get(g, 0.0)) / 2)
                              for g in sorted(set(small[0]) | set(small[1])))
-    prov_out: dict[str, Any] = {path.name: file_sha(path) for path in (mrna_tar, mirna_tar, gtf, gff)}
+    prov_out: dict[str, Any] = dict(input_shas)
     if fq_meta is not None:
         prov_out["smallRnaFastqProvenance"] = fq_meta
+    if use_cache:
+        try:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            for fn in expected_files:
+                if (folder / fn).is_file():
+                    shutil.copy2(folder / fn, cache_dir / fn)
+            if (folder / "HEK293T_small_5p_isomirs.csv").is_file():
+                shutil.copy2(folder / "HEK293T_small_5p_isomirs.csv", cache_dir / "HEK293T_small_5p_isomirs.csv")
+            (cache_dir / "provenance.json").write_text(json.dumps(prov_out, indent=2) + "\n", encoding="utf-8")
+        except Exception:
+            pass
     return prov_out
 
 

@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any
 import uuid
 
+from mirage_core._runtime import engine_proxy as _ec
+
 __all__ = [
     '_REPLICATE_NA_TOKENS',
     '_median_float',
@@ -3037,6 +3039,3 @@ def evaluate_multistage_dose_calibration_series(
         "fittedParameters": fitted_params_out,
         "heldOutValidation": heldout_audit,
     }
-
-
-from mirage_core import engine_core as _ec  # noqa: E402

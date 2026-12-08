@@ -1,8 +1,8 @@
 {
   "schemaVersion": "mirage_counterexample_verification_v1",
-  "modelVersion": "1.23.1",
-  "codeProvenanceVersion": "MiRAGE-1.23.1",
-  "analysisStateSchemaVersion": 26,
+  "modelVersion": "1.25.0",
+  "codeProvenanceVersion": "MiRAGE-1.25.0",
+  "analysisStateSchemaVersion": 31,
   "numpyAvailableInGenerator": true,
   "counterexampleCount": 27,
   "allCounterexamplesPassedWithNumpy": true,
@@ -480,8 +480,8 @@
       "observed": {
         "twoDonorHet_cohortMeanNmAt30Pct": 5.013189,
         "twoDonorHet_donorRangeNmAt30Pct": [
-          2.410029,
-          9.77125
+          2.413678,
+          9.672102
         ],
         "twoDonorHet_canRecommendNewDonorSingleNm": false,
         "oneDonorRepeat_canRecommendNewDonorSingleNm": false,
@@ -490,8 +490,8 @@
       "observedWithNumpy": {
         "twoDonorHet_cohortMeanNmAt30Pct": 5.013189,
         "twoDonorHet_donorRangeNmAt30Pct": [
-          2.410029,
-          9.77125
+          2.413678,
+          9.672102
         ],
         "twoDonorHet_canRecommendNewDonorSingleNm": false,
         "oneDonorRepeat_canRecommendNewDonorSingleNm": false,
@@ -500,8 +500,8 @@
       "observedWithoutNumpy": {
         "twoDonorHet_cohortMeanNmAt30Pct": 5.013189,
         "twoDonorHet_donorRangeNmAt30Pct": [
-          2.410029,
-          9.77125
+          2.413678,
+          9.672102
         ],
         "twoDonorHet_canRecommendNewDonorSingleNm": false,
         "oneDonorRepeat_canRecommendNewDonorSingleNm": false,
