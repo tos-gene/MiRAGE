@@ -1361,19 +1361,29 @@ class MiRAGEHandler(BaseHTTPRequestHandler):
                 has_bs = conn.execute(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='target_binding_site'"
                 ).fetchone()
+                has_ps = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='target_physical_site'"
+                ).fetchone()
                 site_records = (
                     int(conn.execute("SELECT COUNT(*) FROM target_binding_site").fetchone()[0]) if has_bs else 0
                 )
+                phys_coords = (
+                    int(conn.execute("SELECT COUNT(*) FROM target_physical_site").fetchone()[0]) if has_ps else 0
+                )
                 distinct_coords = (
-                    int(
-                        conn.execute(
-                            "SELECT COUNT(*) FROM ("
-                            "SELECT DISTINCT gene_symbol, transcript_id, utr_start, utr_end FROM target_binding_site"
-                            ")"
-                        ).fetchone()[0]
+                    phys_coords
+                    if phys_coords > 0
+                    else (
+                        int(
+                            conn.execute(
+                                "SELECT COUNT(*) FROM ("
+                                "SELECT DISTINCT gene_symbol, transcript_id, utr_start, utr_end FROM target_binding_site"
+                                ")"
+                            ).fetchone()[0]
+                        )
+                        if has_bs
+                        else 0
                     )
-                    if has_bs
-                    else 0
                 )
                 stats["targetBindingSites"] = site_records
                 stats["targetBindingSiteRecords"] = site_records

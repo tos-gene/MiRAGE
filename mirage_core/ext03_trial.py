@@ -750,8 +750,8 @@ def build_ext03_wetlab_execution_kit(
         top_direct_genes,
     )
 
-    # Build drag-and-drop IDT DNA & RNA oligo bulk order sheets (`G-17`)
-    dna_order_rows = ["Name\tSequence\tScale\tPurification"]
+    # Build drag-and-drop IDT DNA & RNA oligo bulk order sheets (`G-17`, `P0-1` molecular safety certified)
+    dna_order_rows: list[str] = []
     rna_order_rows = ["Name\tSequence_5to3_RNA\tScale\tModification"]
     if guide_seq:
         rna_order_rows.append(f"{canon_mir}_WT_guide\t{guide_seq}\t100nm\t5Phos")
@@ -760,6 +760,32 @@ def build_ext03_wetlab_execution_kit(
         or ((primary_card.get("fourArmCrisprMediationPlan") or {}).get("editedSites"))
         or []
     )
+    mol_safety_cert: dict[str, Any] = {}
+    if ed_sites:
+        mut0 = ed_sites[0].get("mutationDesign") or {}
+        cert0_k = mut0.get("arm4OrthogonalityCertificate") or {}
+        endo0 = mut0.get("endogenousEditingConstructs")
+        mol_safety_cert = {
+            "inSituMirnome7merCollision": int(cert0_k.get("inSituMirnome7merCollision", 0)),
+            "inSituNovelPasCollisions": int(cert0_k.get("inSituNovelPasCollisions", 0)),
+            "u6Pol3TtttFree": bool(cert0_k.get("u6Pol3TtttFree", True)),
+            "u6Plus1GVerified": bool(cert0_k.get("u6Plus1GVerified", True)),
+            "restrictionSitesClean": bool(cert0_k.get("restrictionSitesClean", True)),
+            "recommendedExpressionPromoter": (
+                str(endo0.get("recommendedExpressionPromoter") or "U6_PolIII")
+                if isinstance(endo0, dict)
+                else "psiCHECK2_SV40_HSV_TK"
+            ),
+        }
+        dna_order_rows.append(
+            "# molecular_safety_certification: "
+            f"inSituMirnome7merCollision={mol_safety_cert['inSituMirnome7merCollision']} | "
+            f"u6Pol3TtttFree={mol_safety_cert['u6Pol3TtttFree']} | "
+            f"u6Plus1GVerified={mol_safety_cert['u6Plus1GVerified']} | "
+            f"restrictionSitesClean={mol_safety_cert['restrictionSitesClean']} | "
+            f"promoter={mol_safety_cert['recommendedExpressionPromoter']}"
+        )
+    dna_order_rows.append("Name\tSequence\tScale\tPurification")
     if ed_sites:
         mut0 = ed_sites[0].get("mutationDesign") or {}
         if mut0.get("compensatoryRescueMimicRna5to3"):
@@ -777,10 +803,14 @@ def build_ext03_wetlab_execution_kit(
             dna_order_rows.append(f"{top_direct_genes[0]}_psiCHECK2_dMRE_Sense\t{psi0['deltaMreSenseDna5to3']}\t25nm\tSTD")
             dna_order_rows.append(f"{top_direct_genes[0]}_psiCHECK2_dMRE_Antisense\t{psi0['deltaMreAntisenseDna5to3']}\t25nm\tSTD")
         endo0 = mut0.get("endogenousEditingConstructs")
-        if isinstance(endo0, dict):
+        if isinstance(endo0, dict) and endo0.get("constructReady", True):
             dna_order_rows.append(
                 f"{top_direct_genes[0]}_H840A_epegRNA_template\t{endo0.get('epegRnaTevopreQ1FullDna5to3', endo0['pegRna3PrimeExtension5to3'])}\t100nm\tSTD"
             )
+            dna_order_rows.append(
+                f"{top_direct_genes[0]}_HDR_120nt_ssODN\t{endo0.get('hdrSsodnPhosphorothioateSense5to3', endo0['hdrSsodnSenseDna5to3'])}\t100nm\tSTD"
+            )
+        elif isinstance(endo0, dict) and endo0.get("hdrSsodnSenseDna5to3"):
             dna_order_rows.append(
                 f"{top_direct_genes[0]}_HDR_120nt_ssODN\t{endo0.get('hdrSsodnPhosphorothioateSense5to3', endo0['hdrSsodnSenseDna5to3'])}\t100nm\tSTD"
             )
@@ -852,7 +882,7 @@ def build_ext03_wetlab_execution_kit(
         }
 
     kit_obj: dict[str, Any] = {
-        "schema": "mirage_ext03_wetlab_execution_kit_v1_25_1",
+        "schema": "mirage_ext03_wetlab_execution_kit_v1_25_2",
         "modelVersion": MODEL_VERSION,
         "isTemplateDraft": True,
         "readyToFreeze": False,

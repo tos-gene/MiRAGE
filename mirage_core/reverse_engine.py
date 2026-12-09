@@ -16,7 +16,6 @@ from mirage_core._runtime import engine_proxy as _ec
 
 __all__ = [
     '_run_option_reverse_mirage_impl',
-    'run_option_mirna_amplification',
     'run_option_reverse_mirage',
 ]
 
@@ -5474,8 +5473,3 @@ def _run_option_reverse_mirage_impl(
         },
         "warnings": obs_warnings,
     }
-
-
-# Backward-compatible alias (delegated via acyclic `_runtime.engine_proxy`)
-def run_option_mirna_amplification(*args: Any, **kwargs: Any) -> dict[str, Any]:
-    return _ec.run_option_mirna_perturbation(*args, **kwargs)

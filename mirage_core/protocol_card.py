@@ -17,19 +17,61 @@ import math
 from typing import Any
 
 from mirage_core import MODEL_VERSION
+from mirage_core import atlas_sidecar as _atlas_sidecar
 from mirage_core.disambiguation import build_ext03_preregistration_bundle
 from mirage_core.mediation import student_t_crit_975_continuous
 
 _WC_COMP = {"A": "U", "U": "A", "G": "C", "C": "G"}
 _DNA_COMP = {"A": "T", "T": "A", "G": "C", "C": "G"}
+_RNA_TO_DNA_COMP = {"A": "T", "U": "A", "G": "C", "C": "G"}
 _WOBBLE_OR_WC_PAIRS: frozenset[tuple[str, str]] = frozenset(
     {("A", "U"), ("U", "A"), ("G", "C"), ("C", "G"), ("G", "U"), ("U", "G")}
 )
 _TLR78_IMMUNE_MOTIFS: tuple[str, ...] = ("UGUGU", "GUCCUUCAA", "GUCCUUCA", "UGUUGU")
+_CANONICAL_PAS_DNA: frozenset[str] = frozenset({"AATAAA", "ATTAAA"})
 
 
 def _dna_revcomp(seq_dna: str) -> str:
     return "".join(_DNA_COMP.get(ch, "N") for ch in reversed(seq_dna.upper()))
+
+
+def _count_novel_insitu_utr_collisions(
+    wt_sense_dna: str,
+    mut_sense_dna: str,
+    edited_indices: list[int] | tuple[int, ...],
+    endo_mre7_dna: set[str] | frozenset[str],
+) -> tuple[int, int]:
+    """Count newly created endogenous human `7mer-m8`/`8mer`/`7mer-A1` MREs and `AATAAA`/`ATTAAA` PAS motifs across all edited junctions (`P0-1`)."""
+    n_len = len(mut_sense_dna)
+    if not edited_indices or n_len < 6:
+        return 0, 0
+    checked_7: set[int] = set()
+    checked_6: set[int] = set()
+    novel_mre7 = 0
+    novel_pas = 0
+    for idx in edited_indices:
+        if idx < 0 or idx >= n_len or mut_sense_dna[idx] == wt_sense_dna[idx]:
+            continue
+        if endo_mre7_dna and n_len >= 7:
+            lo7 = max(0, idx - 6)
+            hi7 = min(n_len - 7, idx)
+            for j in range(lo7, hi7 + 1):
+                if j in checked_7:
+                    continue
+                checked_7.add(j)
+                w_mut = mut_sense_dna[j : j + 7]
+                if w_mut != wt_sense_dna[j : j + 7] and w_mut in endo_mre7_dna:
+                    novel_mre7 += 1
+        lo6 = max(0, idx - 5)
+        hi6 = min(n_len - 6, idx)
+        for j in range(lo6, hi6 + 1):
+            if j in checked_6:
+                continue
+            checked_6.add(j)
+            p_mut = mut_sense_dna[j : j + 6]
+            if p_mut != wt_sense_dna[j : j + 6] and p_mut in _CANONICAL_PAS_DNA:
+                novel_pas += 1
+    return novel_mre7, novel_pas
 
 
 def _has_homopolymer_run(seq_rna: str, min_run: int = 4) -> bool:
@@ -90,20 +132,29 @@ def design_orthogonal_arm4_rescue_system(
         wt_mre_list = [_WC_COMP[b] for b in reversed(g_rna[1:7])]
         mre_idx_for_gpos = {gp: 6 - gp for gp in range(1, 7)}
     elif "7mer-m8" in st_low:
-        # mRNA 5'->3' match opposite `g8..g2` (length 7; guide pos `gp in 1..6` maps to `7 - gp`)
+        # mRNA 5'->3' match opposite `g8..g2` (length 7; guide pos `gp in 1..7` maps to `7 - gp`)
         wt_mre_list = [_WC_COMP[b] for b in reversed(g_rna[1:8])]
-        mre_idx_for_gpos = {gp: 7 - gp for gp in range(1, 7)}
+        mre_idx_for_gpos = {gp: 7 - gp for gp in range(1, 8)}
     else:
-        # Default canonical `8mer` (`[opp_g8..opp_g2] + 'A'`; guide pos `gp in 1..6` maps to `7 - gp`)
+        # Default canonical `8mer` (`[opp_g8..opp_g2] + 'A'`; guide pos `gp in 1..7` maps to `7 - gp`)
         wt_mre_list = [_WC_COMP[b] for b in reversed(g_rna[1:8])] + ["A"]
-        mre_idx_for_gpos = {gp: 7 - gp for gp in range(1, 7)}
+        mre_idx_for_gpos = {gp: 7 - gp for gp in range(1, 8)}
 
     endo_seeds: set[str] = {str(s).upper().replace("T", "U") for s in (endogenous_human_seeds or ())}
+    if not endo_seeds:
+        try:
+            _sc_a = _atlas_sidecar.get_biophysical_sidecar_atlas()
+            endo_seeds = {str(s).upper().replace("T", "U") for s in (_sc_a.seed7_utr_sites_per_mrna or ())}
+        except Exception:
+            endo_seeds = set()
     endo_6mers: set[str] = set()
+    endo_mre7_dna: set[str] = set()
     for s7 in endo_seeds:
         if len(s7) >= 7:
             endo_6mers.add(s7[:6])
             endo_6mers.add(s7[1:7])
+            endo_mre7_dna.add("".join(_RNA_TO_DNA_COMP[b] for b in reversed(s7[:7])))
+            endo_mre7_dna.add("".join(_RNA_TO_DNA_COMP[b] for b in reversed(s7[:6])) + "A")
     seed_w_map = {str(k).upper().replace("T", "U"): float(v) for k, v in (mirna_weights_by_seed7 or {}).items()}
 
     # Preferred 2-nt seed position pairs `(ga, gb)` (`0-indexed` in `g_rna`, so `2, 4` == `g3, g5` is first!)
@@ -112,10 +163,203 @@ def design_orthogonal_arm4_rescue_system(
         for gb in range(ga + 1, 7):
             if (ga, gb) != (2, 4):
                 pair_order.append((ga, gb))
+    if 7 in mre_idx_for_gpos:
+        for ga in (2, 3, 1, 4, 5, 6):
+            pair_order.append((ga, 7))
 
     wt_mre_rna = "".join(wt_mre_list)
+    wt_dna = wt_mre_rna.replace("U", "T")
     wt_gc_cnt = sum(1 for ch in wt_mre_rna if ch in ("G", "C"))
     bases_all = ("A", "U", "G", "C")
+
+    flank_clean = (
+        "".join(ch for ch in str(flanking_utr_sequence).strip().upper().replace("U", "T") if ch in _DNA_COMP)
+        if flanking_utr_sequence
+        else ""
+    )
+    pos_wt = flank_clean.find(wt_dna) if flank_clean else -1
+    has_valid_flank = bool(pos_wt >= 0 and len(flank_clean) >= len(wt_dna) + 24)
+    rc_flank = _dna_revcomp(flank_clean) if has_valid_flank else ""
+
+    def _optimize_prime_edit_for_candidate(mut_dna_cand: str) -> dict[str, Any]:
+        """Jointly select strand, PAM (`NGG`/`NG`/`SpRY`), PAM shield, and RTT/PBS bounds minimizing in-situ 7mer/PAS & U6 `TTTT` (`P0-1`)."""
+        n_flank = len(flank_clean)
+        mre_len = len(wt_dna)
+        diff_offsets = [k for k in range(mre_len) if mut_dna_cand[k] != wt_dna[k]]
+        edit_first = pos_wt + (diff_offsets[0] if diff_offsets else 0)
+        edit_last = pos_wt + (diff_offsets[-1] if diff_offsets else (mre_len - 1))
+        mre_edited_sense = [pos_wt + k for k in diff_offsets]
+
+        base_mut_sense_list = list(flank_clean)
+        base_mut_sense_list[pos_wt : pos_wt + mre_len] = list(mut_dna_cand)
+        base_mut_sense = "".join(base_mut_sense_list)
+        base_mut_rc = _dna_revcomp(base_mut_sense)
+
+        best_pe: tuple[tuple[Any, ...], dict[str, Any]] | None = None
+
+        for allow_spry in (False, True):
+            if allow_spry and best_pe is not None:
+                break
+            for strand_label, wt_track, mut_track_base, st_edit_first, st_edit_last in (
+                ("+", flank_clean, base_mut_sense, edit_first, edit_last),
+                ("-", rc_flank, base_mut_rc, n_flank - 1 - edit_last, n_flank - 1 - edit_first),
+            ):
+                p_min = max(20, st_edit_last - 27)
+                p_max = min(n_flank - 3, st_edit_first + 3)
+                if p_min > p_max:
+                    continue
+                for p_i in range(p_min, p_max + 1):
+                    nick_i = p_i - 3
+                    if nick_i < 13:
+                        continue
+                    tri = wt_track[p_i : p_i + 3]
+                    if not allow_spry:
+                        if tri[1:3] == "GG":
+                            pam_tier = 0
+                            is_ngg = True
+                        elif tri[1] == "G":
+                            pam_tier = 1
+                            is_ngg = False
+                        else:
+                            continue
+                    else:
+                        if tri[1] == "G":
+                            continue
+                        pam_tier = 2
+                        is_ngg = False
+
+                    dist_edit = st_edit_first - nick_i
+                    spacer_20 = wt_track[p_i - 20 : p_i]
+                    u6_spacer = spacer_20 if spacer_20.startswith("G") else ("G" + spacer_20)
+                    spacer_has_tttt = "TTTT" in u6_spacer
+
+                    # Determine whether DeltaMRE already disrupts the PAM or PAM-proximal 8-nt Cas9 protospacer seed
+                    if strand_label == "+":
+                        mre_touches_seed_or_pam = any((p_i - 8) <= idx_s < (p_i + 3) for idx_s in mre_edited_sense)
+                    else:
+                        mre_touches_seed_or_pam = any(
+                            (p_i - 8) <= (n_flank - 1 - idx_s) < (p_i + 3) for idx_s in mre_edited_sense
+                        )
+
+                    shield_choices: list[tuple[int, str | None]] = []
+                    if is_ngg and not mre_touches_seed_or_pam:
+                        for sh_off in (1, 2):
+                            sh_pos_nick = p_i + sh_off
+                            if sh_pos_nick >= n_flank:
+                                continue
+                            sh_pos_sense = sh_pos_nick if strand_label == "+" else (n_flank - 1 - sh_pos_nick)
+                            if pos_wt <= sh_pos_sense < pos_wt + mre_len:
+                                continue
+                            cur_b = mut_track_base[sh_pos_nick]
+                            for alt_b in ("C", "T", "A"):
+                                if alt_b != cur_b:
+                                    shield_choices.append((sh_off, alt_b))
+                    if not shield_choices:
+                        shield_choices.append((0, None))
+
+                    for sh_off, sh_nt in shield_choices:
+                        if sh_nt is not None:
+                            sh_pos_nick = p_i + sh_off
+                            mut_nick_l = list(mut_track_base)
+                            mut_nick_l[sh_pos_nick] = sh_nt
+                            mut_nick_s = "".join(mut_nick_l)
+                            sh_pos_sense = sh_pos_nick if strand_label == "+" else (n_flank - 1 - sh_pos_nick)
+                            mut_sense_l = list(base_mut_sense_list)
+                            mut_sense_l[sh_pos_sense] = sh_nt if strand_label == "+" else _DNA_COMP[sh_nt]
+                            mut_sense_s = "".join(mut_sense_l)
+                            all_ed_sense = mre_edited_sense + [sh_pos_sense]
+                            eff_ed_last = max(st_edit_last, sh_pos_nick)
+                        else:
+                            mut_nick_s = mut_track_base
+                            mut_sense_s = base_mut_sense
+                            all_ed_sense = mre_edited_sense
+                            eff_ed_last = st_edit_last
+
+                        ins_mre7, ins_pas = _count_novel_insitu_utr_collisions(
+                            flank_clean, mut_sense_s, all_ed_sense, endo_mre7_dna
+                        )
+
+                        # Default 13-nt PBS + +10-nt RTT homology tail first; tune RTT tail (7..13) and PBS (10..15) only if needed to eliminate U6 `TTTT`
+                        pbs_nick_13 = wt_track[nick_i - 13 : nick_i]
+                        peg_pbs_13 = _dna_revcomp(pbs_nick_13)
+                        pbs_cands = [peg_pbs_13]
+                        if "TTTT" in peg_pbs_13:
+                            for pbs_l in (12, 11, 10):
+                                cand_pbs = _dna_revcomp(wt_track[nick_i - pbs_l : nick_i])
+                                if "TTTT" not in cand_pbs:
+                                    pbs_cands.append(cand_pbs)
+                                    break
+
+                        for peg_pbs_cur in pbs_cands:
+                            pbs_len_pen = 0 if len(peg_pbs_cur) == 13 else 1
+                            for rtt_tail in (10, 9, 11, 8, 12, 7, 13):
+                                rtt_end = min(n_flank, max(eff_ed_last + 1, p_i + 3) + rtt_tail)
+                                rtt_nick_s = mut_nick_s[nick_i:rtt_end]
+                                peg_rtt_cur = _dna_revcomp(rtt_nick_s)
+                                peg_ext_cur = peg_rtt_cur + peg_pbs_cur
+                                ext_has_tttt = "TTTT" in peg_ext_cur
+                                pol3_pen = (1 if spacer_has_tttt else 0) + (1 if ext_has_tttt else 0)
+                                tail_pen = 0 if rtt_tail == 10 else abs(rtt_tail - 10)
+                                pe_key = (
+                                    ins_mre7,
+                                    ins_pas,
+                                    pol3_pen,
+                                    pam_tier,
+                                    pbs_len_pen,
+                                    dist_edit,
+                                    tail_pen,
+                                    0 if strand_label == "+" else 1,
+                                )
+                                if best_pe is None or pe_key < best_pe[0]:
+                                    pam_cls = (
+                                        "SpCas9_NGG"
+                                        if pam_tier == 0
+                                        else ("SpG_NG" if pam_tier == 1 else "SpRY_near_pamless")
+                                    )
+                                    best_pe = (
+                                        pe_key,
+                                        {
+                                            "constructReady": True,
+                                            "insitu_mre7": ins_mre7,
+                                            "insitu_pas": ins_pas,
+                                            "pol3_pen": pol3_pen,
+                                            "pam_tier": pam_tier,
+                                            "pam_class": pam_cls,
+                                            "pam_strand": strand_label,
+                                            "pam_seq": tri,
+                                            "p_idx": p_i,
+                                            "nick_idx": nick_i,
+                                            "dist_edit": dist_edit,
+                                            "spacer_20": spacer_20,
+                                            "u6_spacer": u6_spacer,
+                                            "peg_pbs_5to3": peg_pbs_cur,
+                                            "peg_pbs_13nt_5to3": peg_pbs_13,
+                                            "peg_rtt_5to3": peg_rtt_cur,
+                                            "peg_ext_5to3": peg_ext_cur,
+                                            "mut_sense_final": mut_sense_s,
+                                        },
+                                    )
+                                if pol3_pen == 0:
+                                    break
+                            if best_pe is not None and best_pe[0][:5] == (0, 0, 0, pam_tier, 0):
+                                break
+
+        if best_pe is not None:
+            return best_pe[1]
+
+        # Fail-closed when flanking snippet lacks >= 20 nt 5' protospacer context on both strands (NEVER fabricate `rjust(..., 'A')` poly-A!)
+        ins_mre7_fb, ins_pas_fb = _count_novel_insitu_utr_collisions(
+            flank_clean, base_mut_sense, mre_edited_sense, endo_mre7_dna
+        )
+        return {
+            "constructReady": False,
+            "insitu_mre7": ins_mre7_fb,
+            "insitu_pas": ins_pas_fb,
+            "pol3_pen": 2,
+            "pam_tier": 3,
+            "dist_edit": 99,
+            "mut_sense_final": base_mut_sense,
+        }
 
     best_cand: tuple[tuple[Any, ...], dict[str, Any]] | None = None
     for rank_p, (ga, gb) in enumerate(pair_order):
@@ -155,13 +399,20 @@ def design_orthogonal_arm4_rescue_system(
                 mut_m_list[ma] = n_ma
                 mut_m_list[mb] = n_mb
                 mut_m_str = "".join(mut_m_list)
-                # Also verify `mut_m_str` did not recreate `wt_mre_rna` or match endogenous seed RC!
                 if mut_m_str == wt_mre_rna:
                     continue
+                mut_dna_cand = mut_m_str.replace("U", "T")
                 mut_mre_seed7_equiv = "".join(_WC_COMP[ch] for ch in reversed(mut_m_str[:7])) if len(mut_m_str) >= 7 else ""
+                mut_mre_7a1_hit = (
+                    1
+                    if (len(mut_dna_cand) >= 7 and mut_dna_cand[:7] in endo_mre7_dna)
+                    else 0
+                )
 
-                seed7_hit = (1 if comp_seed7 in endo_seeds else 0) + (
-                    1 if (mut_mre_seed7_equiv and mut_mre_seed7_equiv != comp_seed7 and mut_mre_seed7_equiv in endo_seeds) else 0
+                seed7_hit = (
+                    (1 if comp_seed7 in endo_seeds else 0)
+                    + (1 if (mut_mre_seed7_equiv and mut_mre_seed7_equiv != comp_seed7 and mut_mre_seed7_equiv in endo_seeds) else 0)
+                    + mut_mre_7a1_hit
                 )
                 seed6_hit = (1 if comp_seed7[:6] in endo_6mers else 0) + (1 if comp_seed7[1:7] in endo_6mers else 0)
                 expressed_seed_w = seed_w_map.get(comp_seed7, 0.0)
@@ -169,18 +420,56 @@ def design_orthogonal_arm4_rescue_system(
                 homopoly = 1 if (_has_homopolymer_run(comp_g_str[1:9], 4) or _has_homopolymer_run(mut_m_str, 4)) else 0
                 is_pure_wc_transv = int(na == _WC_COMP[wt_ga] and nb == _WC_COMP[wt_gb])
 
-                # Lexicographic optimality key:
-                # 1) Zero endogenous human 7mer seed collisions (`seed7_hit == 0`)
-                # 2) Zero WC/G:U wobble cross-reaction (`wobble_leaks == 0`)
-                # 3) Zero TLR7/8 immunostimulatory motifs (`immune_hits == 0`)
-                # 4) Zero seed/MRE >=4-nt homopolymers (`homopoly == 0`)
-                # 5) Preserve `(g3, g5)` pure WC transversion (`rank_p == 0 and is_pure_wc_transv == 1`) when already clean;
-                #    otherwise minimize 6mer subseed collisions & expressed seed weight!
-                keep_legacy_g3g5 = 0 if (rank_p == 0 and is_pure_wc_transv == 1 and seed7_hit == 0 and wobble_leaks == 0 and immune_hits == 0) else 1
+                pe_plan: dict[str, Any] | None = None
+                insitu_mre7 = 0
+                insitu_pas = 0
+                pe_pol3_pen = 0
+                if has_valid_flank:
+                    # Fast 2-microsecond MRE-junction pre-screen before full PAM/RTT scan
+                    mre_len_c = len(wt_dna)
+                    w_lo_c = max(0, pos_wt - 6)
+                    w_hi_c = min(len(flank_clean), pos_wt + mre_len_c + 6)
+                    wt_win_c = flank_clean[w_lo_c:w_hi_c]
+                    mut_win_c = flank_clean[w_lo_c:pos_wt] + mut_dna_cand + flank_clean[pos_wt + mre_len_c : w_hi_c]
+                    rel_ed_c = [(pos_wt - w_lo_c) + k for k in range(mre_len_c) if mut_dna_cand[k] != wt_dna[k]]
+                    pre_mre7, pre_pas = _count_novel_insitu_utr_collisions(wt_win_c, mut_win_c, rel_ed_c, endo_mre7_dna)
+                    if (
+                        best_cand is not None
+                        and (seed7_hit, pre_mre7, pre_pas) > (best_cand[0][0], best_cand[0][1], best_cand[0][2])
+                    ):
+                        continue
+                    if (
+                        best_cand is not None
+                        and (seed7_hit, pre_mre7, pre_pas) == (best_cand[0][0], best_cand[0][1], best_cand[0][2])
+                        and (wobble_leaks, immune_hits) > (best_cand[0][3], best_cand[0][4])
+                    ):
+                        continue
+                    pe_plan = _optimize_prime_edit_for_candidate(mut_dna_cand)
+                    insitu_mre7 = int(pe_plan["insitu_mre7"])
+                    insitu_pas = int(pe_plan["insitu_pas"])
+                    pe_pol3_pen = int(pe_plan["pol3_pen"])
+
+                keep_legacy_g3g5 = (
+                    0
+                    if (
+                        rank_p == 0
+                        and is_pure_wc_transv == 1
+                        and seed7_hit == 0
+                        and insitu_mre7 == 0
+                        and insitu_pas == 0
+                        and wobble_leaks == 0
+                        and immune_hits == 0
+                        and pe_pol3_pen == 0
+                    )
+                    else 1
+                )
                 score_key = (
                     seed7_hit,
+                    insitu_mre7,
+                    insitu_pas,
                     wobble_leaks,
                     immune_hits,
+                    pe_pol3_pen,
                     homopoly,
                     keep_legacy_g3g5,
                     expressed_seed_w,
@@ -192,10 +481,14 @@ def design_orthogonal_arm4_rescue_system(
                 cand_payload = {
                     "ga": ga,
                     "gb": gb,
+                    "mut_gpos_list": [ga, gb],
                     "mut_mre_rna": mut_m_str,
                     "comp_guide_rna": comp_g_str,
                     "comp_seed7": comp_seed7,
                     "seed7_hit": seed7_hit,
+                    "insitu_mre7": insitu_mre7,
+                    "insitu_pas": insitu_pas,
+                    "pe_plan": pe_plan,
                     "seed6_hit": seed6_hit,
                     "wobble_leaks": wobble_leaks,
                     "immune_hits": immune_hits,
@@ -203,10 +496,210 @@ def design_orthogonal_arm4_rescue_system(
                 }
                 if best_cand is None or score_key < best_cand[0]:
                     best_cand = (score_key, cand_payload)
+                if best_cand is not None and best_cand[0][:8] == (0, 0, 0, 0, 0, 0, 0, 0):
+                    break
+            if best_cand is not None and best_cand[0][:8] == (0, 0, 0, 0, 0, 0, 0, 0):
+                break
+        if best_cand is not None and best_cand[0][:8] == (0, 0, 0, 0, 0, 0, 0, 0):
+            break
+
+    # Fallback 3-nt GC-preserving seed substitution ONLY when every 2-nt GC-preserving pair collided with an endogenous 7mer MRE
+    if best_cand is not None and (best_cand[0][0] > 0 or best_cand[0][1] > 0 or best_cand[0][2] > 0):
+        avail_gpos = sorted(mre_idx_for_gpos.keys())
+        mre_len_3 = len(wt_dna)
+        w_lo_3 = max(0, pos_wt - 6) if has_valid_flank else 0
+        w_hi_3 = min(len(flank_clean), pos_wt + mre_len_3 + 6) if has_valid_flank else 0
+        wt_win_3 = flank_clean[w_lo_3:w_hi_3] if has_valid_flank else ""
+        t_rank = len(pair_order)
+        found_clean_3 = False
+        for i_a in range(len(avail_gpos)):
+            ga3 = avail_gpos[i_a]
+            ma3 = mre_idx_for_gpos[ga3]
+            wt_ga3, wt_ma3 = g_rna[ga3], wt_mre_list[ma3]
+            for i_b in range(i_a + 1, len(avail_gpos)):
+                gb3 = avail_gpos[i_b]
+                mb3 = mre_idx_for_gpos[gb3]
+                wt_gb3, wt_mb3 = g_rna[gb3], wt_mre_list[mb3]
+                for i_c in range(i_b + 1, len(avail_gpos)):
+                    gc3 = avail_gpos[i_c]
+                    mc3 = mre_idx_for_gpos[gc3]
+                    wt_gc3, wt_mc3 = g_rna[gc3], wt_mre_list[mc3]
+                    t_rank += 1
+                    wt_tri_gc = (wt_ga3 in ("G", "C")) + (wt_gb3 in ("G", "C")) + (wt_gc3 in ("G", "C"))
+                    for na3 in bases_all:
+                        if na3 == wt_ga3:
+                            continue
+                        for nb3 in bases_all:
+                            if nb3 == wt_gb3:
+                                continue
+                            for nc3 in bases_all:
+                                if nc3 == wt_gc3:
+                                    continue
+                                if ((na3 in ("G", "C")) + (nb3 in ("G", "C")) + (nc3 in ("G", "C"))) != wt_tri_gc:
+                                    continue
+                                n_ma3, n_mb3, n_mc3 = _WC_COMP[na3], _WC_COMP[nb3], _WC_COMP[nc3]
+                                wob3 = (
+                                    ((na3, wt_ma3) in _WOBBLE_OR_WC_PAIRS)
+                                    + ((nb3, wt_mb3) in _WOBBLE_OR_WC_PAIRS)
+                                    + ((nc3, wt_mc3) in _WOBBLE_OR_WC_PAIRS)
+                                    + ((wt_ga3, n_ma3) in _WOBBLE_OR_WC_PAIRS)
+                                    + ((wt_gb3, n_mb3) in _WOBBLE_OR_WC_PAIRS)
+                                    + ((wt_gc3, n_mc3) in _WOBBLE_OR_WC_PAIRS)
+                                )
+                                if wob3 > 0:
+                                    continue
+                                cg_l = list(g_rna)
+                                cg_l[ga3], cg_l[gb3], cg_l[gc3] = na3, nb3, nc3
+                                cg_s = "".join(cg_l)
+                                cs7 = cg_s[1:8]
+                                if cs7 in endo_seeds:
+                                    continue
+                                mm_l = list(wt_mre_list)
+                                mm_l[ma3], mm_l[mb3], mm_l[mc3] = n_ma3, n_mb3, n_mc3
+                                mm_s = "".join(mm_l)
+                                md_s = mm_s.replace("U", "T")
+                                if len(md_s) >= 7 and md_s[:7] in endo_mre7_dna:
+                                    continue
+                                pe3: dict[str, Any] | None = None
+                                ins7_3 = ins_pas_3 = pol3_3 = 0
+                                if has_valid_flank:
+                                    mut_win_3 = flank_clean[w_lo_3:pos_wt] + md_s + flank_clean[pos_wt + mre_len_3 : w_hi_3]
+                                    rel_ed_3 = [(pos_wt - w_lo_3) + k for k in range(mre_len_3) if md_s[k] != wt_dna[k]]
+                                    pre7_3, prepas_3 = _count_novel_insitu_utr_collisions(wt_win_3, mut_win_3, rel_ed_3, endo_mre7_dna)
+                                    if pre7_3 > 0 or prepas_3 > 0:
+                                        continue
+                                    pe3 = _optimize_prime_edit_for_candidate(md_s)
+                                    ins7_3 = int(pe3["insitu_mre7"])
+                                    ins_pas_3 = int(pe3["insitu_pas"])
+                                    pol3_3 = int(pe3["pol3_pen"])
+                                    if ins7_3 > 0 or ins_pas_3 > 0:
+                                        continue
+                                imm3 = sum(1 for mot in _TLR78_IMMUNE_MOTIFS if mot in cg_s)
+                                hom3 = 1 if (_has_homopolymer_run(cg_s[1:9], 4) or _has_homopolymer_run(mm_s, 4)) else 0
+                                s6_3 = (1 if cs7[:6] in endo_6mers else 0) + (1 if cs7[1:7] in endo_6mers else 0)
+                                sk3 = (0, ins7_3, ins_pas_3, 0, imm3, pol3_3, hom3, 1, seed_w_map.get(cs7, 0.0), s6_3, 0, t_rank, cg_s)
+                                if sk3 < best_cand[0]:
+                                    best_cand = (
+                                        sk3,
+                                        {
+                                            "ga": ga3,
+                                            "gb": gb3,
+                                            "mut_gpos_list": [ga3, gb3, gc3],
+                                            "mut_mre_rna": mm_s,
+                                            "comp_guide_rna": cg_s,
+                                            "comp_seed7": cs7,
+                                            "seed7_hit": 0,
+                                            "insitu_mre7": ins7_3,
+                                            "insitu_pas": ins_pas_3,
+                                            "pe_plan": pe3,
+                                            "seed6_hit": s6_3,
+                                            "wobble_leaks": 0,
+                                            "immune_hits": imm3,
+                                            "homopoly": hom3,
+                                        },
+                                    )
+                                    if pol3_3 == 0 and imm3 == 0:
+                                        found_clean_3 = True
+                                        break
+                            if found_clean_3:
+                                break
+                        if found_clean_3:
+                            break
+                    if found_clean_3:
+                        break
+                if found_clean_3:
+                    break
+            if found_clean_3:
+                break
+
+    # Final escape pass for 0%-GC poly-A/U seeds (e.g. `ATTATAA` / `TTTATAA`) where every `DeltaGC == 0` A<->U swap collides with endogenous miRNome
+    if best_cand is not None and (best_cand[0][0] > 0 or best_cand[0][1] > 0 or best_cand[0][2] > 0):
+        mre_len_g = len(wt_dna)
+        w_lo_g = max(0, pos_wt - 6) if has_valid_flank else 0
+        w_hi_g = min(len(flank_clean), pos_wt + mre_len_g + 6) if has_valid_flank else 0
+        wt_win_g = flank_clean[w_lo_g:w_hi_g] if has_valid_flank else ""
+        found_gc_escape = False
+        for rank_g, (gag, gbg) in enumerate(pair_order):
+            mag, mbg = mre_idx_for_gpos[gag], mre_idx_for_gpos[gbg]
+            wt_gag, wt_gbg = g_rna[gag], g_rna[gbg]
+            wt_mag, wt_mbg = wt_mre_list[mag], wt_mre_list[mbg]
+            for nag in ("C", "G", "A", "U"):
+                if nag == wt_gag:
+                    continue
+                for nbg in ("G", "C", "A", "U"):
+                    if nbg == wt_gbg:
+                        continue
+                    n_mag, n_mbg = _WC_COMP[nag], _WC_COMP[nbg]
+                    wob_g = (
+                        ((nag, wt_mag) in _WOBBLE_OR_WC_PAIRS)
+                        + ((nbg, wt_mbg) in _WOBBLE_OR_WC_PAIRS)
+                        + ((wt_gag, n_mag) in _WOBBLE_OR_WC_PAIRS)
+                        + ((wt_gbg, n_mbg) in _WOBBLE_OR_WC_PAIRS)
+                    )
+                    if wob_g > 0:
+                        continue
+                    cgl = list(g_rna)
+                    cgl[gag], cgl[gbg] = nag, nbg
+                    cgs = "".join(cgl)
+                    cs7g = cgs[1:8]
+                    if cs7g in endo_seeds:
+                        continue
+                    mml = list(wt_mre_list)
+                    mml[mag], mml[mbg] = n_mag, n_mbg
+                    mms = "".join(mml)
+                    mds = mms.replace("U", "T")
+                    if len(mds) >= 7 and mds[:7] in endo_mre7_dna:
+                        continue
+                    peg: dict[str, Any] | None = None
+                    ins7g = inspasg = pol3g = 0
+                    if has_valid_flank:
+                        mut_win_g = flank_clean[w_lo_g:pos_wt] + mds + flank_clean[pos_wt + mre_len_g : w_hi_g]
+                        rel_ed_g = [(pos_wt - w_lo_g) + k for k in range(mre_len_g) if mds[k] != wt_dna[k]]
+                        pre7g, prepasg = _count_novel_insitu_utr_collisions(wt_win_g, mut_win_g, rel_ed_g, endo_mre7_dna)
+                        if pre7g > 0 or prepasg > 0:
+                            continue
+                        peg = _optimize_prime_edit_for_candidate(mds)
+                        ins7g = int(peg["insitu_mre7"])
+                        inspasg = int(peg["insitu_pas"])
+                        pol3g = int(peg["pol3_pen"])
+                        if ins7g > 0 or inspasg > 0:
+                            continue
+                    immg = sum(1 for mot in _TLR78_IMMUNE_MOTIFS if mot in cgs)
+                    homg = 1 if (_has_homopolymer_run(cgs[1:9], 4) or _has_homopolymer_run(mms, 4)) else 0
+                    s6g = (1 if cs7g[:6] in endo_6mers else 0) + (1 if cs7g[1:7] in endo_6mers else 0)
+                    skg = (0, ins7g, inspasg, 0, immg, pol3g, homg, 2, seed_w_map.get(cs7g, 0.0), s6g, 0, 1000 + rank_g, cgs)
+                    if skg < best_cand[0]:
+                        best_cand = (
+                            skg,
+                            {
+                                "ga": gag,
+                                "gb": gbg,
+                                "mut_gpos_list": [gag, gbg],
+                                "mut_mre_rna": mms,
+                                "comp_guide_rna": cgs,
+                                "comp_seed7": cs7g,
+                                "seed7_hit": 0,
+                                "insitu_mre7": ins7g,
+                                "insitu_pas": inspasg,
+                                "pe_plan": peg,
+                                "seed6_hit": s6g,
+                                "wobble_leaks": 0,
+                                "immune_hits": immg,
+                                "homopoly": homg,
+                            },
+                        )
+                        if pol3g == 0 and immg == 0:
+                            found_gc_escape = True
+                            break
+                if found_gc_escape:
+                    break
+            if found_gc_escape:
+                break
 
     assert best_cand is not None
     chosen = best_cand[1]
     ga_c, gb_c = int(chosen["ga"]), int(chosen["gb"])
+    mut_gpos_1based = [int(gp) + 1 for gp in (chosen.get("mut_gpos_list") or [ga_c, gb_c])]
     mut_mre_rna = str(chosen["mut_mre_rna"])
     comp_guide_rna = str(chosen["comp_guide_rna"])
     wt_gc = wt_gc_cnt / float(len(wt_mre_rna))
@@ -214,7 +707,6 @@ def design_orthogonal_arm4_rescue_system(
 
     # Construct Dual-Luciferase `psiCHECK-2` (`XhoI` 5'-TCGAG ... `NotI` GCGGCCGC-3') annealed reporter oligo duplexes (`D-02`, `P0-6`)
     # Uses Promega-standard internal `PmeI` (`GTTTAAAC`) recombinant screening site and guarantees ZERO internal `XhoI`/`NotI` cleavage!
-    wt_dna = wt_mre_rna.replace("U", "T")
     mut_dna = mut_mre_rna.replace("U", "T")
     flank5_dna = "AAACTAGTTTAAACT"  # internal PmeI (`GTTTAAAC`) screening tag + neutral A/T spacer (zero internal NotI/XhoI!)
     flank3_dna = "TTTTCTAG"
@@ -239,147 +731,116 @@ def design_orthogonal_arm4_rescue_system(
     }
 
     endogenous_edit_constructs: dict[str, Any] | None = None
-    if flanking_utr_sequence:
-        flank_clean = "".join(
-            ch for ch in str(flanking_utr_sequence).strip().upper().replace("U", "T") if ch in _DNA_COMP
+    pe_chosen = chosen.get("pe_plan")
+    if has_valid_flank and isinstance(pe_chosen, dict):
+        n_flank = len(flank_clean)
+        mre_len = len(wt_dna)
+        left_arm = flank_clean[max(0, pos_wt - 56) : pos_wt]
+        mut_sense_final = str(pe_chosen["mut_sense_final"])
+        right_arm_hdr = mut_sense_final[pos_wt + mre_len : min(n_flank, pos_wt + mre_len + 56)]
+        ssodn_sense = left_arm + mut_dna + right_arm_hdr
+        ssodn_pto = (
+            f"{ssodn_sense[0]}*{ssodn_sense[1]}*{ssodn_sense[2:-2]}*{ssodn_sense[-2]}*{ssodn_sense[-1]}"
+            if len(ssodn_sense) >= 6
+            else ssodn_sense
         )
-        pos_wt = flank_clean.find(wt_dna)
-        if pos_wt >= 0 and len(flank_clean) >= len(wt_dna) + 24:
-            n_flank = len(flank_clean)
-            mre_len = len(wt_dna)
-            left_arm = flank_clean[max(0, pos_wt - 56):pos_wt]
-            right_arm = flank_clean[pos_wt + mre_len : min(n_flank, pos_wt + mre_len + 56)]
-            diff_offsets = [k for k in range(mre_len) if mut_dna[k] != wt_dna[k]]
-            edit_first = pos_wt + (diff_offsets[0] if diff_offsets else 0)
-            edit_last = pos_wt + (diff_offsets[-1] if diff_offsets else (mre_len - 1))
-
-            # Build full mutant sense track once; PAM-disrupting shield (if outside MRE) is applied per chosen PAM
-            base_mut_track = list(flank_clean)
-            base_mut_track[pos_wt : pos_wt + mre_len] = list(mut_dna)
-
-            # Search both `+` sense (`flank_clean`) and `-` antisense (`rc_flank`) strands in unified nicked-strand
-            # 5'->3' coordinates so SpCas9 H840A nick (`pam_pos - 3`) ALWAYS precedes the first edited base (`nick <= edit_first`),
-            # RTT length stays within `<= 38 nt`, and pegRNA PBS/RTT 5'->3' polarity is physically exact (`P0-4`).
-            rc_flank = _dna_revcomp(flank_clean)
-            best_pam: tuple[int, int, str, str, int] | None = None  # (tier, nick_to_edit_dist, pam_5to3, strand, strand_pam_idx)
-
-            for strand_label, track_5to3, st_edit_first, st_edit_last in (
-                ("+", flank_clean, edit_first, edit_last),
-                ("-", rc_flank, n_flank - 1 - edit_last, n_flank - 1 - edit_first),
-            ):
-                # H840A nick is at `p_i - 3`; require `p_i >= 20`, `nick >= 13` (`p_i >= 16`), `nick <= st_edit_first`, and `st_edit_last - nick <= 30`
-                p_min = max(20, st_edit_last - 27)
-                p_max = min(n_flank - 3, st_edit_first + 3)
-                for p_i in range(p_min, p_max + 1):
-                    tri = track_5to3[p_i : p_i + 3]
-                    nick_i = p_i - 3
-                    dist_edit = st_edit_first - nick_i
-                    spacer_cand = track_5to3[p_i - 20 : p_i]
-                    # Prefer spacers free of U6 Pol III premature termination `TTTT` (`G-17`)
-                    pol3_pen = 1 if "TTTT" in spacer_cand else 0
-                    if tri[1:3] == "GG":
-                        cand_p = (0 + pol3_pen * 2, dist_edit, tri, strand_label, p_i)
-                        if best_pam is None or cand_p < best_pam:
-                            best_pam = cand_p
-                    elif tri[1] == "G":
-                        cand_p = (1 + pol3_pen * 2, dist_edit, tri, strand_label, p_i)
-                        if best_pam is None or cand_p < best_pam:
-                            best_pam = cand_p
-
-            mut_sense_hdr = list(base_mut_track)
-            if best_pam is not None:
-                tier_p, _dist_p, pam_seq, pam_strand, p_idx = best_pam
-                pam_class = "SpCas9_NGG" if (tier_p % 2 == 0) else "SpG_NG"
-                is_ngg = (tier_p % 2 == 0)
-                nick_idx = p_idx - 3  # Exact H840A nick on nicked strand (never clamped downstream!)
-                if pam_strand == "+":
-                    wt_nicked = flank_clean
-                    mut_nicked_list = list(base_mut_track)
-                    st_ed_last = edit_last
-                    # Disrupt NGG -> NCG when PAM G lies strictly outside MRE to prevent re-nicking
-                    if is_ngg and (p_idx + 1 < pos_wt or p_idx + 1 >= pos_wt + mre_len):
-                        mut_nicked_list[p_idx + 1] = "C" if mut_nicked_list[p_idx + 1] != "C" else "T"
-                        mut_sense_hdr[p_idx + 1] = mut_nicked_list[p_idx + 1]
-                else:
-                    wt_nicked = rc_flank
-                    mut_nicked_list = list(_dna_revcomp("".join(base_mut_track)))
-                    st_ed_last = n_flank - 1 - edit_first
-                    # On `-` strand, `p_idx + 1` corresponds to sense index `n_flank - 1 - (p_idx + 1)` (`CCN -> CGN` / `CAN`)
-                    sense_g_idx = n_flank - 1 - (p_idx + 1)
-                    if is_ngg and (sense_g_idx < pos_wt or sense_g_idx >= pos_wt + mre_len):
-                        mut_nicked_list[p_idx + 1] = "C" if mut_nicked_list[p_idx + 1] != "C" else "T"
-                        mut_sense_hdr[sense_g_idx] = _DNA_COMP[mut_nicked_list[p_idx + 1]]
-                mut_nicked = "".join(mut_nicked_list)
-                spacer_20 = wt_nicked[p_idx - 20 : p_idx]
-                pbs_nicked_5to3 = wt_nicked[nick_idx - 13 : nick_idx]
-                rtt_end = min(n_flank, max(st_ed_last + 1, p_idx + 3) + 10)
-                rtt_nicked_5to3 = mut_nicked[nick_idx:rtt_end]
-            else:
-                # Near-PAMless SpRY fallback on `+` strand placing nick <= `edit_first` (never downstream of edit!)
-                pam_class = "SpRY_near_pamless"
-                pam_strand = "+"
-                nick_idx = min(edit_first, max(13, edit_first - 2)) if edit_first >= 13 else max(0, edit_first)
-                p_idx = nick_idx + 3
-                pam_seq = flank_clean[p_idx : p_idx + 3] if p_idx + 3 <= n_flank else "NNN"
-                spacer_20 = flank_clean[p_idx - 20 : p_idx] if p_idx >= 20 else flank_clean[:p_idx].rjust(20, "A")
-                pbs_nicked_5to3 = flank_clean[max(0, nick_idx - 13) : nick_idx].rjust(13, "A")
-                mut_sense_s_fb = "".join(mut_sense_hdr)
-                rtt_end = min(n_flank, max(edit_last + 1, p_idx + 3) + 10)
-                rtt_nicked_5to3 = mut_sense_s_fb[nick_idx:rtt_end]
-
-            mut_sense_final = "".join(mut_sense_hdr)
-            right_arm_hdr = mut_sense_final[pos_wt + mre_len : min(n_flank, pos_wt + mre_len + 56)]
-            ssodn_sense = left_arm + mut_dna + right_arm_hdr
-            ssodn_pto = (
-                f"{ssodn_sense[0]}*{ssodn_sense[1]}*{ssodn_sense[2:-2]}*{ssodn_sense[-2]}*{ssodn_sense[-1]}"
-                if len(ssodn_sense) >= 6
-                else ssodn_sense
-            )
-            peg_pbs_5to3 = _dna_revcomp(pbs_nicked_5to3)
-            peg_rtt_5to3 = _dna_revcomp(rtt_nicked_5to3)
-            peg_ext_5to3 = peg_rtt_5to3 + peg_pbs_5to3
-            # Nelson et al. (Nat Biotechnol 2022) epegRNA: F+E SpCas9 scaffold + RTT + PBS + 8-nt linker + 37-nt tevopreQ1
+        if bool(pe_chosen.get("constructReady")):
+            spacer_20 = str(pe_chosen["spacer_20"])
+            u6_spacer = str(pe_chosen["u6_spacer"])
+            peg_pbs_5to3 = str(pe_chosen["peg_pbs_5to3"])
+            peg_pbs_13nt = str(pe_chosen["peg_pbs_13nt_5to3"])
+            peg_rtt_5to3 = str(pe_chosen["peg_rtt_5to3"])
+            peg_ext_5to3 = str(pe_chosen["peg_ext_5to3"])
+            # Nelson et al. (Nat Biotechnol 2022) epegRNA: U6 `+1 G`-verified spacer + F+E SpCas9 scaffold + RTT + PBS + 8-nt linker + 37-nt tevopreQ1
             fe_scaffold = "GTTTAAGAGCTATGCTGGAAACAGCATAGCAAGTTTAAATAAGGCTAGTCCGTTATCAACTTGAAAAAGTGGCACCGAGTCGGTGC"
             tevopreq1 = "CGCGGTTCTATCTAGTTACGCGTTAAACCAACTAGAA"
-            epeg_full_dna = spacer_20 + fe_scaffold + peg_ext_5to3 + "CCTAACAA" + tevopreq1
-            pol3_clean = ("TTTT" not in spacer_20) and ("TTTT" not in peg_ext_5to3)
+            epeg_full_dna = u6_spacer + fe_scaffold + peg_ext_5to3 + "CCTAACAA" + tevopreq1
+            pol3_clean = ("TTTT" not in u6_spacer) and ("TTTT" not in peg_ext_5to3)
+            u6_plus1_ok = u6_spacer.startswith("G")
+            rec_promoter = "U6_PolIII" if pol3_clean else "T7_IVT_or_PolII_CMV_Csy4_ribozyme"
+            ins_mre7_c = int(pe_chosen["insitu_mre7"])
+            ins_pas_c = int(pe_chosen["insitu_pas"])
             endogenous_edit_constructs = {
-                "pamClass": pam_class,
-                "pamStrand": pam_strand,
-                "pamSequence5to3": pam_seq,
-                "nickToFirstEditOffsetNt": (edit_first - nick_idx) if pam_strand == "+" else ((n_flank - 1 - edit_last) - nick_idx),
+                "status": "ready",
+                "constructReady": True,
+                "pamClass": str(pe_chosen["pam_class"]),
+                "pamStrand": str(pe_chosen["pam_strand"]),
+                "pamSequence5to3": str(pe_chosen["pam_seq"]),
+                "nickToFirstEditOffsetNt": int(pe_chosen["dist_edit"]),
                 "pol3TerminatorFree": pol3_clean,
+                "u6Pol3TtttFree": pol3_clean,
+                "u6Plus1GVerified": u6_plus1_ok,
+                "u6Plus1GPrepended": not spacer_20.startswith("G"),
+                "recommendedExpressionPromoter": rec_promoter,
+                "inSituNovelMirnome7merCollisions": ins_mre7_c,
+                "inSituMirnome7merCollision": ins_mre7_c,
+                "inSituNovelPasCollisions": ins_pas_c,
+                "restrictionSitesClean": cloning_clean,
                 "pegRnaSpacer20nt5to3": spacer_20,
+                "u6ReadySpacer5to3": u6_spacer,
                 "hdrSsodnSenseDna5to3": ssodn_sense,
                 "hdrSsodnPhosphorothioateSense5to3": ssodn_pto,
                 "hdrSsodnAntisenseDna5to3": _dna_revcomp(ssodn_sense),
-                "primeEditingPbs13nt5to3": peg_pbs_5to3,
+                "primeEditingPbs13nt5to3": peg_pbs_13nt,
+                "primeEditingPbs5to3": peg_pbs_5to3,
+                "primeEditingPbsLengthNt": len(peg_pbs_5to3),
                 "primeEditingRtt5to3": peg_rtt_5to3,
                 "pegRna3PrimeExtension5to3": peg_ext_5to3,
                 "epegRnaTevopreQ1FullDna5to3": epeg_full_dna,
+                "molecularSafetyCertification": {
+                    "inSituMirnome7merCollision": ins_mre7_c,
+                    "inSituNovelPasCollisions": ins_pas_c,
+                    "u6Pol3TtttFree": pol3_clean,
+                    "u6Plus1GVerified": u6_plus1_ok,
+                    "restrictionSitesClean": cloning_clean,
+                    "recommendedExpressionPromoter": rec_promoter,
+                },
+            }
+        else:
+            endogenous_edit_constructs = {
+                "status": "insufficient_5prime_flank_use_psicheck2_or_wider_utr",
+                "constructReady": False,
+                "pol3TerminatorFree": False,
+                "u6Pol3TtttFree": False,
+                "u6Plus1GVerified": False,
+                "recommendedExpressionPromoter": "psiCHECK2_reporter_or_wider_genomic_flank_required",
+                "inSituNovelMirnome7merCollisions": int(pe_chosen["insitu_mre7"]),
+                "inSituMirnome7merCollision": int(pe_chosen["insitu_mre7"]),
+                "inSituNovelPasCollisions": int(pe_chosen["insitu_pas"]),
+                "restrictionSitesClean": cloning_clean,
+                "hdrSsodnSenseDna5to3": ssodn_sense,
+                "hdrSsodnPhosphorothioateSense5to3": ssodn_pto,
+                "hdrSsodnAntisenseDna5to3": _dna_revcomp(ssodn_sense),
             }
 
+    total_seed7_collisions = int(chosen["seed7_hit"]) + int(chosen.get("insitu_mre7", 0))
     orth_cert = {
-        "optimizer": "mirage_orthogonal_rescue_v1",
-        "certifiedOrthogonalToHumanMirnome": bool(endo_seeds) and int(chosen["seed7_hit"]) == 0,
-        "orthogonalityVerified": int(chosen["seed7_hit"]) == 0 and int(chosen["wobble_leaks"]) == 0,
+        "optimizer": "mirage_orthogonal_rescue_v2_insitu",
+        "certifiedOrthogonalToHumanMirnome": bool(endo_seeds) and total_seed7_collisions == 0,
+        "orthogonalityVerified": total_seed7_collisions == 0 and int(chosen["wobble_leaks"]) == 0,
         "endogenousHuman7merSeedsChecked": len(endo_seeds),
         "screenedEndogenousSeedCount": len(endo_seeds),
         "rescueMimicSeed7mer": str(chosen["comp_seed7"]),
         "syntheticGuide7merSeed": str(chosen["comp_seed7"]),
-        "endogenousSeed7Collisions": int(chosen["seed7_hit"]),
-        "endogenousHumanSeedCollisions": int(chosen["seed7_hit"]),
+        "endogenousSeed7Collisions": total_seed7_collisions,
+        "endogenousHumanSeedCollisions": total_seed7_collisions,
+        "inSituMirnome7merCollision": int(chosen.get("insitu_mre7", 0)),
+        "inSituNovelPasCollisions": int(chosen.get("insitu_pas", 0)),
+        "u6Pol3TtttFree": bool(endogenous_edit_constructs.get("u6Pol3TtttFree", True)) if isinstance(endogenous_edit_constructs, dict) else True,
+        "u6Plus1GVerified": bool(endogenous_edit_constructs.get("u6Plus1GVerified", True)) if isinstance(endogenous_edit_constructs, dict) else True,
+        "restrictionSitesClean": cloning_clean,
         "endogenousSubseed6merOverlaps": int(chosen["seed6_hit"]),
         "wobbleFreeAgainstWildTypeMre": int(chosen["wobble_leaks"]) == 0,
         "tlr78ImmuneMotifFree": int(chosen["immune_hits"]) == 0,
         "homopolymer4Free": int(chosen["homopoly"]) == 0,
         "gcPreserved": abs(mut_gc - wt_gc) <= 1e-6,
-        "mutatedGuidePositions1Based": [ga_c + 1, gb_c + 1],
+        "mutatedGuidePositions1Based": mut_gpos_1based,
     }
 
+    pos_lbl_str = ", ".join(f"g{p}" for p in mut_gpos_1based)
     base_info.update(
         {
-            "targetPositionsInSeedMatch": f"positions paired to guide g{ga_c + 1} and g{gb_c + 1} (preserving exact local GC% and 5' g1 MID affinity)",
+            "targetPositionsInSeedMatch": f"positions paired to guide {pos_lbl_str} (preserving exact local GC% and 5' g1 MID affinity)",
             "wildTypeGuideRna5to3": g_rna,
             "wildTypeMreRna5to3": wt_mre_rna,
             "wildTypeMreDna5to3": wt_dna,
@@ -390,8 +851,8 @@ def design_orthogonal_arm4_rescue_system(
             "gcFractionWildType": round(wt_gc, 4),
             "gcFractionDeltaMre": round(mut_gc, 4),
             "deltaGcPct": round((mut_gc - wt_gc) * 100.0, 4),
-            "endogenousHumanSeedCollisions": int(chosen["seed7_hit"]),
-            "orthogonalityVerified": int(chosen["seed7_hit"]) == 0 and int(chosen["wobble_leaks"]) == 0,
+            "endogenousHumanSeedCollisions": total_seed7_collisions,
+            "orthogonalityVerified": total_seed7_collisions == 0 and int(chosen["wobble_leaks"]) == 0,
             "arm4OrthogonalityCertificate": orth_cert,
             "psiCheck2ReporterOligos": psicheck2_oligos,
             "endogenousEditingConstructs": endogenous_edit_constructs,
@@ -399,14 +860,6 @@ def design_orthogonal_arm4_rescue_system(
         }
     )
     return base_info
-
-
-def _design_gc_preserving_seed_mutation(
-    seed_type: str = "8mer",
-    guide_sequence: str | None = None,
-) -> dict[str, Any]:
-    """Backward-compatible wrapper around `design_orthogonal_arm4_rescue_system` (`P4-03`, `D-02`)."""
-    return design_orthogonal_arm4_rescue_system(seed_type=seed_type, guide_sequence=guide_sequence)
 
 
 def _noncentral_t_two_sided_power(ncp: float, df: int, alpha: float = 0.05) -> float:
@@ -939,15 +1392,19 @@ def build_wetlab_protocol_card(
                 f"- **psiCHECK-2 (`XhoI`–`PmeI`–`NotI`) ΔMRE 挿入二本鎖オリゴ**: Sense `5'-{psi0['deltaMreSenseDna5to3']}-3'` / Antisense `5'-{psi0['deltaMreAntisenseDna5to3']}-3'`"
             )
         endo_ed0 = mut0.get("endogenousEditingConstructs")
-        if isinstance(endo_ed0, dict):
+        if isinstance(endo_ed0, dict) and endo_ed0.get("constructReady", True):
             oligo_lines.extend(
                 [
-                    f"- **内在性 SpCas9 `H840A` Prime Editing (`{endo_ed0['pamClass']}` `{endo_ed0['pamStrand']}`鎖, PAM `{endo_ed0['pamSequence5to3']}`, PolIII-TTTT回避=`{endo_ed0.get('pol3TerminatorFree', True)}`)**:",
-                    f"  - Spacer (20 nt, `5'->3'`): `{endo_ed0['pegRnaSpacer20nt5to3']}`",
-                    f"  - RTT (`5'->3'`): `{endo_ed0['primeEditingRtt5to3']}` | PBS (13 nt, `5'->3'`): `{endo_ed0['primeEditingPbs13nt5to3']}`",
+                    f"- **内在性 SpCas9 `H840A` Prime Editing (`{endo_ed0['pamClass']}` `{endo_ed0['pamStrand']}`鎖, PAM `{endo_ed0['pamSequence5to3']}`, in-situ 7mer衝突=`{endo_ed0.get('inSituMirnome7merCollision', 0)}`, U6-TTTT回避=`{endo_ed0.get('u6Pol3TtttFree', True)}`, U6 +1G=`{endo_ed0.get('u6Plus1GVerified', True)}`, 推奨プロモーター=`{endo_ed0.get('recommendedExpressionPromoter', 'U6_PolIII')}`)**:",
+                    f"  - Spacer (20 nt, `5'->3'`): `{endo_ed0['pegRnaSpacer20nt5to3']}` (U6 ready: `{endo_ed0.get('u6ReadySpacer5to3', endo_ed0['pegRnaSpacer20nt5to3'])}`)",
+                    f"  - RTT (`5'->3'`): `{endo_ed0['primeEditingRtt5to3']}` | PBS ({endo_ed0.get('primeEditingPbsLengthNt', 13)} nt, `5'->3'`): `{endo_ed0.get('primeEditingPbs5to3', endo_ed0['primeEditingPbs13nt5to3'])}`",
                     f"  - Full `epegRNA` (`tevopreQ1`, `5'->3'` DNA template): `{endo_ed0.get('epegRnaTevopreQ1FullDna5to3', endo_ed0['pegRna3PrimeExtension5to3'])}`",
                     f"  - HDR `120-nt ssODN` (Phosphorothioate Sense `5'->3'`): `{endo_ed0.get('hdrSsodnPhosphorothioateSense5to3', endo_ed0['hdrSsodnSenseDna5to3'])}`",
                 ]
+            )
+        elif isinstance(endo_ed0, dict):
+            oligo_lines.append(
+                f"- **内在性 Prime Editing (`H840A` `epegRNA`)**: `{endo_ed0.get('status')}` — 5'上流配列不足のため `psiCHECK-2` レポーターまたは広域ゲノム配列を使用してください（HDR `ssODN`: `{endo_ed0.get('hdrSsodnPhosphorothioateSense5to3', '')}`）。"
             )
         else:
             oligo_lines.append(

@@ -1,7 +1,7 @@
 {
   "schemaVersion": "mirage_counterexample_verification_v1",
-  "modelVersion": "1.25.1",
-  "codeProvenanceVersion": "MiRAGE-1.25.1",
+  "modelVersion": "1.25.2",
+  "codeProvenanceVersion": "MiRAGE-1.25.2",
   "analysisStateSchemaVersion": 31,
   "numpyAvailableInGenerator": true,
   "counterexampleCount": 27,
@@ -844,7 +844,7 @@
         "ccnd1Log2FC_mycShare1e7": 0.0163781,
         "ccnd1Log2FC_mycShare0_5": 0.01238356,
         "ccnd1OuterMinLog2FC": -0.00606387,
-        "ccnd1OuterMaxLog2FC": 0.01637854,
+        "ccnd1OuterMaxLog2FC": 0.0163781,
         "passed": true
       },
       "observedWithNumpy": {
@@ -852,7 +852,7 @@
         "ccnd1Log2FC_mycShare1e7": 0.0163781,
         "ccnd1Log2FC_mycShare0_5": 0.01238356,
         "ccnd1OuterMinLog2FC": -0.00606387,
-        "ccnd1OuterMaxLog2FC": 0.01637854,
+        "ccnd1OuterMaxLog2FC": 0.0163781,
         "passed": true
       },
       "observedWithoutNumpy": {
@@ -860,7 +860,7 @@
         "ccnd1Log2FC_mycShare1e7": 0.0163781,
         "ccnd1Log2FC_mycShare0_5": 0.01238356,
         "ccnd1OuterMinLog2FC": -0.00606387,
-        "ccnd1OuterMaxLog2FC": 0.01637854,
+        "ccnd1OuterMaxLog2FC": 0.0163781,
         "passed": true
       },
       "passed": true

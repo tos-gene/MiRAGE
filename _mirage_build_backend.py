@@ -372,8 +372,10 @@ def build_sdist(
         "THIRD_PARTY_DATA.md",
         "DEPLOYMENT_LEGAL_CHECKLIST.md",
         "SERVER_CONFIG.md",
+        "REVISION_ARCHIVE.md",
+        "RELEASE_NOTES.md",
     ]
-    for p_md in sorted(PROJECT_ROOT.glob("REVISION_ARCHIVE_*.md")) + sorted(PROJECT_ROOT.glob("RELEASE_NOTES_*.md")):
+    for p_md in sorted(PROJECT_ROOT.glob("REVISION_ARCHIVE*.md")) + sorted(PROJECT_ROOT.glob("RELEASE_NOTES*.md")):
         if p_md.name not in top_docs:
             top_docs.append(p_md.name)
 

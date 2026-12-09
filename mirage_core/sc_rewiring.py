@@ -15,9 +15,12 @@ spatial, or bulk cell states `A` and `B`:
 """
 from __future__ import annotations
 
+from concurrent.futures import ProcessPoolExecutor
 import contextlib
 import html
 import math
+import multiprocessing as mp
+import os
 from pathlib import Path
 import sqlite3
 from typing import Any
@@ -114,8 +117,12 @@ def _eval_counterfactual_corner_in_memory(
     preset_opts: dict[str, Any],
     tf_cascade_mode: str,
     initial_f_free_a: dict[str, float] | None = None,
-) -> tuple[dict[str, dict[str, float]], dict[str, float]]:
-    """Solve one vertex of the `2^3` counterfactual equilibrium cube completely in memory on a single SQLite connection (`R-14`: 0 tempdirs, 0 disk writes)."""
+    initial_f_free_b: dict[str, float] | None = None,
+    precomputed_plan: dict[str, Any] | None = None,
+    precomputed_direct_genes: set[str] | None = None,
+    co_expressed_set: set[str] | None = None,
+) -> tuple[dict[str, dict[str, float]], dict[str, float], dict[str, float]]:
+    """Solve one vertex of the `2^3` counterfactual equilibrium cube completely in memory on a single SQLite connection (`R-14`, `P0-5`)."""
     from mirage_core import engine_core as A
 
     loading_mode = str(preset_opts.get("ago2LoadingMode") or "calibrated")
@@ -140,6 +147,46 @@ def _eval_counterfactual_corner_in_memory(
     loc_acc_mode = str(preset_opts.get("localAccessibilityMode", "off"))
     amp_cal_mode = str(preset_opts.get("amplitudeCalibrationMode", "nested_cv_calibrated"))
 
+    preset_obj = A.PERTURBATION_PRESETS[effect]
+    plan = precomputed_plan or A.resolve_perturbation_plan_and_weights(
+        conn,
+        raw_mirna=perturbed_mirna,
+        preset=preset_obj,
+        perturb_family=False,
+        raw_locus_id=None,
+        parsed_locus_share=None,
+        base_weights=cal_mirna_weights,
+        raw_base_weights=raw_mirna_weights,
+        ago2_loading_mode=loading_mode,
+    )
+    var_weights = dict(plan["variant_weights"])
+    acc_fracs = plan.get("target_accessible_fractions")
+    pert_members = list(plan.get("perturbed_members") or [plan["canonical"]])
+    fam_members = list(plan.get("family_members") or pert_members)
+    direction = str(plan.get("direction") or preset_obj.get("direction") or "up")
+
+    if precomputed_direct_genes is not None:
+        direct_genes = precomputed_direct_genes
+    else:
+        direct_fams = {fk for pm in pert_members for fk in A.target_families_for_mirna(conn, pm)}
+        direct_genes = set()
+        if direct_fams:
+            placeholders = ",".join("?" for _ in direct_fams)
+            for (gs_d,) in conn.execute(
+                f"SELECT DISTINCT gene_symbol FROM target_prediction WHERE targetscan_family IN ({placeholders})",
+                tuple(direct_fams),
+            ):
+                direct_genes.add(str(gs_d))
+
+    cf_subset = (direct_genes & co_expressed_set) if co_expressed_set is not None else direct_genes
+    tf_mode_norm = str(tf_cascade_mode or "off").strip().lower()
+    tf_eta = 0.0 if tf_mode_norm in {"off", "none", "disabled"} else (0.35 if tf_mode_norm == "chronic" else 0.12)
+    is_cont_fast = tf_eta == 0.0 and matching_mode in {
+        "continuous_langmuir",
+        "loading_competition_only",
+        "target_depletion_only",
+        "no_competition",
+    }
     base_w_sum = math.fsum(max(0.0, float(v)) for v in cal_mirna_weights.values())
     common_kw: dict[str, Any] = {
         "profile_id": profile_id,
@@ -164,6 +211,9 @@ def _eval_counterfactual_corner_in_memory(
         "post_binding_efficacy_mode": post_eff_mode,
         "include_match_rows": False,
         "point_prediction_only": True,
+        "skip_isoform_bounds_and_alloc": True,
+        "skip_per_mirna_gene_maps": is_cont_fast,
+        "cf_only_for_genes": cf_subset,
         "apo_ago2_turnover_ratio": apo_turn,
         "cds_decoy_demand_fraction": cds_decoy,
         "nonconserved_seed_sponge_fraction": sponge_frac,
@@ -192,43 +242,20 @@ def _eval_counterfactual_corner_in_memory(
         if isinstance(vk, dict) and float(vk.get("freeAgo2PerMrna", 0.0)) > 0.0
     }
 
-    preset_obj = A.PERTURBATION_PRESETS[effect]
-    plan = A.resolve_perturbation_plan_and_weights(
-        conn,
-        raw_mirna=perturbed_mirna,
-        preset=preset_obj,
-        perturb_family=False,
-        raw_locus_id=None,
-        parsed_locus_share=None,
-        base_weights=cal_mirna_weights,
-        raw_base_weights=raw_mirna_weights,
-        ago2_loading_mode=loading_mode,
-    )
-    var_weights = dict(plan["variant_weights"])
-    acc_fracs = plan.get("target_accessible_fractions")
-    pert_members = list(plan.get("perturbed_members") or [plan["canonical"]])
-    fam_members = list(plan.get("family_members") or pert_members)
-    direction = str(plan.get("direction") or preset_obj.get("direction") or "up")
-
-    direct_fams = {fk for pm in pert_members for fk in A.target_families_for_mirna(conn, pm)}
-    direct_genes: set[str] = set()
-    if direct_fams:
-        placeholders = ",".join("?" for _ in direct_fams)
-        for (gs_d,) in conn.execute(
-            f"SELECT DISTINCT gene_symbol FROM target_prediction WHERE targetscan_family IN ({placeholders})",
-            tuple(direct_fams),
-        ):
-            direct_genes.add(str(gs_d))
-
     sim_b = A.simulate_expression_profile(
         conn,
         mirna_weights=var_weights,
         target_accessible_fractions=acc_fracs,
         is_baseline_state=False,
         baseline_subpop_calibration_by_gene=sim_a.get("baseline_subpop_calibration_by_gene"),
-        initial_f_free_by_guide=ff_a,
+        initial_f_free_by_guide=(initial_f_free_b or ff_a),
         **common_kw,
     )
+    ff_b = {
+        str(mk): float(vk.get("freeAgo2PerMrna", 0.0))
+        for mk, vk in (sim_b.get("per_guide_equilibrium") or {}).items()
+        if isinstance(vk, dict) and float(vk.get("freeAgo2PerMrna", 0.0)) > 0.0
+    }
     stage1_rows, _, _, _ = A.apply_correction_for_data_b(
         sim_b["expression_rows"],
         corr_r,
@@ -239,6 +266,79 @@ def _eval_counterfactual_corner_in_memory(
     )
     tf_mode_norm = str(tf_cascade_mode or "off").strip().lower()
     tf_eta = 0.0 if tf_mode_norm in {"off", "none", "disabled"} else (0.35 if tf_mode_norm == "chronic" else 0.12)
+    cf_a_state = sim_a.get("counterfactual_gene_state")
+    cf_b_state = sim_b.get("counterfactual_gene_state")
+    if tf_eta == 0.0 and (cf_a_state is not None or cf_b_state is not None):
+        # `[P0-5]` Zero-allocation in-memory channel evaluation when `tf_eta == 0.0` (eliminates 157,360 45-key row dicts across 8 cube vertices)
+        p_set = set(pert_members)
+        sib_set = set(fam_members) - p_set
+        cf_a_outer = cf_a_state or {}
+        cf_b_outer = cf_b_state or {}
+        bsub_outer = sim_a.get("baseline_subpop_calibration_by_gene") or {}
+        eval_cf_fn = A.evaluate_gene_counterfactual_channels
+        out_fast: dict[str, dict[str, float]] = {}
+        for r in stage1_rows:
+            gs = str(r.get("Gene_Symbol") or "").strip().upper()
+            if co_expressed_set is not None and gs not in co_expressed_set:
+                continue
+            tpm_a = float(r.get("dataA_tpm") or 0.0)
+            if not gs or tpm_a <= 0.0:
+                continue
+            raw_lfc = float(r["log2_fold_change"]) if isinstance(r.get("log2_fold_change"), (int, float)) else 0.0
+            v_count = max(0, int(r.get("virtual_count") or 0))
+            m_a = int(r.get("matched_molecules_dataA") or 0)
+            sat_pct = round(100.0 * m_a / v_count, 2) if v_count > 0 else 0.0
+            sa_v = max(1e-6, min(1.0, surv_a_map.get(gs, 1.0)))
+            is_dir = gs in direct_genes
+            if is_dir:
+                pert_lfc, sib_lfc, other_lfc, nonlin_lfc, _ = eval_cf_fn(
+                    cf_a_outer.get(gs),
+                    cf_b_outer.get(gs),
+                    raw_lfc,
+                    p_set,
+                    sib_set,
+                    baseline_subpop_calibration_gene=bsub_outer.get(gs),
+                    survival_formula=surv_formula,
+                    overlap_mode=overlap_mode,
+                    steric_gap_nt=gap_nt,
+                    close_site_mode=close_mode,
+                    return_recon_error=True,
+                    fast_point_only=True,
+                )
+                pert_ch = round(pert_lfc, 8)
+                sib_ch = round(sib_lfc, 8)
+                oth_ch = round(other_lfc, 8)
+                disp_ch = round(sib_lfc + other_lfc, 8)
+                nonlin_ch = round(nonlin_lfc, 8)
+            else:
+                pert_ch = 0.0
+                sib_ch = 0.0
+                oth_ch = round(raw_lfc, 8)
+                disp_ch = oth_ch
+                nonlin_ch = 0.0
+            y_cal, _hr_lfc, cal_chs = calibrate_gene_channels(
+                raw_lfc,
+                is_direct_target=is_dir,
+                baseline_occupancy=sat_pct / 100.0,
+                baseline_survival_a=sa_v,
+                correction_r_fallback=float(r.get("correction_R") or 1.0),
+                calibration_mode=amp_cal_mode,
+                perturbed_mirna_log2fc=pert_ch,
+                endogenous_displacement_log2fc=disp_ch,
+                sibling_family_log2fc=sib_ch,
+                other_mirnas_log2fc=oth_ch,
+                nonlinear_interaction_log2fc=nonlin_ch,
+                tf_cascade_log2fc=0.0,
+            )
+            d_ch = float(cal_chs["calibrated_perturbed_mirna_log2fc"])
+            c_ch = (
+                float(cal_chs["calibrated_sibling_family_log2fc"])
+                + float(cal_chs["calibrated_other_mirnas_log2fc"])
+                + float(cal_chs["calibrated_nonlinear_interaction_log2fc"])
+            )
+            out_fast[gs] = {"total": y_cal, "direct": d_ch, "competition": c_ch, "tpm": tpm_a}
+        return out_fast, ff_a, ff_b
+
     rows_b, _, _, _, _, _ = A.enrich_perturbation_rows_and_recommendations(
         db_path,
         stage1_rows,
@@ -265,10 +365,13 @@ def _eval_counterfactual_corner_in_memory(
         perturbed_members_set=set(pert_members),
         sibling_family_set=set(fam_members),
         conn=conn,
+        fast_point_only=True,
     )
     out: dict[str, dict[str, float]] = {}
     for r in rows_b:
         gs = str(r.get("Gene_Symbol") or "").strip().upper()
+        if co_expressed_set is not None and gs not in co_expressed_set:
+            continue
         tpm_a = float(r.get("dataA_tpm") or 0.0)
         if not gs or tpm_a <= 0.0:
             continue
@@ -299,7 +402,37 @@ def _eval_counterfactual_corner_in_memory(
             + float(cal_chs["calibrated_nonlinear_interaction_log2fc"])
         )
         out[gs] = {"total": y_cal, "direct": d_ch, "competition": c_ch, "tpm": tpm_a}
-    return out, ff_a
+    return out, ff_a, ff_b
+
+
+def _eval_cube_vertex_worker(spec: dict[str, Any]) -> tuple[tuple[bool, bool, bool], dict[str, dict[str, float]]]:
+    """Process-pool worker evaluating one `(b_m, b_t, b_r)` vertex of the `2^3` Shapley cube over read-only SQLite + shared mmap CSR (`P0-5`)."""
+    from mirage_core import engine_core as A
+
+    db_p = Path(spec["db_path"])
+    with A._open_pinned_reference_snapshot(db_p) as (conn, _pb, _ph):
+        precomp = A.build_mrna_profile_from_weights(
+            spec["baseline_rna"], int(spec["max_mrna"]), seed=1, include_molecule_stream=False
+        )
+        c_out, _, _ = _eval_counterfactual_corner_in_memory(
+            conn,
+            db_p,
+            profile_id=int(spec["profile_id"]),
+            raw_mirna_weights=spec["raw_mirna_weights"],
+            cal_mirna_weights=spec["cal_mirna_weights"],
+            baseline_rna=spec["baseline_rna"],
+            precomp_mrna=precomp,
+            stoichiometry_ratio=float(spec["stoichiometry_ratio"]),
+            perturbed_mirna=str(spec["perturbed_mirna"]),
+            effect=str(spec["effect"]),
+            tissue=str(spec["tissue"]),
+            preset_opts=spec["preset_opts"],
+            tf_cascade_mode=str(spec["tf_cascade_mode"]),
+            precomputed_plan=spec["precomputed_plan"],
+            precomputed_direct_genes=set(spec["precomputed_direct_genes"]),
+            co_expressed_set=set(spec["co_expressed_set"]),
+        )
+    return tuple(spec["ck"]), c_out  # type: ignore[return-value]
 
 
 def compare_cell_states(
@@ -387,10 +520,11 @@ def compare_cell_states(
     loading_mode_p = str(p_opts.get("ago2LoadingMode") or "calibrated")
     cube_cache: dict[tuple[bool, bool, bool], dict[str, dict[str, float]]] = {}
     cube_ff_cache: dict[tuple[bool, bool, bool], dict[str, float]] = {}
+    cube_ff_b_cache: dict[tuple[bool, bool, bool], dict[str, float]] = {}
     corners: dict[int, dict[str, dict[str, float]]] = {}
+    co_expressed_set = set(co_expressed)
 
-    with contextlib.closing(open_readonly_sqlite(db_p)) as conn:
-        A._get_db_binding_site_bundle(conn)
+    with A._open_pinned_reference_snapshot(db_p) as (conn, _pinned_bundle, _pinned_hash):
         pid_a = _resolve_profile_id_fast(conn, eff_tis_a, eff_cond_a)
         pid_b = _resolve_profile_id_fast(conn, eff_tis_b, eff_cond_b)
         raw_mir_a, cal_mir_a = _normalize_mirna_input_in_memory(conn, mirna_state_a, loading_mode_p)
@@ -401,39 +535,138 @@ def compare_cell_states(
         same_m = raw_mir_a == raw_mir_b and cal_mir_a == cal_mir_b
         same_t = norm_rna_a == norm_rna_b and eff_tis_a == eff_tis_b and eff_cond_a == eff_cond_b
         same_r = abs(rho_a - rho_b) <= 1e-12
+
+        # `[P0-5]` Hoist perturbation plan & direct-target SQL query outside the 8-vertex cube loop (1x instead of 8x!)
+        preset_obj_sh = A.PERTURBATION_PRESETS[effect]
+        plan_a_sh = A.resolve_perturbation_plan_and_weights(
+            conn,
+            raw_mirna=perturbed_mirna,
+            preset=preset_obj_sh,
+            perturb_family=False,
+            raw_locus_id=None,
+            parsed_locus_share=None,
+            base_weights=cal_mir_a,
+            raw_base_weights=raw_mir_a,
+            ago2_loading_mode=loading_mode_p,
+        )
+        plan_b_sh = (
+            plan_a_sh
+            if same_m
+            else A.resolve_perturbation_plan_and_weights(
+                conn,
+                raw_mirna=perturbed_mirna,
+                preset=preset_obj_sh,
+                perturb_family=False,
+                raw_locus_id=None,
+                parsed_locus_share=None,
+                base_weights=cal_mir_b,
+                raw_base_weights=raw_mir_b,
+                ago2_loading_mode=loading_mode_p,
+            )
+        )
+        pert_members_sh = list(plan_a_sh.get("perturbed_members") or [plan_a_sh["canonical"]])
+        direct_fams_sh = {fk for pm in pert_members_sh for fk in A.target_families_for_mirna(conn, pm)}
+        direct_genes_sh: set[str] = set()
+        if direct_fams_sh:
+            ph_sh = ",".join("?" for _ in direct_fams_sh)
+            for (gs_sh,) in conn.execute(
+                f"SELECT DISTINCT gene_symbol FROM target_prediction WHERE targetscan_family IN ({ph_sh})",
+                tuple(direct_fams_sh),
+            ):
+                direct_genes_sh.add(str(gs_sh))
+
+        distinct_cks: list[tuple[bool, bool, bool]] = []
         for mask in range(8):
             b_m = bool(mask & 1) and not same_m
             b_t = bool(mask & 2) and not same_t
             b_r = bool(mask & 4) and not same_r
             ck = (b_m, b_t, b_r)
-            if ck not in cube_cache:
-                # Homotopy warm-start along adjacent cube edges (`P2-4`)
-                warm_ff_ck = (
-                    cube_ff_cache.get((b_m, b_t, False))
-                    or cube_ff_cache.get((b_m, False, b_r))
-                    or cube_ff_cache.get((False, b_t, b_r))
-                    or cube_ff_cache.get((False, False, False))
-                )
-                c_out, c_ff = _eval_counterfactual_corner_in_memory(
-                    conn,
-                    db_p,
-                    profile_id=(pid_b if b_t else pid_a),
-                    raw_mirna_weights=(raw_mir_b if b_m else raw_mir_a),
-                    cal_mirna_weights=(cal_mir_b if b_m else cal_mir_a),
-                    baseline_rna=(norm_rna_b if b_t else norm_rna_a),
-                    precomp_mrna=(precomp_b if b_t else precomp_a),
-                    stoichiometry_ratio=(rho_b if b_r else rho_a),
-                    perturbed_mirna=perturbed_mirna,
-                    effect=effect,
-                    tissue=(eff_tis_b if b_t else eff_tis_a),
-                    preset_opts=p_opts,
-                    tf_cascade_mode=tf_cascade_mode,
-                    initial_f_free_a=warm_ff_ck,
-                )
-                cube_cache[ck] = c_out
-                if c_ff:
-                    cube_ff_cache[ck] = c_ff
-            corners[mask] = cube_cache[ck]
+            if ck not in distinct_cks:
+                distinct_cks.append(ck)
+
+        use_parallel_cube = bool(
+            len(distinct_cks) >= 4
+            and len(co_expressed_set) >= 1000
+            and not mp.current_process().daemon
+            and (os.cpu_count() or 1) >= 2
+        )
+        if use_parallel_cube:
+            n_w = min(len(distinct_cks), min(8, max(2, os.cpu_count() or 4)))
+            worker_specs = [
+                {
+                    "ck": ck,
+                    "db_path": str(db_p),
+                    "max_mrna": max_mrna_p,
+                    "profile_id": (pid_b if ck[1] else pid_a),
+                    "raw_mirna_weights": (raw_mir_b if ck[0] else raw_mir_a),
+                    "cal_mirna_weights": (cal_mir_b if ck[0] else cal_mir_a),
+                    "baseline_rna": (norm_rna_b if ck[1] else norm_rna_a),
+                    "stoichiometry_ratio": (rho_b if ck[2] else rho_a),
+                    "perturbed_mirna": perturbed_mirna,
+                    "effect": effect,
+                    "tissue": (eff_tis_b if ck[1] else eff_tis_a),
+                    "preset_opts": p_opts,
+                    "tf_cascade_mode": tf_cascade_mode,
+                    "precomputed_plan": (plan_b_sh if ck[0] else plan_a_sh),
+                    "precomputed_direct_genes": sorted(direct_genes_sh),
+                    "co_expressed_set": co_expressed,
+                }
+                for ck in distinct_cks
+            ]
+            with ProcessPoolExecutor(max_workers=n_w, mp_context=mp.get_context("spawn")) as pool:
+                for ck_done, c_out_done in pool.map(_eval_cube_vertex_worker, worker_specs):
+                    cube_cache[ck_done] = c_out_done
+            for mask in range(8):
+                b_m = bool(mask & 1) and not same_m
+                b_t = bool(mask & 2) and not same_t
+                b_r = bool(mask & 4) and not same_r
+                corners[mask] = cube_cache[(b_m, b_t, b_r)]
+        else:
+            for mask in range(8):
+                b_m = bool(mask & 1) and not same_m
+                b_t = bool(mask & 2) and not same_t
+                b_r = bool(mask & 4) and not same_r
+                ck = (b_m, b_t, b_r)
+                if ck not in cube_cache:
+                    # Dual homotopy warm-start along adjacent cube edges (`P0-5`)
+                    warm_ff_ck = (
+                        cube_ff_cache.get((b_m, b_t, False))
+                        or cube_ff_cache.get((b_m, False, b_r))
+                        or cube_ff_cache.get((False, b_t, b_r))
+                        or cube_ff_cache.get((False, False, False))
+                    )
+                    warm_ff_b_ck = (
+                        cube_ff_b_cache.get((b_m, b_t, False))
+                        or cube_ff_b_cache.get((b_m, False, b_r))
+                        or cube_ff_b_cache.get((False, b_t, b_r))
+                        or cube_ff_b_cache.get((False, False, False))
+                    )
+                    c_out, c_ff, c_ff_b = _eval_counterfactual_corner_in_memory(
+                        conn,
+                        db_p,
+                        profile_id=(pid_b if b_t else pid_a),
+                        raw_mirna_weights=(raw_mir_b if b_m else raw_mir_a),
+                        cal_mirna_weights=(cal_mir_b if b_m else cal_mir_a),
+                        baseline_rna=(norm_rna_b if b_t else norm_rna_a),
+                        precomp_mrna=(precomp_b if b_t else precomp_a),
+                        stoichiometry_ratio=(rho_b if b_r else rho_a),
+                        perturbed_mirna=perturbed_mirna,
+                        effect=effect,
+                        tissue=(eff_tis_b if b_t else eff_tis_a),
+                        preset_opts=p_opts,
+                        tf_cascade_mode=tf_cascade_mode,
+                        initial_f_free_a=warm_ff_ck,
+                        initial_f_free_b=warm_ff_b_ck,
+                        precomputed_plan=(plan_b_sh if b_m else plan_a_sh),
+                        precomputed_direct_genes=direct_genes_sh,
+                        co_expressed_set=co_expressed_set,
+                    )
+                    cube_cache[ck] = c_out
+                    if c_ff:
+                        cube_ff_cache[ck] = c_ff
+                    if c_ff_b:
+                        cube_ff_b_cache[ck] = c_ff_b
+                corners[mask] = cube_cache[ck]
 
     # Exact 3-player Shapley weights: `|S|!(2 - |S|)! / 6`: `|S|=0 -> 1/3`, `|S|=1 -> 1/6`, `|S|=2 -> 1/3`
     def _shapley_3(vals8: list[float]) -> tuple[float, float, float, float, float, float]:

@@ -137,6 +137,7 @@ class TestV1250Comprehensive(unittest.TestCase):
 
     def test_g05_g07_deterministic_wheel_tail_pth_shim_and_readonly_site_packages(self) -> None:
         import _mirage_build_backend as backend
+        from mirage_core import MODEL_VERSION
 
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
@@ -150,7 +151,7 @@ class TestV1250Comprehensive(unittest.TestCase):
                 sn1 = backend.build_sdist(str(sdir1))
                 sn2 = backend.build_sdist(str(sdir2))
             self.assertEqual(wn1, wn2)
-            self.assertIn("1.25.1", wn1)
+            self.assertIn(MODEL_VERSION, wn1)
             sha_w1 = hashlib.sha256((wdir1 / wn1).read_bytes()).hexdigest()
             sha_w2 = hashlib.sha256((wdir2 / wn2).read_bytes()).hexdigest()
             self.assertEqual(sha_w1, sha_w2, "Wheel builds under SOURCE_DATE_EPOCH must be bit-for-bit identical")
@@ -207,8 +208,8 @@ class TestV1250Comprehensive(unittest.TestCase):
                     f"site.addsitedir({str(site_pkg)!r})\n"
                     "from server import analysis, app\n"
                     "from mirage_core import MirageEngine, MODEL_VERSION\n"
-                    "assert MODEL_VERSION == '1.25.1'\n"
-                    "assert analysis.MODEL_VERSION == '1.25.1'\n"
+                    f"assert MODEL_VERSION == {MODEL_VERSION!r}\n"
+                    f"assert analysis.MODEL_VERSION == {MODEL_VERSION!r}\n"
                     "assert 'site-packages' not in str(app.DEFAULT_RESULTS_DIR)\n"
                     f"with MirageEngine({str(demo_db)!r}, results_root={str(work_cwd / 'res')!r}) as eng:\n"
                     "    out = eng.predict_perturbation(\n"
@@ -267,19 +268,21 @@ class TestV1250Comprehensive(unittest.TestCase):
         )
         from mirage_core.presets import DEFAULT_CANONICAL_PRESET_ID, PRESET_REGISTRY
 
-        self.assertEqual(SIDECAR_FILENAME, "mirage_biophysical_atlas_v1_25_1.npz")
-        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_1")
+        self.assertEqual(SIDECAR_FILENAME, "mirage_biophysical_atlas_v1_25_2.npz")
+        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_2")
+        self.assertEqual(PRESET_REGISTRY["paper_benchmark_v1_25_2"]["stericExclusionGapNt"], 7)
         self.assertEqual(PRESET_REGISTRY["paper_benchmark_v1_25_1"]["stericExclusionGapNt"], 7)
         self.assertEqual(PRESET_REGISTRY["paper_benchmark_v1_25_0"]["stericExclusionGapNt"], 7)
+        self.assertIn("paper_benchmark_v1_25_2_lineage_stoich", PRESET_REGISTRY)
         self.assertIn("paper_benchmark_v1_25_1_lineage_stoich", PRESET_REGISTRY)
         self.assertIn("paper_benchmark_v1_25_0_lineage_stoich", PRESET_REGISTRY)
 
         sc_dir = REPO_ROOT / "data" / "sidecars"
         npz_files = [p.name for p in sc_dir.glob("*.npz")]
-        self.assertEqual(npz_files, ["mirage_biophysical_atlas_v1_25_1.npz"])
+        self.assertEqual(npz_files, [SIDECAR_FILENAME])
         self.assertLess((sc_dir / SIDECAR_FILENAME).stat().st_size, 250_000)
 
-        prov = json.loads((sc_dir / "mirage_biophysical_atlas_v1_25_1.manifest.json").read_text(encoding="utf-8"))
+        prov = json.loads((sc_dir / SIDECAR_FILENAME.replace(".npz", ".manifest.json")).read_text(encoding="utf-8"))
         s3_fit = prov["siteTypeBivariateKdAndUtrOrthogonalization"]
         self.assertEqual(s3_fit["perturbationRnaSeqLabelsUsed"], 0)
         self.assertLess(abs(float(s3_fit["pooledSpearmanEfficacyVsLnUtr"])), 0.02)
@@ -430,7 +433,7 @@ class TestV1250Comprehensive(unittest.TestCase):
                 self.assertIn("<svg", diff_out.get("shapleySvg", ""))
 
     def test_g06_g17_g24_protocol_card_idt_ext03_kit_and_cli_commands(self) -> None:
-        from mirage_core import build_wetlab_protocol_card
+        from mirage_core import MODEL_VERSION, build_wetlab_protocol_card
         from mirage_core.cli import main as cli_main
         from mirage_core.ext03_trial import (
             build_ext03_wetlab_execution_kit,
@@ -510,7 +513,7 @@ class TestV1250Comprehensive(unittest.TestCase):
                 rc_doc = cli_main(["doctor", "--db", str(db), "--json"])
             self.assertEqual(rc_doc, 0)
             doc_json = json.loads(buf_doc.getvalue())
-            self.assertEqual(doc_json["modelVersion"], "1.25.1")
+            self.assertEqual(doc_json["modelVersion"], MODEL_VERSION)
 
             buf_demo = io.StringIO()
             with contextlib.redirect_stdout(buf_demo):
@@ -520,7 +523,7 @@ class TestV1250Comprehensive(unittest.TestCase):
 
     def test_g23_github_mathjax_safety_across_markdown_docs(self) -> None:
         inline_math_re = re.compile(r"(?<!\$)\$(?!\$)([^\$\n]+?)(?<!\$)\$(?!\$)")
-        for fn in ("README.md", "METHOD_DESIGN.md", "RELEASE_NOTES_v1_16_0_to_v1_25_0.md"):
+        for fn in ("README.md", "METHOD_DESIGN.md", "RELEASE_NOTES.md"):
             p = REPO_ROOT / fn
             self.assertTrue(p.is_file(), f"Missing {fn}")
             txt = p.read_text(encoding="utf-8")

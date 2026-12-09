@@ -2,10 +2,15 @@ import csv
 import itertools
 import math
 import sqlite3
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 from scripts import benchmark_rank_contrast as rank
 from scripts import prepare_geo_hek293t as coverage

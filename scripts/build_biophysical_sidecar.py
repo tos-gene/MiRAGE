@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the immutable-DB biophysical & regulatory sidecar `.npz` (`mirage_biophysical_atlas_v1_25_1.npz`).
+"""Build the immutable-DB biophysical & regulatory sidecar `.npz` (`mirage_biophysical_atlas_v1_25_2.npz`).
 
 Reads `data/reference.sqlite` strictly in read-only mode (`?mode=ro`, `PRAGMA query_only = ON`) without modifying
 a single byte of the SQLite database, and compiles:
@@ -44,6 +44,8 @@ from mirage_core.atlas_sidecar import (  # noqa: E402
     resolve_tf_edge_provenance,
 )
 from mirage_core.biophysics import (  # noqa: E402
+    S3_BOUNDARY_DISTANCE_DECAY_EXPONENT,
+    S3_BOUNDARY_DISTANCE_REFERENCE_NT,
     S3_PHYSICAL_UTR_DECAY_EXPONENT,
     S3_PHYSICAL_UTR_REFERENCE_NT,
     _spearman_corr_1d,
@@ -160,9 +162,9 @@ def build_sidecar(
                 st_pts_1d.setdefault(st_k, []).append((float(cs_v), float(lkd_v)))
 
         # 3b) Joint bivariate unsupervised OLS (`context_score ~ 1 + predicted_ln_kd + ln(L_UTR_true)`)
-        #     across all 225,953 guide-specific sites in `target_guide_binding_site` (`G-09`, zero RNA-seq labels!)
+        #     + physical boundary-distance `d_bound = min(utr_start, max(1, L_UTR_true - utr_end))` (`P1-1`, zero RNA-seq labels!)
         tgbs_rows = conn.execute(
-            "SELECT gene_symbol, site_type, context_score, predicted_ln_kd, utr_end "
+            "SELECT gene_symbol, site_type, context_score, predicted_ln_kd, utr_start, utr_end "
             "FROM target_guide_binding_site WHERE context_score IS NOT NULL AND predicted_ln_kd IS NOT NULL"
         ).fetchall()
 
@@ -206,14 +208,16 @@ def build_sidecar(
         st_mean_cs.append(float(cs_c.mean()))
         st_mean_lkd.append(float(lkd_c.mean()))
 
-    st_pts_biv: dict[str, list[tuple[float, float, float]]] = {}
-    for g_raw, st_raw, cs_v, lkd_v, ue_v in tgbs_rows:
+    st_pts_biv: dict[str, list[tuple[float, float, float, float]]] = {}
+    for g_raw, st_raw, cs_v, lkd_v, us_v, ue_v in tgbs_rows:
         sk = str(st_raw or "").split(";", 1)[0].strip().lower()
         if not sk:
             continue
         gu = str(g_raw or "").strip().upper()
         u_true = max(true_utr_by_gene.get(gu, 1280), int(ue_v or 0), 50)
-        st_pts_biv.setdefault(sk, []).append((float(cs_v), float(lkd_v), math.log(float(u_true))))
+        us_i, ue_i = int(us_v or 0), int(ue_v or 0)
+        d_bnd = max(35.0, float(min(max(1, us_i), max(1, u_true - ue_i)) if (us_i > 0 and ue_i > 0) else 0.25 * u_true))
+        st_pts_biv.setdefault(sk, []).append((float(cs_v), float(lkd_v), math.log(float(u_true)), d_bnd))
 
     biv_names = sorted(st_pts_biv)
     biv_b0: list[float] = []
@@ -224,15 +228,26 @@ def build_sidecar(
     guide_1d_icp: list[float] = []
     guide_1d_slp: list[float] = []
     guide_1d_mean_lkd: list[float] = []
+    bnd_s3_b0: list[float] = []
+    bnd_s3_bkd: list[float] = []
+    bnd_s3_blu: list[float] = []
+    bnd_s3_bdb: list[float] = []
+    bnd_s3_mllu: list[float] = []
+    bnd_s3_mldb: list[float] = []
+    bnd_s3_slp: list[float] = []
+    bnd_s3_mkd: list[float] = []
+    bnd_s3_nmult: list[float] = []
     biv_diagnostics: dict[str, dict[str, object]] = {}
     pooled_effs: list[float] = []
     pooled_v1251_effs: list[float] = []
+    pooled_v1252_effs: list[float] = []
+    pooled_lndbounds: list[float] = []
     pooled_lnutrs: list[float] = []
     pooled_lnkds: list[float] = []
 
     for sk in biv_names:
         arr_b = np.asarray(st_pts_biv[sk], dtype=np.float64)
-        y_cs, x_kd, x_lu = arr_b[:, 0], arr_b[:, 1], arr_b[:, 2]
+        y_cs, x_kd, x_lu, x_db = arr_b[:, 0], arr_b[:, 1], arr_b[:, 2], arr_b[:, 3]
         if len(arr_b) >= 8 and float(np.std(x_kd)) > 1e-9 and float(np.std(x_lu)) > 1e-9:
             X1 = np.column_stack([np.ones_like(x_kd), x_kd])
             beta1, *_ = np.linalg.lstsq(X1, y_cs, rcond=None)
@@ -261,10 +276,41 @@ def build_sidecar(
         phi_1d = np.clip(0.55 + 0.95 * np.clip(exp_cs_1d - y_cs, -0.22, 0.45), 0.24, 1.35)
         psi_dist = np.clip((S3_PHYSICAL_UTR_REFERENCE_NT / np.maximum(200.0, np.exp(x_lu))) ** S3_PHYSICAL_UTR_DECAY_EXPONENT, 0.85, 1.15)
         eff_v1251_arr = np.clip(phi_1d * psi_dist, 0.18, 1.35)
+        x_ldb = np.log(np.maximum(35.0, x_db))
+        m_lu = float(x_lu.mean())
+        m_ldb = float(x_ldb.mean())
+        if len(arr_b) >= 10 and float(np.std(x_kd)) > 1e-9 and float(np.std(x_ldb)) > 1e-9:
+            X3 = np.column_stack([np.ones_like(x_kd), x_kd, x_lu, x_ldb])
+            beta3, *_ = np.linalg.lstsq(X3, y_cs, rcond=None)
+            b3_0, b3_kd, b3_lu, b3_db = float(beta3[0]), float(beta3[1]), float(beta3[2]), float(beta3[3])
+        else:
+            b3_0, b3_kd, b3_lu, b3_db = b0_v, b1_v, b2_v, 0.0
+        eps_loc = (b3_0 + b3_kd * x_kd + b3_lu * x_lu + b3_db * x_ldb) - y_cs
+        phys_decay = -0.5 * b3_lu * (x_lu - m_lu) - (0.5 * b3_lu + b3_db) * (x_ldb - m_ldb)
+        raw_bnd_e = np.clip(0.55 + 0.95 * np.clip(eps_loc + phys_decay, -0.22, 0.45), 0.18, 1.35)
+        if len(arr_b) >= 8 and float(np.std(x_kd)) > 1e-9:
+            slp_b3, _ = np.polyfit(x_kd, raw_bnd_e, 1)
+        else:
+            slp_b3 = 0.0
+        mkd_b3 = float(x_kd.mean())
+        orth_b3 = np.clip(raw_bnd_e - float(slp_b3) * (x_kd - mkd_b3), 0.18, 1.35)
+        nmult_b3 = 0.55 / max(1e-9, float(orth_b3.mean()))
+        eff_v1252_arr = np.clip(orth_b3 * nmult_b3, 0.18, 1.35)
+        bnd_s3_b0.append(b3_0)
+        bnd_s3_bkd.append(b3_kd)
+        bnd_s3_blu.append(b3_lu)
+        bnd_s3_bdb.append(b3_db)
+        bnd_s3_mllu.append(m_lu)
+        bnd_s3_mldb.append(m_ldb)
+        bnd_s3_slp.append(float(slp_b3))
+        bnd_s3_mkd.append(mkd_b3)
+        bnd_s3_nmult.append(float(nmult_b3))
         sp_lu = _spearman_corr_1d(eff_arr.tolist(), x_lu.tolist())
         sp_kd = _spearman_corr_1d(eff_arr.tolist(), x_kd.tolist())
         pooled_effs.extend(eff_arr.tolist())
         pooled_v1251_effs.extend(eff_v1251_arr.tolist())
+        pooled_v1252_effs.extend(eff_v1252_arr.tolist())
+        pooled_lndbounds.extend(np.log(x_db).tolist())
         pooled_lnutrs.extend(x_lu.tolist())
         pooled_lnkds.extend(x_kd.tolist())
         biv_diagnostics[sk] = {
@@ -392,7 +438,7 @@ def build_sidecar(
     rip_vals_sorted = [float(CURATED_HELA_AGO2_RIP_LOG2_ENRICHMENT[g]) for g in rip_genes_sorted]
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    for stale_f in out_dir.glob("mirage_biophysical_atlas_v1_25_0.*"):
+    for stale_f in out_dir.glob("mirage_biophysical_atlas_v1_25_[01].*"):
         stale_f.unlink(missing_ok=True)
     npz_path = out_dir / SIDECAR_FILENAME
     np.savez_compressed(
@@ -415,6 +461,16 @@ def build_sidecar(
         site_type_orth_biv_b2_lnutr=np.asarray(biv_b2, dtype=np.float64),
         site_type_orth_biv_mean_lkd=np.asarray(biv_mean_lkd, dtype=np.float64),
         site_type_orth_biv_mean_lnutr=np.asarray(biv_mean_lnutr, dtype=np.float64),
+        site_type_boundary_s3_names=np.asarray(biv_names, dtype="<U16"),
+        site_type_boundary_s3_b0=np.asarray(bnd_s3_b0, dtype=np.float64),
+        site_type_boundary_s3_bkd=np.asarray(bnd_s3_bkd, dtype=np.float64),
+        site_type_boundary_s3_blu=np.asarray(bnd_s3_blu, dtype=np.float64),
+        site_type_boundary_s3_bdb=np.asarray(bnd_s3_bdb, dtype=np.float64),
+        site_type_boundary_s3_mean_lnlu=np.asarray(bnd_s3_mllu, dtype=np.float64),
+        site_type_boundary_s3_mean_lndb=np.asarray(bnd_s3_mldb, dtype=np.float64),
+        site_type_boundary_s3_slp=np.asarray(bnd_s3_slp, dtype=np.float64),
+        site_type_boundary_s3_mean_lkd=np.asarray(bnd_s3_mkd, dtype=np.float64),
+        site_type_boundary_s3_norm_mult=np.asarray(bnd_s3_nmult, dtype=np.float64),
         gene_symbols=np.asarray(genes_sorted, dtype="<U32"),
         gene_basal_halflife_hours=np.asarray(halflives, dtype=np.float32),
         gene_halflife_sd_hours=np.asarray(hl_sds, dtype=np.float32),
@@ -468,6 +524,16 @@ def build_sidecar(
                 "meanPredictedLnKd": round(st_mean_lkd[i], 6),
             }
             for i in range(len(st_names))
+        },
+        "siteTypeBoundaryDistanceS3V1252": {
+            "referenceBoundaryDistanceNt": S3_BOUNDARY_DISTANCE_REFERENCE_NT,
+            "boundaryDistanceDecayExponent": S3_BOUNDARY_DISTANCE_DECAY_EXPONENT,
+            "pooledGuideSiteCount": len(pooled_v1252_effs),
+            "pooledSpearmanEfficacyVsLnKd": round(_spearman_corr_1d(pooled_v1252_effs, pooled_lnkds), 6) if pooled_v1252_effs else 0.0,
+            "pooledSpearmanEfficacyVsLnBoundaryDist": round(_spearman_corr_1d(pooled_v1252_effs, pooled_lndbounds), 6) if pooled_v1252_effs else 0.0,
+            "pooledSpearmanEfficacyVsLnUtr": round(_spearman_corr_1d(pooled_v1252_effs, pooled_lnutrs), 6) if pooled_v1252_effs else 0.0,
+            "pooledMeanEfficacy": round(float(np.mean(pooled_v1252_effs)), 6) if pooled_v1252_effs else 0.55,
+            "perturbationRnaSeqLabelsUsed": 0,
         },
         "siteTypeKdOrthogonalWithPhysicalUtrDecayV1251": {
             "referenceUtrLengthNt": S3_PHYSICAL_UTR_REFERENCE_NT,

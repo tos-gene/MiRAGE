@@ -1,10 +1,10 @@
 include README.md LICENSE CHANGELOG.md CITATION.cff pyproject.toml requirements.txt _mirage_build_backend.py
 include METHOD_DESIGN.md PUBLICATION_GUIDE_JA.md THIRD_PARTY_DATA.md DEPLOYMENT_LEGAL_CHECKLIST.md SERVER_CONFIG.md
-include REVISION_ARCHIVE_*.md RELEASE_NOTES_*.md
+include REVISION_ARCHIVE.md RELEASE_NOTES.md
 graft public
 graft sql
 graft tests
-include data/sidecars/mirage_biophysical_atlas_v1_25_0.npz data/sidecars/mirage_biophysical_atlas_v1_25_0.manifest.json
+include data/sidecars/mirage_biophysical_atlas_v1_25_2.npz data/sidecars/mirage_biophysical_atlas_v1_25_2.manifest.json
 include data/tissues.tsv data/demo_mirna_input.csv data/README.md
 prune data/downloads
 prune data/results

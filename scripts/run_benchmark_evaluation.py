@@ -7527,7 +7527,8 @@ def evaluate_external_mock_validation_manifest(
                         ext_ablation_scores[cm_n] = {k_m: ev_cm.get(k_m) for k_m in keep_ext_keys}
                     if bool(ab_out["recordCanonicalOccupancy"]) or stag_e == "s_l6_l7":
                         ev_v124_cal = (
-                            m_scores_e.get("continuous_langmuir_v1_25_1")
+                            m_scores_e.get("continuous_langmuir_v1_25_2")
+                            or m_scores_e.get("continuous_langmuir_v1_25_1")
                             or m_scores_e.get("continuous_langmuir_v1_25_0")
                             or m_scores_e.get("continuous_langmuir_v1_24_1")
                             or m_scores_e.get("continuous_langmuir_v1_24_0")
@@ -7540,6 +7541,7 @@ def evaluate_external_mock_validation_manifest(
                         m_scores_e["continuous_langmuir_v1_24_1_raw"] = ev_v124_raw
                         m_scores_e["continuous_langmuir_v1_25_0_raw"] = ev_v124_raw
                         m_scores_e["continuous_langmuir_v1_25_1_raw"] = ev_v124_raw
+                        m_scores_e["continuous_langmuir_v1_25_2_raw"] = ev_v124_raw
                         for sens_d in (paper_preset_v1235_sensitivity, paper_preset_v1240_sensitivity):
                             sens_d["effectiveModelConfigHash"] = ab_out.get("effectiveModelConfigHash")
                             sens_d["nestedCvCalibratedMetrics"] = {k_m: ev_v124_cal.get(k_m) for k_m in keep_ext_keys}
@@ -7649,7 +7651,8 @@ def evaluate_external_mock_validation_manifest(
                     ext_ablation_scores[cm_n] = {k_m: ev_cm.get(k_m) for k_m in keep_ext_keys}
                 if bool(spec_e.get("recordCanonicalOccupancy")) or stag_e == "s_l6_l7":
                     ev_v124_cal = (
-                        m_scores_e.get("continuous_langmuir_v1_25_1")
+                        m_scores_e.get("continuous_langmuir_v1_25_2")
+                        or m_scores_e.get("continuous_langmuir_v1_25_1")
                         or m_scores_e.get("continuous_langmuir_v1_25_0")
                         or m_scores_e.get("continuous_langmuir_v1_24_1")
                         or m_scores_e.get("continuous_langmuir_v1_24_0")
@@ -7662,6 +7665,7 @@ def evaluate_external_mock_validation_manifest(
                     m_scores_e["continuous_langmuir_v1_24_1_raw"] = ev_v124_raw
                     m_scores_e["continuous_langmuir_v1_25_0_raw"] = ev_v124_raw
                     m_scores_e["continuous_langmuir_v1_25_1_raw"] = ev_v124_raw
+                    m_scores_e["continuous_langmuir_v1_25_2_raw"] = ev_v124_raw
                     for sens_d in (paper_preset_v1235_sensitivity, paper_preset_v1240_sensitivity):
                         sens_d["effectiveModelConfigHash"] = st_ab_e.get("effectiveModelConfigHash")
                         sens_d["nestedCvCalibratedMetrics"] = {k_m: ev_v124_cal.get(k_m) for k_m in keep_ext_keys}
@@ -9158,6 +9162,8 @@ def _make_state_v14(
     collect_adopted_site_details: bool = False,
     cached_db_hash: str | None = None,
     persist_disk: bool = True,
+    precomputed_mrna_profile_and_ranks: tuple[dict[str, dict[str, Any]], dict[str, int]] | None = None,
+    initial_f_free_by_guide: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     if matching_mode in {
         "continuous_langmuir",
@@ -9270,6 +9276,9 @@ def _make_state_v14(
         collect_adopted_site_details=collect_adopted_site_details,
         include_match_rows=False,
         skip_isoform_bounds_and_alloc=(not persist_disk),
+        skip_per_mirna_gene_maps=(not persist_disk),
+        precomputed_mrna_profile_and_ranks=precomputed_mrna_profile_and_ranks,
+        initial_f_free_by_guide=initial_f_free_by_guide,
     )
     snap_a_mem = sim_a.pop("_coupled_solver_snapshot", None)
     resolved_db_hash = cached_db_hash or compute_reference_db_content_hash(db_path)

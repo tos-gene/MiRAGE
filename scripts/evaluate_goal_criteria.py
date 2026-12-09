@@ -1233,7 +1233,18 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
                 with (r10 / b10["jobId"] / Path(p10["files"]["dataB"]).name).open("r", encoding="utf-8") as fh:
                     rows10 = list(csv.DictReader(fh))
                 enclosure_ok_all = len(rows10) >= 30 and all(
-                    float(r["isoform_outer_min_log2fc"]) - 1e-7 <= float(r["log2_fold_change"]) <= float(r["isoform_outer_max_log2fc"]) + 1e-7
+                    (
+                        float(r["isoform_outer_min_log2fc"]) - 1e-7
+                        <= float(r["log2_fold_change"])
+                        <= float(r["isoform_outer_max_log2fc"]) + 1e-7
+                    )
+                    if r["isoform_outer_min_log2fc"] != ""
+                    else (
+                        r.get("utr_only_enclosure_certified") == "False"
+                        and float(r["isoform_min_log2fc"]) - 1e-7
+                        <= float(r["log2_fold_change"])
+                        <= float(r["isoform_max_log2fc"]) + 1e-7
+                    )
                     for r in rows10
                 )
                 iso_ok = iso10.get("status") == "completed" and len(iso10.get("panelGeneComparison") or []) >= 1
@@ -2610,7 +2621,7 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
             csp_clean = ('style=' not in idx_txt) and ('.style.' not in js_txt) and ('setAttribute("style"' not in js_txt) and ("setAttribute('style'" not in js_txt)
             _rec(
                 "R28-04_async_jobtype_routing_strict_csp_cleanliness_and_v1_23_2_sync",
-                ep_ok and csp_clean and A.MODEL_VERSION == "1.25.1" and A.ANALYSIS_STATE_SCHEMA_VERSION == 31,
+                ep_ok and csp_clean and A.MODEL_VERSION == "1.25.2" and A.ANALYSIS_STATE_SCHEMA_VERSION == 31,
                 {"async_endpoint_routing": ep_ok, "strict_csp_clean": csp_clean, "modelVersion": A.MODEL_VERSION, "schemaVersion": A.ANALYSIS_STATE_SCHEMA_VERSION},
             )
         except Exception as exc:
@@ -3303,16 +3314,17 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
                 {"serverAnalysisLines": an_lines32, "monkeypatchPropagated": mp_ok32},
             )
 
-            # R32-06: Canonical paper_benchmark_v1_25_1 preset, ABLATION_LADDER_V1_24, & Web UI Witness SVG / Sweet-Spot CSP
+            # R32-06: Canonical paper_benchmark_v1_25_2 preset, ABLATION_LADDER_V1_24, & Web UI Witness SVG / Sweet-Spot CSP
             js32 = (REPO_ROOT / "public" / "app.js").read_text(encoding="utf-8")
             idx32 = (REPO_ROOT / "public" / "index.html").read_text(encoding="utf-8")
             _rec(
                 "R32-06_v1_24_0_canonical_preset_ablation_ladder_and_witness_svg_ui",
                 bool(
-                    DEFAULT_CANONICAL_PRESET_ID == "paper_benchmark_v1_25_1"
+                    DEFAULT_CANONICAL_PRESET_ID == "paper_benchmark_v1_25_2"
                     and len(ABLATION_LADDER_V1_24) >= 10
                     and V1_24_0_CANONICAL_PRESET["stoichiometryMode"] == "fixed_canonical"
                     and V1_24_0_CANONICAL_PRESET["localAccessibilityMode"] == "off"
+                    and "paper_benchmark_v1_25_2" in idx32
                     and "paper_benchmark_v1_25_1" in idx32
                     and "paper_benchmark_v1_25_0" in idx32
                     and "paper_benchmark_v1_24_1" in idx32
@@ -3535,6 +3547,221 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
                 {
                     "mir1DebiasedAgo2Share": round(float(sh_tot34.get("hsa-miR-1-3p", 0.0)), 5),
                     "mir124DebiasedAgo2Share": round(float(sh_tot34.get("hsa-miR-124-3p.1", 0.0)), 5),
+                },
+            )
+
+            # R35-01..05: v1.25.2 Five Adversarial Remediation Gates (`P0`–`P3`)
+            from mirage_core.biophysics import CALIBRATED_INDIRECT_GAIN, calibrate_gene_channels
+            from mirage_core.equilibrium import _SparseCsrTfMatrix
+            from mirage_core.protocol_card import design_orthogonal_arm4_rescue_system
+            from mirage_core.sc_rewiring import compare_cell_states
+            from mirage_core.site_store_csr import CSR_STORE_FORMAT_VERSION
+
+            all_7mer_seeds35 = {
+                str(r[0])[1:8].upper().replace("U", "T")
+                for r in conn_ro.execute("SELECT sequence FROM mirna_catalog WHERE LENGTH(sequence) >= 8").fetchall()
+            }
+            guide_seq_by_mir35 = {
+                str(r[0]): str(r[1])
+                for r in conn_ro.execute("SELECT canonical_name, sequence FROM mirna_catalog WHERE LENGTH(sequence) >= 18").fetchall()
+            }
+            pe_checked35 = 0
+            pe_coll35 = 0
+            pe_miss_g35 = 0
+            pe_unflagged_t4_35 = 0
+            for g35, u_seq35 in sorted(atlas32.gene_utr_sequences.items()):
+                s_row35 = conn_ro.execute(
+                    "SELECT canonical_name, utr_start, utr_end, site_type FROM target_guide_binding_site "
+                    "WHERE gene_symbol = ? AND utr_start >= 1 AND utr_end <= ? ORDER BY utr_start ASC LIMIT 1",
+                    (g35, len(u_seq35)),
+                ).fetchone()
+                if s_row35 is None:
+                    continue
+                g_seq35 = guide_seq_by_mir35.get(str(s_row35[0]))
+                if not g_seq35:
+                    continue
+                us35, ue35, st35 = int(s_row35[1]), int(s_row35[2]), str(s_row35[3])
+                w_lo35 = max(0, us35 - 1 - 45)
+                w_hi35 = min(len(u_seq35), ue35 + 45)
+                orth35 = design_orthogonal_arm4_rescue_system(
+                    st35,
+                    g_seq35,
+                    endogenous_human_seeds=all_7mer_seeds35,
+                    flanking_utr_sequence=u_seq35[w_lo35:w_hi35],
+                )
+                ed35 = orth35.get("endogenousEditingConstructs") or {}
+                u6_sp35 = str(ed35.get("u6ReadySpacer5to3") or "")
+                ext_3p35 = str(ed35.get("pegRna3PrimeExtension5to3") or "")
+                pe_checked35 += 1
+                if bool(ed35.get("inSituMirnome7merCollision")):
+                    pe_coll35 += 1
+                if not (bool(ed35.get("u6Plus1GVerified")) and u6_sp35.startswith("G")):
+                    pe_miss_g35 += 1
+                if ("TTTT" not in u6_sp35 and "TTTT" not in ext_3p35) != bool(ed35.get("u6Pol3TtttFree")):
+                    pe_unflagged_t4_35 += 1
+            _rec(
+                "R35-01_v1_25_2_pegrna_zero_mirnome_7mer_collisions_and_u6_plus1g_pol3_safety",
+                bool(pe_checked35 >= 70 and pe_coll35 == 0 and pe_miss_g35 == 0 and pe_unflagged_t4_35 == 0),
+                {
+                    "ensembl3UtrConstructsVerified": pe_checked35,
+                    "inSituMirnome7merCollisions": pe_coll35,
+                    "missingU6Plus1G": pe_miss_g35,
+                    "unflaggedU6Pol3Tttt": pe_unflagged_t4_35,
+                },
+            )
+
+            _y35, hr_cal_ret35, chs35 = calibrate_gene_channels(
+                0.28,
+                is_direct_target=False,
+                baseline_occupancy=0.45,
+                baseline_survival_a=0.72,
+                correction_r_fallback=1.0 / 0.72,
+                calibration_mode="nested_cv_calibrated",
+                perturbed_mirna_log2fc=0.0,
+                endogenous_displacement_log2fc=0.28,
+                sibling_family_log2fc=0.0,
+                other_mirnas_log2fc=0.28,
+                nonlinear_interaction_log2fc=0.0,
+                tf_cascade_log2fc=0.0,
+            )
+            hr_raw35 = float(chs35["baseline_repression_headroom_raw_log2fc"])
+            hr_cal35 = float(chs35["calibrated_repression_headroom_log2fc"])
+            _ = hr_cal_ret35
+            ev_cal35 = float(chs35["calibrated_other_mirnas_log2fc"])
+            eta_cal35 = compute_fractional_derepression_eta(
+                competition_derepression_log2fc=ev_cal35,
+                baseline_repression_headroom_log2fc=hr_cal35,
+                regularization_knee_log2fc=0.15 * CALIBRATED_INDIRECT_GAIN,
+            )
+            eta_raw35 = compute_fractional_derepression_eta(
+                competition_derepression_log2fc=0.28,
+                baseline_repression_headroom_log2fc=hr_raw35,
+                regularization_knee_log2fc=0.15,
+            )
+            _rec(
+                "R35-02_v1_25_2_dimension_consistent_headroom_and_eta_hijack_scale_invariance",
+                bool(
+                    abs(hr_cal35 - CALIBRATED_INDIRECT_GAIN * hr_raw35) <= 1e-12
+                    and abs(eta_cal35 - eta_raw35) <= 1e-9
+                ),
+                {"etaCal": round(eta_cal35, 8), "etaRaw": round(eta_raw35, 8), "absDiff": abs(eta_cal35 - eta_raw35)},
+            )
+
+            s3_fit35 = s3_prov33["siteTypeBoundaryDistanceS3V1252"]
+            e35_prox = compute_orthogonal_post_binding_efficacy(
+                -0.45, "8mer", predicted_ln_kd=-4.5, utr_length_nt=5000.0, utr_start_1based=35, utr_end_1based=42
+            )
+            e35_mid = compute_orthogonal_post_binding_efficacy(
+                -0.45, "8mer", predicted_ln_kd=-4.5, utr_length_nt=5000.0, utr_start_1based=2400, utr_end_1based=2407
+            )
+            with tempfile.TemporaryDirectory() as td35_def:
+                s1_def35 = A.run_analysis(
+                    real_db_path,
+                    {
+                        "tissue": "liver",
+                        "condition": "normal",
+                        "inputType": "ngs",
+                        "fileText": "miRNA,count\nhsa-miR-122-5p,5000\nhsa-let-7a-5p,3000\n",
+                        "dataUseAcknowledged": True,
+                    },
+                    Path(td35_def),
+                )
+                t_cold0 = time.perf_counter()
+                A._COUPLED_SNAP_A_MEM_CACHE.clear()
+                s2_cold35 = A.run_option_mirna_perturbation(
+                    real_db_path,
+                    {
+                        "jobId": s1_def35["jobId"],
+                        "mirna": "hsa-miR-122-5p",
+                        "effect": "mimic_35pct",
+                        "evaluateDoseStability": False,
+                        "postPerturbationLoadingMeasured": True,
+                        "postPerturbationAgo2Ip": {
+                            "sampleId": "GSE196460_GATE",
+                            "replicateCount": 2,
+                            "denominatorScope": "all_sequenced_ago2_guides",
+                            "exposureAssayType": "total_small_rna",
+                            "guideCounts": {"hsa-miR-122-5p": 8000.0, "hsa-let-7a-5p": 2000.0},
+                        },
+                    },
+                    Path(td35_def),
+                )
+                dt_cold35 = time.perf_counter() - t_cold0
+            _rec(
+                "R35-03_v1_25_2_default_preset_unification_and_s3_boundary_distance_orthogonality",
+                bool(
+                    s1_def35["summary"]["presetProfile"] == DEFAULT_CANONICAL_PRESET_ID == "paper_benchmark_v1_25_2"
+                    and s1_def35["summary"]["matchingMode"] == "continuous_langmuir"
+                    and s3_fit35["perturbationRnaSeqLabelsUsed"] == 0
+                    and abs(float(s3_fit35["pooledSpearmanEfficacyVsLnKd"])) < 0.005
+                    and float(s3_fit35["pooledSpearmanEfficacyVsLnBoundaryDist"]) < -0.35
+                    and e35_prox > e35_mid
+                ),
+                {
+                    "defaultPreset": s1_def35["summary"]["presetProfile"],
+                    "spearmanVsLnKd": s3_fit35["pooledSpearmanEfficacyVsLnKd"],
+                    "spearmanVsLnBoundaryDist": s3_fit35["pooledSpearmanEfficacyVsLnBoundaryDist"],
+                    "eProxLongUtr": round(e35_prox, 6),
+                    "eMidLongUtr": round(e35_mid, 6),
+                },
+            )
+
+            csr_backing35 = getattr((csr_b29 or {}).get("by_guide"), "_b", None)
+            tf_mod35 = A.get_tf_coregulation_model(real_db_path, conn=conn_ro)
+            t_sh0 = time.perf_counter()
+            pid_lv35 = int(conn_ro.execute("SELECT profile_id FROM expression_profile WHERE tissue_code = 'liver' LIMIT 1").fetchone()[0])
+            rna_lv35 = {
+                str(r[0]): float(r[1])
+                for r in conn_ro.execute("SELECT gene_symbol, tpm FROM mrna_expression WHERE profile_id = ?", (pid_lv35,)).fetchall()
+                if float(r[1]) > 0.0
+            }
+            rna_lv35_b = {gk: (vv * 1.35 if idx_g % 2 == 0 else vv * 0.75) for idx_g, (gk, vv) in enumerate(rna_lv35.items())}
+            sh35 = compare_cell_states(
+                real_db_path,
+                state_a_name="StateA",
+                state_b_name="StateB",
+                rna_state_a=rna_lv35,
+                rna_state_b=rna_lv35_b,
+                mirna_state_a={"hsa-miR-122-5p": 5000.0, "hsa-let-7a-5p": 3000.0, "hsa-miR-21-5p": 1500.0},
+                mirna_state_b={"hsa-miR-122-5p": 1200.0, "hsa-let-7a-5p": 6000.0, "hsa-miR-21-5p": 2500.0},
+                perturbed_mirna="hsa-miR-122-5p",
+            )
+            dt_sh35 = time.perf_counter() - t_sh0
+            _rec(
+                "R35-04_v1_25_2_cold_disk_step2_and_8vertex_shapley_latency_and_csr_v2_sparse_tf",
+                bool(
+                    CSR_STORE_FORMAT_VERSION == 2
+                    and (csr_backing35 is not None and not hasattr(csr_backing35, "pair_lookup"))
+                    and isinstance((tf_mod35 or {}).get("weights"), _SparseCsrTfMatrix)
+                    and dt_cold35 < 6.0
+                    and dt_sh35 < 6.0
+                    and float(sh35["maxAbsShapleyAdditivityResidual"]) <= 1e-12
+                ),
+                {
+                    "coldDiskStep2Seconds": round(dt_cold35, 3),
+                    "shapley8VertexSeconds": round(dt_sh35, 3),
+                    "csrFormatVersion": CSR_STORE_FORMAT_VERSION,
+                    "sparseTfMatrix": isinstance((tf_mod35 or {}).get("weights"), _SparseCsrTfMatrix),
+                },
+            )
+
+            prov_p35 = s2_cold35.get("postPerturbationAgo2IpProvenance") or {}
+            iv_p35 = prov_p35.get("unloadedDuplexConfoundingInterval") or {}
+            eff_iv35 = iv_p35.get("effectiveLoadedAgo2ShareInterval") or [1.0, 0.0]
+            _rec(
+                "R35-05_v1_25_2_post_perturbation_exposure_provenance_and_unloaded_duplex_interval",
+                bool(
+                    s2_cold35.get("postPerturbationLoadingMeasured") is True
+                    and prov_p35.get("exposureIdentifiabilityTier") == "indirect_total_small_rna_vesicle_confounded"
+                    and isinstance(iv_p35, dict)
+                    and len(eff_iv35) == 2
+                    and float(eff_iv35[0])
+                    <= float(prov_p35.get("observedPerturbedLoadedShare", -1.0))
+                    <= float(eff_iv35[1])
+                ),
+                {
+                    "exposureIdentifiabilityTier": prov_p35.get("exposureIdentifiabilityTier"),
+                    "unloadedDuplexConfoundingInterval": iv_p35,
                 },
             )
         except Exception as exc_32:

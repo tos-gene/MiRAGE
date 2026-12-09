@@ -1,15 +1,26 @@
-"""Single Source of Truth for MiRAGE v1.25.1 presets, ablation ladder, scoring column, calibration provenance, and Discovery Showcases."""
+"""Single Source of Truth for MiRAGE v1.25.2 presets, ablation ladder, scoring column, calibration provenance, and Discovery Showcases."""
 from __future__ import annotations
 
 from typing import Any
 
-DEFAULT_CANONICAL_PRESET_ID = "paper_benchmark_v1_25_1"
+DEFAULT_CANONICAL_PRESET_ID = "paper_benchmark_v1_25_2"
 CANONICAL_SCORING_EFFECT_COLUMN = "calibrated_log2_fold_change"
 CANONICAL_RAW_EFFECT_COLUMN = "log2_fold_change"
 
+_PRESET_METADATA_KEYS: frozenset[str] = frozenset(
+    {
+        "id",
+        "label",
+        "presetFidelityScope",
+        "historicalCalibrationDirectGain",
+        "historicalCalibrationIndirectGain",
+        "historicalCdsSpongeOverlapMode",
+    }
+)
+
 # Explicit provenance separating LOO-calibrated development series from strictly held-out external cohorts (`Ext-4`, `R-20`, `G-13`)
 CALIBRATION_COEFFICIENT_PROVENANCE: dict[str, Any] = {
-    "calibrationVersion": "mirage_amplitude_calibration_v1_25_1",
+    "calibrationVersion": "mirage_amplitude_calibration_v1_25_2",
     "primaryScoringColumn": CANONICAL_SCORING_EFFECT_COLUMN,
     "uncalibratedColumn": CANONICAL_RAW_EFFECT_COLUMN,
     "trainingCohortSeries": ["GSE140217_HeLa_acute16", "GSE140218_HEK293FT_acute12"],
@@ -63,31 +74,43 @@ V1_23_4_UNIFIED_SIDECAR_PRESET: dict[str, Any] = {
 V1_23_5_CANONICAL_PRESET: dict[str, Any] = {
     **V1_23_4_UNIFIED_SIDECAR_PRESET,
     "id": "paper_benchmark_v1_23_5",
-    "label": "MiRAGE v1.23.5 標準統合競合場 (正規化S1シードスポンジ + 部位型内KD直交S3効率 + 出典階層付S4半減期 + S5符号付TFレギュロン)",
+    "label": "MiRAGE v1.23.5 統合競合場 [同一ハーネス・アブレーション互換] (正規化S1スポンジ + 部位型内1D KD直交S3 + S4半減期 + S5 TF)",
     "postBindingEfficacyMode": "pure_context_orthogonal_v1_24",
     "nonconservedSeedSpongeFraction": 0.25,
     "stoichiometryMode": "fixed_canonical",
     "localAccessibilityMode": "off",
+    "presetFidelityScope": "same_harness_ablation_equivalent",
+    "historicalCalibrationDirectGain": 1.78,
+    "historicalCalibrationIndirectGain": 2.10,
+    "historicalCdsSpongeOverlapMode": "additive_legacy",
 }
 
 V1_24_0_CANONICAL_PRESET: dict[str, Any] = {
     **V1_23_5_CANONICAL_PRESET,
     "id": "paper_benchmark_v1_24_0",
-    "label": "MiRAGE v1.24.0 統合競合場・完全検証標準 (2段階占有/効率分離監査 + 創発的CVaR治療窓 + 厳密APA ΔCt*証人 + 2^3 Shapley状態比較)",
+    "label": "MiRAGE v1.24.0 統合競合場 [同一ハーネス・アブレーション互換] (13nt衝突 + 1D KD直交S3 + 2段階占有/効率分離監査)",
     "postBindingEfficacyMode": "pure_context_orthogonal_v1_24",
     "nonconservedSeedSpongeFraction": 0.25,
     "stoichiometryMode": "fixed_canonical",
     "localAccessibilityMode": "off",
+    "presetFidelityScope": "same_harness_ablation_equivalent",
+    "historicalCalibrationDirectGain": 1.78,
+    "historicalCalibrationIndirectGain": 2.10,
+    "historicalCdsSpongeOverlapMode": "additive_legacy",
 }
 
 V1_24_1_CANONICAL_PRESET: dict[str, Any] = {
     **V1_24_0_CANONICAL_PRESET,
     "id": "paper_benchmark_v1_24_1",
-    "label": "MiRAGE v1.24.1 統合競合場・完全検証標準 (非重複S1+CDS緩衝統合 + LOO-CV再較正 + 二層ハイジャックスコア + 実効L8構造遮蔽 + サブ秒CSRソルバー)",
+    "label": "MiRAGE v1.24.1 統合競合場 [同一ハーネス・アブレーション互換] (非重複S1+CDS緩衝統合 + 13nt衝突 + 1D KD直交S3)",
     "postBindingEfficacyMode": "pure_context_orthogonal_v1_24",
     "nonconservedSeedSpongeFraction": 0.25,
     "stoichiometryMode": "fixed_canonical",
     "localAccessibilityMode": "off",
+    "presetFidelityScope": "same_harness_exact_physics",
+    "historicalCalibrationDirectGain": 1.84,
+    "historicalCalibrationIndirectGain": 2.25,
+    "historicalCdsSpongeOverlapMode": "non_overlapping_r07",
 }
 
 V1_24_1_LINEAGE_STOICH_PRESET: dict[str, Any] = {
@@ -106,6 +129,7 @@ V1_25_0_CANONICAL_PRESET: dict[str, Any] = {
     "nonconservedSeedSpongeFraction": 0.25,
     "stoichiometryMode": "fixed_canonical",
     "localAccessibilityMode": "off",
+    "presetFidelityScope": "same_harness_exact_physics",
 }
 
 V1_25_0_LINEAGE_STOICH_PRESET: dict[str, Any] = {
@@ -118,12 +142,13 @@ V1_25_0_LINEAGE_STOICH_PRESET: dict[str, Any] = {
 V1_25_1_CANONICAL_PRESET: dict[str, Any] = {
     **V1_25_0_CANONICAL_PRESET,
     "id": "paper_benchmark_v1_25_1",
-    "label": "MiRAGE v1.25.1 統合競合場・完全検証標準 (7nt厳密立体排除 + KD直交×物理3'UTR距離減衰S3 + Turner/McCaskill L8 + 二重因果ヘッド)",
+    "label": "MiRAGE v1.25.1 統合競合場・過去再現固定 (7nt立体排除 + 全長L_UTR距離減衰S3 + Turner/McCaskill L8)",
     "stericExclusionGapNt": 7,
-    "postBindingEfficacyMode": "pure_context_orthogonal",
+    "postBindingEfficacyMode": "pure_context_orthogonal_v1_25_1",
     "nonconservedSeedSpongeFraction": 0.25,
     "stoichiometryMode": "fixed_canonical",
     "localAccessibilityMode": "off",
+    "presetFidelityScope": "same_harness_exact_physics",
 }
 
 V1_25_1_LINEAGE_STOICH_PRESET: dict[str, Any] = {
@@ -133,7 +158,29 @@ V1_25_1_LINEAGE_STOICH_PRESET: dict[str, Any] = {
     "stoichiometryMode": "lineage_and_ago_mrna_calibrated",
 }
 
+V1_25_2_CANONICAL_PRESET: dict[str, Any] = {
+    **V1_25_1_CANONICAL_PRESET,
+    "id": "paper_benchmark_v1_25_2",
+    "label": "MiRAGE v1.25.2 統合競合場・完全検証標準 (7nt厳密立体排除 + 物理部位境界距離d_bound減衰S3 + 次元整合3量脱抑制契約 + Turner L8)",
+    "stericExclusionGapNt": 7,
+    "postBindingEfficacyMode": "pure_context_orthogonal",
+    "nonconservedSeedSpongeFraction": 0.25,
+    "stoichiometryMode": "fixed_canonical",
+    "localAccessibilityMode": "off",
+    "presetFidelityScope": "canonical_current_release",
+}
+
+V1_25_2_LINEAGE_STOICH_PRESET: dict[str, Any] = {
+    **V1_25_2_CANONICAL_PRESET,
+    "id": "paper_benchmark_v1_25_2_lineage_stoich",
+    "label": "MiRAGE v1.25.2 細胞株実測事前×経験ベイズAGO1-4/mRNA較正プリセット (lineage_and_ago_mrna_calibrated)",
+    "stoichiometryMode": "lineage_and_ago_mrna_calibrated",
+}
+
 PRESET_REGISTRY: dict[str, dict[str, Any]] = {
+    "paper_benchmark": V1_25_2_CANONICAL_PRESET,
+    "paper_benchmark_v1_25_2": V1_25_2_CANONICAL_PRESET,
+    "paper_benchmark_v1_25_2_lineage_stoich": V1_25_2_LINEAGE_STOICH_PRESET,
     "paper_benchmark_v1_25_1": V1_25_1_CANONICAL_PRESET,
     "paper_benchmark_v1_25_1_lineage_stoich": V1_25_1_LINEAGE_STOICH_PRESET,
     "paper_benchmark_v1_25_0": V1_25_0_CANONICAL_PRESET,
@@ -148,6 +195,9 @@ PRESET_REGISTRY: dict[str, dict[str, Any]] = {
 
 PAPER_SIDECAR_REQUIRED_PRESETS: frozenset[str] = frozenset(
     {
+        "paper_benchmark",
+        "paper_benchmark_v1_25_2",
+        "paper_benchmark_v1_25_2_lineage_stoich",
         "paper_benchmark_v1_25_1",
         "paper_benchmark_v1_25_1_lineage_stoich",
         "paper_benchmark_v1_25_0",
@@ -168,7 +218,7 @@ ABLATION_LADDER_V1_24: tuple[dict[str, Any], ...] = (
         "role": "sequential",
         "label": "有限AGO2装填競合のみ (標的mRNA枯渇・近接協調OFF)",
         "options": {
-            **{k: v for k, v in V1_24_0_CANONICAL_PRESET.items() if k not in {"id", "label"}},
+            **{k: v for k, v in V1_24_0_CANONICAL_PRESET.items() if k not in _PRESET_METADATA_KEYS},
             "matchingMode": "loading_competition_only",
             "cdsDecoyDemandFraction": 0.0,
             "postBindingEfficacyMode": "uniform_constant",
@@ -182,7 +232,7 @@ ABLATION_LADDER_V1_24: tuple[dict[str, Any], ...] = (
         "role": "sequential",
         "label": "単一ハミルトニアン基本 (7nt立体排除+8-35nt協調+結合定常動態, 未校正)",
         "options": {
-            **{k: v for k, v in V1_25_1_CANONICAL_PRESET.items() if k not in {"id", "label"}},
+            **{k: v for k, v in V1_25_2_CANONICAL_PRESET.items() if k not in _PRESET_METADATA_KEYS},
             "cdsDecoyDemandFraction": 0.0,
             "postBindingEfficacyMode": "uniform_constant",
             "nonconservedSeedSpongeFraction": 0.0,
@@ -195,7 +245,7 @@ ABLATION_LADDER_V1_24: tuple[dict[str, Any], ...] = (
         "role": "sequential",
         "label": "+ 80Sリボソーム掃引CDS過渡デコイ (0.30, 0.35x Ka)",
         "options": {
-            **{k: v for k, v in V1_25_1_CANONICAL_PRESET.items() if k not in {"id", "label"}},
+            **{k: v for k, v in V1_25_2_CANONICAL_PRESET.items() if k not in _PRESET_METADATA_KEYS},
             "cdsDecoyDemandFraction": 0.30,
             "postBindingEfficacyMode": "uniform_constant",
             "nonconservedSeedSpongeFraction": 0.0,
@@ -206,9 +256,9 @@ ABLATION_LADDER_V1_24: tuple[dict[str, Any], ...] = (
         "layerId": "L5_Plus_KD_Orthogonal_S3_Raw",
         "stageOrder": 5,
         "role": "sequential",
-        "label": "+ 教師なしKD直交化×物理3'UTR距離減衰文脈効率 (S3: |ρ(eff,ln KD)|<0.002, 平均0.55)",
+        "label": "+ 教師なしKD直交化×物理部位境界距離減衰文脈効率 (S3: d_bound=min(d_stop,d_polyA), |ρ(eff,ln KD)|<0.005, 平均0.55)",
         "options": {
-            **{k: v for k, v in V1_25_1_CANONICAL_PRESET.items() if k not in {"id", "label"}},
+            **{k: v for k, v in V1_25_2_CANONICAL_PRESET.items() if k not in _PRESET_METADATA_KEYS},
             "cdsDecoyDemandFraction": 0.30,
             "postBindingEfficacyMode": "pure_context_orthogonal",
             "nonconservedSeedSpongeFraction": 0.0,
@@ -221,7 +271,7 @@ ABLATION_LADDER_V1_24: tuple[dict[str, Any], ...] = (
         "role": "sequential",
         "label": "+ 行確率Markov非保存3'UTRシードスポンジ (S1=0.25, 未校正)",
         "options": {
-            **{k: v for k, v in V1_25_1_CANONICAL_PRESET.items() if k not in {"id", "label"}},
+            **{k: v for k, v in V1_25_2_CANONICAL_PRESET.items() if k not in _PRESET_METADATA_KEYS},
             "cdsDecoyDemandFraction": 0.30,
             "postBindingEfficacyMode": "pure_context_orthogonal",
             "nonconservedSeedSpongeFraction": 0.25,
@@ -230,11 +280,11 @@ ABLATION_LADDER_V1_24: tuple[dict[str, Any], ...] = (
     },
     {
         "layerId": "L7_Full_Canonical_v1_24_0",
-        "benchmarkModeKey": "continuous_langmuir_v1_25_1",
+        "benchmarkModeKey": "continuous_langmuir_v1_25_2",
         "stageOrder": 7,
         "role": "sequential",
-        "label": "+ チャネル連続・合成天井拘束振幅校正 (paper_benchmark_v1_25_1)",
-        "options": {k: v for k, v in V1_25_1_CANONICAL_PRESET.items() if k not in {"id", "label"}},
+        "label": "+ チャネル連続・次元整合合成天井拘束振幅校正 (paper_benchmark_v1_25_2)",
+        "options": {k: v for k, v in V1_25_2_CANONICAL_PRESET.items() if k not in _PRESET_METADATA_KEYS},
     },
     {
         "layerId": "L7_minus_CDS",
@@ -244,7 +294,7 @@ ABLATION_LADDER_V1_24: tuple[dict[str, Any], ...] = (
         "droppedComponent": "cdsDecoyDemandFraction",
         "label": "Drop-One: フルモデルからCDSデコイのみ除去",
         "options": {
-            **{k: v for k, v in V1_25_1_CANONICAL_PRESET.items() if k not in {"id", "label"}},
+            **{k: v for k, v in V1_25_2_CANONICAL_PRESET.items() if k not in _PRESET_METADATA_KEYS},
             "cdsDecoyDemandFraction": 0.0,
         },
     },
@@ -254,9 +304,9 @@ ABLATION_LADDER_V1_24: tuple[dict[str, Any], ...] = (
         "stageOrder": 102,
         "role": "drop_one_lolo",
         "droppedComponent": "postBindingEfficacyMode",
-        "label": "Drop-One: フルモデルからS3直交文脈効率のみ除去",
+        "label": "Drop-One: フルモデルからS3直交境界距離文脈効率のみ除去",
         "options": {
-            **{k: v for k, v in V1_25_1_CANONICAL_PRESET.items() if k not in {"id", "label"}},
+            **{k: v for k, v in V1_25_2_CANONICAL_PRESET.items() if k not in _PRESET_METADATA_KEYS},
             "postBindingEfficacyMode": "uniform_constant",
         },
     },
@@ -268,7 +318,7 @@ ABLATION_LADDER_V1_24: tuple[dict[str, Any], ...] = (
         "droppedComponent": "nonconservedSeedSpongeFraction",
         "label": "Drop-One: フルモデルからS1非保存シードスポンジのみ除去",
         "options": {
-            **{k: v for k, v in V1_25_1_CANONICAL_PRESET.items() if k not in {"id", "label"}},
+            **{k: v for k, v in V1_25_2_CANONICAL_PRESET.items() if k not in _PRESET_METADATA_KEYS},
             "nonconservedSeedSpongeFraction": 0.0,
         },
     },
@@ -280,7 +330,7 @@ ABLATION_LADDER_V1_24: tuple[dict[str, Any], ...] = (
         "droppedComponent": "amplitudeCalibrationMode",
         "label": "Drop-One: フルモデルから振幅校正のみ除去 (=L6)",
         "options": {
-            **{k: v for k, v in V1_25_1_CANONICAL_PRESET.items() if k not in {"id", "label"}},
+            **{k: v for k, v in V1_25_2_CANONICAL_PRESET.items() if k not in _PRESET_METADATA_KEYS},
             "amplitudeCalibrationMode": "off",
         },
     },
@@ -291,7 +341,7 @@ ABLATION_LADDER_V1_24: tuple[dict[str, Any], ...] = (
         "role": "sensitivity_probe",
         "label": "感度プローブ: ゼロ自由パラメータ80Sリボソームシャドウ + Turner ΔΔG_open (310.15 K)",
         "options": {
-            **{k: v for k, v in V1_25_1_CANONICAL_PRESET.items() if k not in {"id", "label"}},
+            **{k: v for k, v in V1_25_2_CANONICAL_PRESET.items() if k not in _PRESET_METADATA_KEYS},
             "localAccessibilityMode": "ribosome_and_structure_shielded",
         },
     },
@@ -302,7 +352,7 @@ ABLATION_LADDER_V1_24: tuple[dict[str, Any], ...] = (
         "role": "sensitivity_probe",
         "label": "感度プローブ: 細胞株実測事前×経験ベイズAGO1-4/mRNA化学量論 (lineage_and_ago_mrna_calibrated)",
         "options": {
-            **{k: v for k, v in V1_25_1_CANONICAL_PRESET.items() if k not in {"id", "label"}},
+            **{k: v for k, v in V1_25_2_CANONICAL_PRESET.items() if k not in _PRESET_METADATA_KEYS},
             "stoichiometryMode": "lineage_and_ago_mrna_calibrated",
         },
     },
@@ -311,6 +361,7 @@ ABLATION_LADDER_V1_24: tuple[dict[str, Any], ...] = (
 ABLATION_LADDER_V1_24_1 = ABLATION_LADDER_V1_24
 ABLATION_LADDER_V1_25_0 = ABLATION_LADDER_V1_24
 ABLATION_LADDER_V1_25_1 = ABLATION_LADDER_V1_24
+ABLATION_LADDER_V1_25_2 = ABLATION_LADDER_V1_24
 
 
 def build_ablation_solve_plan(_preset: dict[str, Any] | None = None) -> tuple[dict[str, Any], ...]:
@@ -361,16 +412,24 @@ def build_ablation_solve_plan(_preset: dict[str, Any] | None = None) -> tuple[di
             grp["calTargets"].append(mode_key)
         if lid == "L7_Full_Canonical_v1_24_0":
             grp["recordCanonicalOccupancy"] = True
-    # Retain immutable historical presets with their true respective physics (`P2-5` — zero aliasing!)
-    v1250_opts = {k: v for k, v in V1_25_0_CANONICAL_PRESET.items() if k not in {"id", "label"}}
-    v124x_opts = {k: v for k, v in V1_24_1_CANONICAL_PRESET.items() if k not in {"id", "label"}}
-    v123_opts = {k: v for k, v in V1_23_CALIBRATED_PRESET.items() if k not in {"id", "label"}}
+    # Retain immutable historical presets with their true respective physics (`P2-5`, `P1-4` — zero aliasing!)
+    v1251_opts = {k: v for k, v in V1_25_1_CANONICAL_PRESET.items() if k not in _PRESET_METADATA_KEYS}
+    v1250_opts = {k: v for k, v in V1_25_0_CANONICAL_PRESET.items() if k not in _PRESET_METADATA_KEYS}
+    v124x_opts = {k: v for k, v in V1_24_1_CANONICAL_PRESET.items() if k not in _PRESET_METADATA_KEYS}
+    v123_opts = {k: v for k, v in V1_23_CALIBRATED_PRESET.items() if k not in _PRESET_METADATA_KEYS}
     v123_opts.setdefault("postBindingEfficacyMode", "context_scaled")
     v123_opts.setdefault("localAccessibilityMode", "off")
     v123_opts.setdefault("stoichiometryMode", "fixed_canonical")
     out_list = list(groups.values())
     out_list.extend(
         [
+            {
+                "solveTag": "ssot_legacy_v1_25_1_calibrated",
+                "options": v1251_opts,
+                "rawTargets": ["continuous_langmuir_v1_25_1_raw"],
+                "calTargets": ["continuous_langmuir_v1_25_1"],
+                "recordCanonicalOccupancy": False,
+            },
             {
                 "solveTag": "ssot_legacy_v1_25_0_calibrated",
                 "options": v1250_opts,
@@ -398,12 +457,12 @@ def build_ablation_solve_plan(_preset: dict[str, Any] | None = None) -> tuple[di
 
 
 def resolve_preset_options(preset_id: str | None) -> dict[str, Any]:
-    """Return engine option dictionary for `preset_id` from the canonical `PRESET_REGISTRY` (excluding UI `id`/`label`)."""
+    """Return engine option dictionary for `preset_id` from the canonical `PRESET_REGISTRY` (excluding UI/provenance metadata)."""
     pid = str(preset_id or "").strip()
     src = PRESET_REGISTRY.get(pid)
     if src is None:
         return {}
-    return {k: v for k, v in src.items() if k not in {"id", "label"}}
+    return {k: v for k, v in src.items() if k not in _PRESET_METADATA_KEYS}
 
 _SC1_LET7_TARGETS: tuple[str, ...] = ('HMGA2', 'IGF2BP1', 'LIN28B', 'DICER1', 'ARID3B', 'FIGN', 'TRIM71', 'NR6A1', 'VSTM5', 'IGDCC3', 'FAM222B', 'USP44', 'DTX2', 'YOD1', 'PTAFR')
 _SC1_MIR155_TARGETS: tuple[str, ...] = ('SOCS1', 'CEBPB', 'BACH1', 'ACTA1', 'H3F3A', 'ARID2', 'ETS1', 'VMA21', 'ACTL7A', 'TM6SF1', 'WWC1', 'TMEM202', 'TSHZ3', 'ZIC3', 'FOS', 'FBXO33')
@@ -455,7 +514,7 @@ SIGNATURE_DISCOVERY_SHOWCASES: tuple[dict[str, Any], ...] = (
             ),
             "baselineRnaText": _build_sc1_baseline_rna_text(),
             "options": {
-                "presetProfile": "paper_benchmark_v1_25_1",
+                "presetProfile": "paper_benchmark_v1_25_2",
                 "matchingMode": "continuous_langmuir",
                 "maxMirnaMolecules": 5_760,
                 "maxMrnaMolecules": 120_000,
@@ -494,7 +553,7 @@ SIGNATURE_DISCOVERY_SHOWCASES: tuple[dict[str, Any], ...] = (
                 "hsa-miR-21-5p,12000\n"
             ),
             "options": {
-                "presetProfile": "paper_benchmark_v1_25_1",
+                "presetProfile": "paper_benchmark_v1_25_2",
                 "matchingMode": "continuous_langmuir",
                 "maxMirnaMolecules": 5_760,
                 "maxMrnaMolecules": 120_000,
@@ -562,7 +621,7 @@ SIGNATURE_DISCOVERY_SHOWCASES: tuple[dict[str, Any], ...] = (
             ),
             "baselineRnaText": _build_sc1_baseline_rna_text(),
             "options": {
-                "presetProfile": "paper_benchmark_v1_25_1",
+                "presetProfile": "paper_benchmark_v1_25_2",
                 "matchingMode": "continuous_langmuir",
                 "maxMirnaMolecules": 5_760,
                 "maxMrnaMolecules": 120_000,
@@ -602,7 +661,7 @@ SIGNATURE_DISCOVERY_SHOWCASES: tuple[dict[str, Any], ...] = (
             ),
             "baselineRnaText": _build_sc1_baseline_rna_text(),
             "options": {
-                "presetProfile": "paper_benchmark_v1_25_1",
+                "presetProfile": "paper_benchmark_v1_25_2",
                 "matchingMode": "continuous_langmuir",
             },
         },

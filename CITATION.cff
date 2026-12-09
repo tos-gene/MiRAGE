@@ -6,7 +6,7 @@ authors:
     given-names: "Toshifumi"
     orcid: "https://orcid.org/0000-0002-6751-858X"
     affiliation: "Aichi Gakuin University"
-version: 1.25.1
+version: 1.25.2
 date-released: 2026-12-09
 url: "https://github.com/tos-gene/MiRAGE"
 repository-code: "https://github.com/tos-gene/MiRAGE"

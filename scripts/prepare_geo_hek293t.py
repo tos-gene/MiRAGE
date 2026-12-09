@@ -77,6 +77,31 @@ def annotations(gtf, gff):
     return exclusive_intervals(genes), exclusive_intervals(mirnas)
 
 
+def index_tar_tracks(archive: Path, members) -> dict[tuple[str, str], Any]:
+    """Index BigWig member offsets inside an uncompressed `.tar` without extracting `828 MB` to disk (`P2-6`)."""
+    import sys as _sys
+    _repo = Path(__file__).resolve().parents[1]
+    if str(_repo) not in _sys.path:
+        _sys.path.insert(0, str(_repo))
+    from mirage_core.bigwig_pure import TarTrackSlice
+
+    arch_resolved = Path(archive).resolve()
+    tracks: dict[tuple[str, str], Any] = {}
+    with tarfile.open(arch_resolved) as tar:
+        for member in tar:
+            name = Path(member.name).name
+            match = re.match(r"(GSM\d+)_.+\.(pos|neg)\.bw$", name)
+            if not match or match[1] not in members or not member.isfile():
+                continue
+            key = match[1], "+" if match[2] == "pos" else "-"
+            if key in tracks:
+                raise ValueError(f"Duplicate track for {key}")
+            tracks[key] = TarTrackSlice(arch_resolved, int(member.offset_data), int(member.size), name)
+    if len(tracks) != 2 * len(members):
+        raise ValueError(f"Incomplete strand coverage in {archive.name}")
+    return tracks
+
+
 def extract_tracks(archive, members, workspace):
     tracks = {}
     with tarfile.open(archive) as tar:
@@ -105,12 +130,13 @@ def signal(tracks, segments, sample, *, sum_mature_loci=False):
 
     integral, bases = defaultdict(float), Counter()
     for strand in ("+", "-"):
-        with open_bigwig_any_backend(str(tracks[sample, strand])) as bw:
+        with open_bigwig_any_backend(tracks[sample, strand]) as bw:
             chromosomes = bw.chroms()
             for (chrom, direction), pieces in segments.items():
                 if direction != strand or chrom not in chromosomes or not pieces:
                     continue
-                track = iter(bw.intervals(chrom) or ())
+                iv_src = bw.iter_intervals(chrom) if hasattr(bw, "iter_intervals") else bw.intervals(chrom)
+                track = iter(iv_src or ())
                 hit = next(track, None)
                 for start, stop, owner in pieces:
                     bases[owner] += stop - start
@@ -313,61 +339,60 @@ def quantify(
     use_fq_mode = bool(fq_candidates and mirbase_mature_fa and mirbase_mature_fa.is_file())
 
     input_shas = {path.name: file_sha(path) for path in (mrna_tar, mirna_tar, gtf, gff)}
-    cache_key_obj: dict[str, Any] = {
-        "cacheSchema": "geo_hek293t_quant_v1_25_1",
-        "inputs": input_shas,
-        "fastqMode": use_fq_mode,
-    }
-    if use_fq_mode and mirbase_mature_fa is not None:
-        cache_key_obj["mirbaseMatureSha256"] = file_sha(mirbase_mature_fa)
-        cache_key_obj["fastqSha256"] = {p.name: file_sha(p) for p in fq_candidates}
-    cache_digest = hashlib.sha256(json.dumps(cache_key_obj, sort_keys=True).encode("utf-8")).hexdigest()[:28]
-    cache_dir = get_secure_user_cache_dir() / "geo_hek293t_quant" / cache_digest
+    cache_dirs_to_probe: list[Path] = []
+    for schema_ver in ("geo_hek293t_quant_v1_25_2", "geo_hek293t_quant_v1_25_1"):
+        ck_obj: dict[str, Any] = {
+            "cacheSchema": schema_ver,
+            "inputs": input_shas,
+            "fastqMode": use_fq_mode,
+        }
+        if use_fq_mode and mirbase_mature_fa is not None:
+            ck_obj["mirbaseMatureSha256"] = file_sha(mirbase_mature_fa)
+            ck_obj["fastqSha256"] = {p.name: file_sha(p) for p in fq_candidates}
+        cdig = hashlib.sha256(json.dumps(ck_obj, sort_keys=True).encode("utf-8")).hexdigest()[:28]
+        cache_dirs_to_probe.append(get_secure_user_cache_dir() / "geo_hek293t_quant" / cdig)
+    cache_dir = cache_dirs_to_probe[0]
     expected_files = ("HEK293T_Mock.tsv", "HEK293T_miR-1.tsv", "HEK293T_miR-124.tsv", "HEK293T_small.csv")
 
     folder.mkdir(parents=True, exist_ok=True)
-    if use_cache and (cache_dir / "provenance.json").is_file() and all((cache_dir / fn).is_file() for fn in expected_files):
-        try:
-            cached_prov = json.loads((cache_dir / "provenance.json").read_text(encoding="utf-8"))
-            if all(cached_prov.get(k) == v for k, v in input_shas.items()):
-                for fn in expected_files:
-                    shutil.copy2(cache_dir / fn, folder / fn)
-                if (cache_dir / "HEK293T_small_5p_isomirs.csv").is_file():
-                    shutil.copy2(cache_dir / "HEK293T_small_5p_isomirs.csv", folder / "HEK293T_small_5p_isomirs.csv")
-                return cached_prov
-        except Exception:
-            pass
+    if use_cache:
+        for probe_dir in cache_dirs_to_probe:
+            if (probe_dir / "provenance.json").is_file() and all((probe_dir / fn).is_file() for fn in expected_files):
+                try:
+                    cached_prov = json.loads((probe_dir / "provenance.json").read_text(encoding="utf-8"))
+                    if all(cached_prov.get(k) == v for k, v in input_shas.items()):
+                        for fn in expected_files:
+                            shutil.copy2(probe_dir / fn, folder / fn)
+                        if (probe_dir / "HEK293T_small_5p_isomirs.csv").is_file():
+                            shutil.copy2(probe_dir / "HEK293T_small_5p_isomirs.csv", folder / "HEK293T_small_5p_isomirs.csv")
+                        return cached_prov
+                except Exception:
+                    pass
 
     genes, guides = annotations(gtf, gff)
     fq_meta = None
-    eff_workers = min(8, max(1, int(workers if workers is not None else (os.cpu_count() or 4))))
+    eff_workers = min(4, max(1, int(workers if workers is not None else (os.cpu_count() or 4))))
     if mp.current_process().daemon:
         eff_workers = 1
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        m_tracks = extract_tracks(mrna_tar, MRNA, root)
-        if use_fq_mode:
-            s_tracks = None
-        else:
-            s_tracks = extract_tracks(mirna_tar, MIRNA, root)
+    m_tracks = index_tar_tracks(mrna_tar, MRNA)
+    s_tracks = None if use_fq_mode else index_tar_tracks(mirna_tar, MIRNA)
+    if eff_workers > 1:
+        all_tasks: list[tuple[dict[tuple[str, str], Any], dict[Any, Any], str, bool]] = [
+            (m_tracks, genes, sample, False) for sample in MRNA
+        ]
+        if s_tracks is not None:
+            all_tasks.extend((s_tracks, guides, sample, True) for sample in MIRNA)
+        ctx = mp.get_context("spawn")
+        with ProcessPoolExecutor(max_workers=min(eff_workers, len(all_tasks)), mp_context=ctx) as pool:
+            results = list(pool.map(_signal_worker, all_tasks))
+        expression = results[: len(MRNA)]
+        small = results[len(MRNA) :] if s_tracks is not None else None
+    else:
+        expression = [signal(m_tracks, genes, sample) for sample in MRNA]
+        small = [signal(s_tracks, guides, sample, sum_mature_loci=True) for sample in MIRNA] if s_tracks is not None else None
 
-        if eff_workers > 1:
-            all_tasks: list[tuple[dict[tuple[str, str], Path], dict[Any, Any], str, bool]] = [
-                (m_tracks, genes, sample, False) for sample in MRNA
-            ]
-            if s_tracks is not None:
-                all_tasks.extend((s_tracks, guides, sample, True) for sample in MIRNA)
-            ctx = mp.get_context("spawn")
-            with ProcessPoolExecutor(max_workers=min(eff_workers, len(all_tasks)), mp_context=ctx) as pool:
-                results = list(pool.map(_signal_worker, all_tasks))
-            expression = results[: len(MRNA)]
-            small = results[len(MRNA) :] if s_tracks is not None else None
-        else:
-            expression = [signal(m_tracks, genes, sample) for sample in MRNA]
-            small = [signal(s_tracks, guides, sample, sum_mature_loci=True) for sample in MIRNA] if s_tracks is not None else None
-
-        if use_fq_mode and mirbase_mature_fa is not None:
-            fq_meta = quantify_small_rna_fastq_5prime_exact(fq_candidates, mirbase_mature_fa, folder / "HEK293T_small.csv")
+    if use_fq_mode and mirbase_mature_fa is not None:
+        fq_meta = quantify_small_rna_fastq_5prime_exact(fq_candidates, mirbase_mature_fa, folder / "HEK293T_small.csv")
     for name, start in (("HEK293T_Mock", 0), ("HEK293T_miR-1", 2), ("HEK293T_miR-124", 4)):
         with (folder / f"{name}.tsv").open("w") as fh:
             writer = csv.writer(fh, delimiter="\t", lineterminator="\n")

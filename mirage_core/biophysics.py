@@ -148,9 +148,11 @@ _SITE_TYPE_BIVARIATE_CS_OLS: dict[str, tuple[float, float, float, float, float]]
 }
 
 
-DEFAULT_S3_ORTHOGONALIZATION_MODE = "kd_orthogonal_physical_utr_decay"
-S3_PHYSICAL_UTR_REFERENCE_NT = 2507.4  # exp(mean ln L_UTR across 225,953 reference guide-sites)
-S3_PHYSICAL_UTR_DECAY_EXPONENT = 0.03  # Monotone CCR4-NOT distance recruitment attenuation (d psi / d L_UTR < 0; zero RNA-seq labels)
+DEFAULT_S3_ORTHOGONALIZATION_MODE = "boundary_distance_physical_decay"
+S3_PHYSICAL_UTR_REFERENCE_NT = 2507.4  # exp(mean ln L_UTR across 225,953 reference guide-sites; v1.25.1)
+S3_PHYSICAL_UTR_DECAY_EXPONENT = 0.03  # Monotone CCR4-NOT distance recruitment attenuation (v1.25.1)
+S3_BOUNDARY_DISTANCE_REFERENCE_NT = 404.39  # exp(mean ln max(35, d_bound) across 225,953 static reference guide-sites; zero RNA-seq labels; v1.25.2)
+S3_BOUNDARY_DISTANCE_DECAY_EXPONENT = 0.04  # Grimson (2007) / Agarwal (2015) stop-codon / poly(A) deadenylation recruitment decay
 
 _SITE_TYPE_GUIDE_1D_CS_OLS: dict[str, tuple[float, float, float]] = {
     "8mer": (0.019083, 0.059697, -4.432604),
@@ -159,6 +161,18 @@ _SITE_TYPE_GUIDE_1D_CS_OLS: dict[str, tuple[float, float, float]] = {
     "7mer-a1": (0.015940, 0.043926, -2.990184),
     "7mer-1a": (0.015940, 0.043926, -2.990184),
     "6mer": (0.045000, 0.030000, -2.150000),
+}
+
+# Static zero-label 3-predictor TargetScan decomposition with closed-loop geometric-mean span `L_eff(s) = sqrt(L_UTR * max(140, 4 * d_bound))`
+# & within-site-type `ln K_D` linear re-orthogonalization + 0.55-centering `(b0_3, b_kd_3, b_lu_3, b_db_3, mean_lnlu_3, mean_lndb_3, slp_e, mean_kd, norm_mult)`
+# across all `225,953` static sites in `target_guide_binding_site` (`0` perturbation RNA-seq labels; `P1-1`).
+_SITE_TYPE_BOUNDARY_S3_CALIB: dict[str, tuple[float, float, float, float, float, float, float, float, float]] = {
+    "8mer": (-0.62349874, 0.06335287, 0.06264485, 0.02677121, 7.94500136, 6.03252906, 0.00203360, -4.54809599, 0.99733725),
+    "8mer-1a": (-0.62349874, 0.06335287, 0.06264485, 0.02677121, 7.94500136, 6.03252906, 0.00203360, -4.54809599, 0.99733725),
+    "7mer-m8": (-0.27752051, 0.05012234, 0.02872028, 0.01264436, 7.98202830, 6.01797576, 0.00115902, -3.92835195, 1.00002998),
+    "7mer-a1": (-0.19273084, 0.04509455, 0.02191415, 0.00612265, 8.03943643, 5.92851558, 0.00192732, -3.25668303, 1.00002880),
+    "7mer-1a": (-0.19273084, 0.04509455, 0.02191415, 0.00612265, 8.03943643, 5.92851558, 0.00192732, -3.25668303, 1.00002880),
+    "6mer": (-0.11500000, 0.03000000, 0.01500000, 0.00500000, 7.98000000, 6.00000000, 0.0, -2.15000000, 1.0),
 }
 
 
@@ -170,6 +184,8 @@ def _cached_orthogonal_post_binding_efficacy(
     rep_scale: float,
     predicted_ln_kd: float | None,
     eff_utr_len: float | None,
+    utr_start_nt: float | None,
+    utr_end_nt: float | None,
     s3_mode_norm: str,
 ) -> float:
     cached_a = _atlas_sidecar_mod._CACHED_ATLAS
@@ -215,40 +231,111 @@ def _cached_orthogonal_post_binding_efficacy(
         local_ctx_delta = max(-0.22, min(0.45, expected_cs - float(unadj_cs)))
         return float(rep_scale) * max(0.24, min(1.35, 0.55 + 0.95 * local_ctx_delta))
 
-    # Canonical `v1.25.1` (`kd_orthogonal_physical_utr_decay`, `[P1-1]`):
-    # Step A: Orthogonalize strictly against seed `ln K_D` (eliminating Stage-1 occupancy double-counting: `|Spearman(eff, ln K_D)| < 0.005`)
-    # Step B: Preserve physical 3'UTR poly(A)/stop-codon recruitment distance attenuation (`d e_post / d L_UTR <= 0`).
-    g1d_tup = (
-        (
-            cached_a.site_type_orth_1d_guide_ols.get(st_clean)
-            if (cached_a is not None and hasattr(cached_a, "site_type_orth_1d_guide_ols") and st_clean in cached_a.site_type_orth_1d_guide_ols)
-            else _SITE_TYPE_GUIDE_1D_CS_OLS.get(st_clean)
+    if s3_mode_norm in {"kd_orthogonal_physical_utr_decay_v1_25_1", "kd_orthogonal_physical_utr_decay"}:
+        # Immutable `v1.25.1` (`paper_benchmark_v1_25_1`) full-L_UTR physical decay mode
+        g1d_tup = (
+            (
+                cached_a.site_type_orth_1d_guide_ols.get(st_clean)
+                if (cached_a is not None and hasattr(cached_a, "site_type_orth_1d_guide_ols") and st_clean in cached_a.site_type_orth_1d_guide_ols)
+                else _SITE_TYPE_GUIDE_1D_CS_OLS.get(st_clean)
+            )
+            if eff_utr_len is not None
+            else None
         )
-        if eff_utr_len is not None
-        else None
+        if g1d_tup is not None:
+            icp_g, slp_g, mean_kd_g = g1d_tup
+            kd_use = float(predicted_ln_kd) if has_valid_kd else float(mean_kd_g)
+            expected_cs = icp_g + slp_g * kd_use
+        else:
+            ols_fb = (
+                cached_a.site_type_orth_ols.get(st_clean)
+                if (cached_a is not None and st_clean in cached_a.site_type_orth_ols)
+                else _SITE_TYPE_LNKD_CS_OLS.get(st_clean)
+            )
+            if ols_fb is not None and has_valid_kd and predicted_ln_kd is not None:
+                expected_cs = ols_fb[0] + ols_fb[1] * float(predicted_ln_kd)
+            else:
+                expected_cs = _AGARWAL_SEED_AFFINITY_MEAN_CS.get(st_clean, -0.12)
+
+        local_ctx_delta = max(-0.22, min(0.45, expected_cs - float(unadj_cs)))
+        phi_ctx = max(0.24, min(1.35, 0.55 + 0.95 * local_ctx_delta))
+        if eff_utr_len is not None and eff_utr_len > 0.0:
+            psi_dist = max(0.85, min(1.15, math.pow(S3_PHYSICAL_UTR_REFERENCE_NT / max(200.0, eff_utr_len), S3_PHYSICAL_UTR_DECAY_EXPONENT)))
+        else:
+            psi_dist = 1.0
+        return float(rep_scale) * max(0.18, min(1.35, phi_ctx * psi_dist))
+
+    # Canonical `v1.25.2` (`boundary_distance_physical_decay`, `[P1-1]` — zero RNA-seq labels!):
+    # Exact 3-predictor static TargetScan decomposition `CS ~ b0 + b_kd * ln K_D + b_lu * ln L_UTR + b_db * ln max(35, d_bound)`:
+    #   1) `eps_loc = (b0 + b_kd * ln K_D + b_lu * ln L_UTR + b_db * ln d_bound) - CS_s` isolates pure local context
+    #      (local AU, 3' pairing, SPS, TA) 100% orthogonal to `ln K_D`, `ln L_UTR`, and `ln d_bound`.
+    #   2) Replacing gene-global `ln L_UTR` attenuation with site-specific stop-codon / poly(A) boundary distance
+    #      `d_bound = min(utr_start, max(1, L_UTR - utr_end))` (Grimson et al. Mol Cell 2007; Agarwal et al. eLife 2015)
+    #      adds `-(b_lu + b_db) * (ln max(35, d_bound) - mean_ln_dbound)` with zero free parameters and zero RNA-seq labels!
+    has_coord = (
+        utr_start_nt is not None
+        and utr_end_nt is not None
+        and float(utr_start_nt) > 0.0
+        and float(utr_end_nt) > 0.0
     )
-    if g1d_tup is not None:
-        icp_g, slp_g, mean_kd_g = g1d_tup
-        kd_use = float(predicted_ln_kd) if has_valid_kd else float(mean_kd_g)
-        expected_cs = icp_g + slp_g * kd_use
-    else:
-        ols_fb = (
+    if eff_utr_len is None and not has_coord:
+        ols_fb0 = (
             cached_a.site_type_orth_ols.get(st_clean)
             if (cached_a is not None and st_clean in cached_a.site_type_orth_ols)
             else _SITE_TYPE_LNKD_CS_OLS.get(st_clean)
         )
-        if ols_fb is not None and has_valid_kd and predicted_ln_kd is not None:
-            expected_cs = ols_fb[0] + ols_fb[1] * float(predicted_ln_kd)
+        if ols_fb0 is not None and has_valid_kd and predicted_ln_kd is not None:
+            exp_cs0 = ols_fb0[0] + ols_fb0[1] * float(predicted_ln_kd)
         else:
-            expected_cs = _AGARWAL_SEED_AFFINITY_MEAN_CS.get(st_clean, -0.12)
+            exp_cs0 = _AGARWAL_SEED_AFFINITY_MEAN_CS.get(st_clean, -0.12)
+        d0 = max(-0.22, min(0.45, exp_cs0 - float(unadj_cs)))
+        return float(rep_scale) * max(0.24, min(1.35, 0.55 + 0.95 * d0))
 
-    local_ctx_delta = max(-0.22, min(0.45, expected_cs - float(unadj_cs)))
-    phi_ctx = max(0.24, min(1.35, 0.55 + 0.95 * local_ctx_delta))
-    if eff_utr_len is not None and eff_utr_len > 0.0:
-        psi_dist = max(0.85, min(1.15, math.pow(S3_PHYSICAL_UTR_REFERENCE_NT / max(200.0, eff_utr_len), S3_PHYSICAL_UTR_DECAY_EXPONENT)))
+    if not has_coord and eff_utr_len is not None and eff_utr_len > 0.0:
+        g1d_fb = (
+            cached_a.site_type_orth_1d_guide_ols.get(st_clean)
+            if (cached_a is not None and hasattr(cached_a, "site_type_orth_1d_guide_ols") and st_clean in cached_a.site_type_orth_1d_guide_ols)
+            else _SITE_TYPE_GUIDE_1D_CS_OLS.get(st_clean)
+        )
+        if g1d_fb is not None:
+            icp_f, slp_f, mkd_f = g1d_fb
+            exp_cs_f = icp_f + slp_f * (float(predicted_ln_kd) if has_valid_kd else float(mkd_f))
+        else:
+            exp_cs_f = _AGARWAL_SEED_AFFINITY_MEAN_CS.get(st_clean, -0.12)
+        phi_f = max(0.24, min(1.35, 0.55 + 0.95 * max(-0.22, min(0.45, exp_cs_f - float(unadj_cs)))))
+        psi_f = max(0.85, min(1.15, math.pow(S3_PHYSICAL_UTR_REFERENCE_NT / max(200.0, eff_utr_len), S3_PHYSICAL_UTR_DECAY_EXPONENT)))
+        return float(rep_scale) * max(0.18, min(1.35, phi_f * psi_f))
+
+    lu_eff = max(50.0, float(eff_utr_len) if eff_utr_len is not None else 1280.0, float(utr_end_nt or 0.0))
+    if has_coord and utr_start_nt is not None and utr_end_nt is not None:
+        d_stop = max(1.0, float(utr_start_nt))
+        d_polya = max(1.0, lu_eff - float(utr_end_nt))
+        d_bound = max(35.0, min(d_stop, d_polya))
     else:
-        psi_dist = 1.0
-    return float(rep_scale) * max(0.18, min(1.35, phi_ctx * psi_dist))
+        d_bound = max(35.0, 0.25 * lu_eff)
+    ln_db = math.log(d_bound)
+    bnd_cal = (
+        cached_a.site_type_boundary_s3_calib.get(st_clean)
+        if (
+            cached_a is not None
+            and hasattr(cached_a, "site_type_boundary_s3_calib")
+            and st_clean in cached_a.site_type_boundary_s3_calib
+            and len(cached_a.site_type_boundary_s3_calib[st_clean]) == 9
+        )
+        else _SITE_TYPE_BOUNDARY_S3_CALIB.get(st_clean)
+    )
+    if bnd_cal is not None:
+        b0_3, b_kd_3, b_lu_3, b_db_3, mean_llu_3, mean_ldb_3, slp_eb, mkd_eb, nmult_eb = bnd_cal
+        kd_eb = float(predicted_ln_kd) if has_valid_kd else float(mkd_eb)
+        ln_lu = math.log(lu_eff)
+        eps_loc = (b0_3 + b_kd_3 * kd_eb + b_lu_3 * ln_lu + b_db_3 * ln_db) - float(unadj_cs)
+        phys_decay = -0.5 * b_lu_3 * (ln_lu - mean_llu_3) - (0.5 * b_lu_3 + b_db_3) * (ln_db - mean_ldb_3)
+        delta_orth = max(-0.22, min(0.45, eps_loc + phys_decay))
+        raw_e_bound = max(0.18, min(1.35, 0.55 + 0.95 * delta_orth))
+        orth_eb = max(0.18, min(1.35, raw_e_bound - slp_eb * (kd_eb - mkd_eb)))
+        return float(rep_scale) * max(0.18, min(1.35, orth_eb * nmult_eb))
+    exp_cs_def = _AGARWAL_SEED_AFFINITY_MEAN_CS.get(st_clean, -0.12)
+    return float(rep_scale) * max(0.18, min(1.35, 0.55 + 0.95 * max(-0.22, min(0.45, exp_cs_def - float(unadj_cs)))))
 
 
 def compute_orthogonal_post_binding_efficacy(
@@ -258,15 +345,17 @@ def compute_orthogonal_post_binding_efficacy(
     *,
     predicted_ln_kd: float | None = None,
     utr_length_nt: float | int | None = None,
+    utr_start_1based: float | int | None = None,
+    utr_end_1based: float | int | None = None,
     gene_symbol: str | None = None,
     s3_mode: str = DEFAULT_S3_ORTHOGONALIZATION_MODE,
 ) -> float:
     """De-confounded local 3'UTR post-binding decay efficacy (`S3` — `pure_context_orthogonal`, `P1-1` & `P3-1`).
 
-    - Canonical `v1.25.1` (`s3_mode="kd_orthogonal_physical_utr_decay"`): orthogonalizes `context_score` against within-site-type
-      biochemical `ln K_D` (`|Spearman(eff, ln K_D)| < 0.005`, zero RNA-seq labels) while preserving monotone physical 3'UTR
-      poly(A)/stop-codon recruitment decay (`d e_post / d L_UTR < 0`, so short 3'UTRs are never inverted below ultra-long 3'UTRs).
-    - Historical immutable modes (`P2-5`): `"bivariate_utr_flat_v1_25_0"` (`paper_benchmark_v1_25_0`) and `"kd_only_v1_24"` (`v1.23.5`–`v1.24.1`).
+    - Canonical `v1.25.2` (`s3_mode="boundary_distance_physical_decay"`): removes both `ln K_D` and global `L_UTR`
+      confounding via unsupervised bivariate OLS (`0` RNA-seq labels) and multiplies by physical stop-codon / poly(A)
+      boundary distance `d_bound = min(utr_start, max(1, L_UTR - utr_end))` recruitment attenuation (`|Spearman(eff, ln K_D)| < 0.005`).
+    - Historical immutable modes (`P2-5`, `P1-4`): `"kd_orthogonal_physical_utr_decay_v1_25_1"`, `"bivariate_utr_flat_v1_25_0"`, `"kd_only_v1_24"`.
     - Thread-safe via C-implemented `@functools.lru_cache(maxsize=262144)` (`P3-1`).
     """
     cached_a = _atlas_sidecar_mod._CACHED_ATLAS
@@ -282,6 +371,8 @@ def compute_orthogonal_post_binding_efficacy(
     s3_norm = str(s3_mode or DEFAULT_S3_ORTHOGONALIZATION_MODE).strip().lower()
     lkd_key = round(float(predicted_ln_kd), 6) if (predicted_ln_kd is not None and math.isfinite(float(predicted_ln_kd))) else None
     ul_key = round(float(eff_utr_len), 1) if eff_utr_len is not None else None
+    us_key = round(float(utr_start_1based), 1) if (utr_start_1based is not None and float(utr_start_1based) > 0.0) else None
+    ue_key = round(float(utr_end_1based), 1) if (utr_end_1based is not None and float(utr_end_1based) > 0.0) else None
     return _cached_orthogonal_post_binding_efficacy(
         atlas_sha,
         round(float(unadj_cs), 6),
@@ -289,6 +380,8 @@ def compute_orthogonal_post_binding_efficacy(
         round(float(rep_scale), 6),
         lkd_key,
         ul_key,
+        us_key,
+        ue_key,
         s3_norm,
     )
 
@@ -1518,15 +1611,21 @@ def calibrate_gene_channels(
     direct_gain: float = CALIBRATED_DEGRADATION_GAIN,
     indirect_gain: float = CALIBRATED_INDIRECT_GAIN,
 ) -> tuple[float, float, dict[str, float]]:
-    """Single shared channel-continuous, synthesis-ceiling-bounded gene calibrator across perturbation, Shapley, and dose sweeps (`P1-4`).
+    """Single shared channel-continuous, synthesis-ceiling-bounded gene calibrator across perturbation, Shapley, and dose sweeps (`P1-4`, `P0-2`).
 
-    Returns `(calibrated_total_log2fc, headroom_log2fc, calibrated_channels_dict)`.
+    Returns `(calibrated_total_log2fc, calibrated_headroom_log2fc, calibrated_channels_dict)` where
+    `calibrated_channels_dict` also carries `"baseline_repression_headroom_raw_log2fc"` and
+    `"calibrated_repression_headroom_log2fc"` in consistent dimensional units (`H_g^(A,cal) = g_ind * H_g^(A,raw)`).
     """
     s_a = float(baseline_survival_a) if (baseline_survival_a is not None and 0.0 < float(baseline_survival_a) <= 1.0) else 0.0
     if not (0.0 < s_a <= 1.0):
         corr_fb = max(1.0, float(correction_r_fallback or 1.0))
         s_a = 1.0 / corr_fb
-    headroom_lfc = -math.log2(max(1e-6, min(1.0, s_a)))
+    raw_headroom_lfc = -math.log2(max(1e-6, min(1.0, s_a)))
+    mode_norm = str(calibration_mode or "nested_cv_calibrated").strip().lower()
+    is_uncal = mode_norm in {"off", "none", "uncalibrated", "raw_biophysical"}
+    eff_ind_gain = 1.0 if is_uncal else max(0.0, float(indirect_gain))
+    cal_headroom_lfc = eff_ind_gain * raw_headroom_lfc
     eff_disp = (
         float(endogenous_displacement_log2fc)
         if endogenous_displacement_log2fc is not None
@@ -1546,7 +1645,7 @@ def calibrate_gene_channels(
         perturbed_mirna_log2fc=perturbed_mirna_log2fc,
         endogenous_displacement_log2fc=eff_disp,
         tf_cascade_log2fc=tf_cascade_log2fc,
-        max_post_transcriptional_headroom_log2fc=headroom_lfc,
+        max_post_transcriptional_headroom_log2fc=cal_headroom_lfc,
     )
     chs = decompose_calibrated_channels(
         calibrated_total_log2fc=cal_tot,
@@ -1555,10 +1654,12 @@ def calibrate_gene_channels(
         other_mirnas_log2fc=float(other_mirnas_log2fc),
         nonlinear_interaction_log2fc=float(nonlinear_interaction_log2fc),
         tf_cascade_log2fc=float(tf_cascade_log2fc),
-        direct_gain=direct_gain,
-        indirect_gain=indirect_gain,
+        direct_gain=1.0 if is_uncal else direct_gain,
+        indirect_gain=eff_ind_gain,
     )
-    return cal_tot, headroom_lfc, chs
+    chs["baseline_repression_headroom_raw_log2fc"] = raw_headroom_lfc
+    chs["calibrated_repression_headroom_log2fc"] = cal_headroom_lfc
+    return cal_tot, cal_headroom_lfc, chs
 
 
 def apply_pre_steady_state_relaxation(
@@ -2053,10 +2154,7 @@ def compile_batched_coop_newton_plan(
     for cid_c, comp in enumerate(coupled_components):
         subpops = comp["subpops"]
         ents = comp["entries"]
-        if not comp.get("use_coop_tm"):
-            other_comps.append(comp)
-            other_comp_srcs.append((cid_c, (-1,)))
-            continue
+        use_coop_c = bool(comp.get("use_coop_tm"))
         act_sp_sig: list[tuple[int, ...]] = []
         m_conc_c = float(comp["m_conc"])
         rem_subpops: list[dict[str, Any]] = []
@@ -2164,7 +2262,7 @@ def compile_batched_coop_newton_plan(
                 {
                     "m_conc": m_conc_c,
                     "entries": ents,
-                    "use_coop_tm": True,
+                    "use_coop_tm": use_coop_c,
                     "pred_idx": comp.get("pred_idx"),
                     "subpops": rem_subpops,
                 }
@@ -2300,8 +2398,6 @@ def update_batched_coop_newton_plan_masses(
         return False
     cur_sig: list[tuple[int, tuple[tuple[int, ...], ...]]] = []
     for cid_c, comp in enumerate(coupled_components):
-        if not comp.get("use_coop_tm"):
-            continue
         sp_t = tuple(
             tuple(int(x) for x in sp_k["indices"])
             for sp_k in comp["subpops"]

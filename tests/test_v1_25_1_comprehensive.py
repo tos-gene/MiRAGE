@@ -156,11 +156,11 @@ class TestV1251Comprehensive(unittest.TestCase):
                 rc_doc = cli_main(["doctor", "--db", str(db), "--json"])
             self.assertEqual(rc_doc, 0)
             doc_json = json.loads(buf_doc.getvalue())
-            self.assertEqual(doc_json["modelVersion"], "1.25.1")
+            self.assertEqual(doc_json["modelVersion"], "1.25.2")
             self.assertTrue(doc_json.get("sidecarSha256"))
 
         fake_q = {
-            "modelVersion": "1.25.1",
+            "modelVersion": "1.25.2",
             "referenceDbContentHash": "sha256:" + ("3" * 64),
             "elapsedSeconds": 0.5,
             "allPillarsPassed": True,

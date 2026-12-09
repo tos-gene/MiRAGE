@@ -13,18 +13,28 @@ from typing import Any
 
 
 class _EngineCoreDynamicProxy:
-    """Zero-import-time dynamic proxy forwarding attribute access to `mirage_core.engine_core`."""
+    """Zero-import-time dynamic proxy forwarding attribute access to `mirage_core.engine_core` (`P2-3`)."""
 
-    __slots__ = ()
+    __slots__ = ("_mod",)
+
+    def __init__(self) -> None:
+        object.__setattr__(self, "_mod", None)
 
     def _resolve(self) -> Any:
+        mod = object.__getattribute__(self, "_mod")
+        if mod is not None:
+            return mod
         mod = sys.modules.get("mirage_core.engine_core")
         if mod is None:
             mod = importlib.import_module("mirage_core.engine_core")
+        object.__setattr__(self, "_mod", mod)
         return mod
 
     def __getattr__(self, name: str) -> Any:
-        return getattr(self._resolve(), name)
+        mod = object.__getattribute__(self, "_mod")
+        if mod is None:
+            mod = self._resolve()
+        return getattr(mod, name)
 
     def __setattr__(self, name: str, value: Any) -> None:
         setattr(self._resolve(), name, value)

@@ -135,24 +135,27 @@ def _ext04_null_chunk_worker(task: dict[str, Any]) -> tuple[int, float]:
 
 
 def _quantify_gse196460_post_tfx_shares(conn: sqlite3.Connection, ext_dir: Path) -> dict[str, Any]:
-    """Quantify post-transfection small-RNA loaded shares from `GSE196460_RAW.tar` (`GSM5884621..624`) (`Consensus 1.4`)."""
-    cache_dir = get_secure_user_cache_dir() / "gse196460_post_tfx_v1_25_1"
+    """Quantify post-transfection small-RNA loaded shares from `GSE196460_RAW.tar` (`GSM5884621..624`) (`Consensus 1.4`, `P2-6`)."""
+    base_cache_root = get_secure_user_cache_dir()
     tar_p = ext_dir / "GSE196460_RAW.tar"
     gff_p = ext_dir / "hsa_mirbase23.1.gff3"
     gtf_p = ext_dir / "gencode.v29.annotation.gtf.gz"
     key = hashlib.sha256(f"{B._sha256_file(tar_p)}|{B._sha256_file(gff_p)}".encode("utf-8")).hexdigest()[:24]
+    cache_dir = base_cache_root / "gse196460_post_tfx_v1_25_2"
     cache_json = cache_dir / f"post_tfx_{key}.json"
+    legacy_json = base_cache_root / "gse196460_post_tfx_v1_25_1" / f"post_tfx_{key}.json"
     if cache_json.is_file():
         raw_by_gsm = json.loads(cache_json.read_text(encoding="utf-8"))
+    elif legacy_json.is_file():
+        raw_by_gsm = json.loads(legacy_json.read_text(encoding="utf-8"))
     else:
         _, mirna_segs = prepare.annotations(gtf_p, gff_p)
         post_gsms = ("GSM5884617", "GSM5884618", "GSM5884621", "GSM5884622", "GSM5884623", "GSM5884624")
-        with tempfile.TemporaryDirectory() as td_bw:
-            tracks = prepare.extract_tracks(tar_p, post_gsms, Path(td_bw))
-            raw_by_gsm = {
-                gsm: prepare.signal(tracks, mirna_segs, gsm, sum_mature_loci=True)
-                for gsm in post_gsms
-            }
+        tracks = prepare.index_tar_tracks(tar_p, post_gsms)
+        raw_by_gsm = {
+            gsm: prepare.signal(tracks, mirna_segs, gsm, sum_mature_loci=True)
+            for gsm in post_gsms
+        }
         try:
             cache_dir.mkdir(parents=True, exist_ok=True)
             cache_json.write_text(json.dumps(raw_by_gsm, sort_keys=True), encoding="utf-8")
@@ -497,8 +500,10 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
                     "directTargetMeanPredictedLog2FC": round(dir_pred_mean, 6),
                 }
 
+            post_prov_hk = res_hk_meas.get("postPerturbationAgo2IpProvenance") or {}
             eff_loaded_hk = float(
-                ((res_hk_meas.get("postPerturbationAgo2IpProvenance") or {}).get("observedPerturbedLoadedShare"))
+                res_hk_meas.get("postPerturbationPoolShare")
+                or post_prov_hk.get("observedPerturbedLoadedShare")
                 or pt_info["measuredCalibratedAgo2Share"]
                 or raw_sh_hk
             )
@@ -506,6 +511,8 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
                 "targetGuide": mir_c,
                 "postTfxSampleIds": pt_info["sampleIds"],
                 "exposureAssayType": "total_small_rna",
+                "exposureIdentifiabilityTier": post_prov_hk.get("exposureIdentifiabilityTier"),
+                "unloadedDuplexConfoundingInterval": post_prov_hk.get("unloadedDuplexConfoundingInterval"),
                 "measuredRawSmallRnaShare": round(raw_sh_hk, 6),
                 "measuredCalibratedAgo2Share": pt_info["measuredCalibratedAgo2Share"],
                 "effectiveLoadedAgo2Share": round(eff_loaded_hk, 6),

@@ -116,10 +116,10 @@ class TestMirageV1235Comprehensive(unittest.TestCase):
     """End-to-end verification of all MiRAGE v1.23.5 scientific & engineering upgrades."""
 
     def test_version_and_schema_bump_v1_23_5(self) -> None:
-        self.assertEqual(MODEL_VERSION, "1.25.1")
-        self.assertEqual(CODE_PROVENANCE_VERSION, "MiRAGE-1.25.1")
+        self.assertEqual(MODEL_VERSION, "1.25.2")
+        self.assertEqual(CODE_PROVENANCE_VERSION, f"MiRAGE-{MODEL_VERSION}")
         self.assertEqual(ANALYSIS_STATE_SCHEMA_VERSION, 31)
-        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_1")
+        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_2")
 
     def test_ext01_prospective_trial_alias_provenance_and_template_rejection(self) -> None:
         # 1. Empty/unmeasured template bundle MUST NOT fabricate -0.35, 10 nM, or fixed timestamps
@@ -782,7 +782,7 @@ class TestMirageV1235Comprehensive(unittest.TestCase):
             site_dir = rp / "site_packages"
             with zipfile.ZipFile(wheels[0], "r") as zf:
                 names = set(zf.namelist())
-                self.assertIn("mirage_core/_resources/sidecars/mirage_biophysical_atlas_v1_25_1.npz", names)
+                self.assertIn("mirage_core/_resources/sidecars/mirage_biophysical_atlas_v1_25_2.npz", names)
                 self.assertIn("mirage_core/_resources/sql/schema.sql", names)
                 self.assertIn("mirage_core/_resources/data/tissues.tsv", names)
                 self.assertIn("mirage_core/_resources/public/index.html", names)

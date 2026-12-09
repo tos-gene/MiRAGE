@@ -27,15 +27,25 @@ VALID_POST_EXPOSURE_ASSAY_TYPES: frozenset[str] = frozenset(
 )
 
 
+T4_LIGASE_BACKGROUND_CAPTURE_FLOOR = 0.015  # Smooth non-specific fixed-adapter T4 RNA ligase background capture floor (`P0-4`)
+
+
 @functools.lru_cache(maxsize=4096)
-def _cached_guide_turner_single_strand_openness(seq_clean: str) -> float:
-    """Zero-free-parameter Turner (2004) / McCaskill 37 C mature guide unfolded accessibility `P_open(s)` (`P1-5`)."""
+def compute_guide_turner_single_strand_openness_thermo(seq_clean: str) -> float:
+    """Exact unclipped zero-parameter Turner (2004) / McCaskill 37 C mature guide unfolded probability `P_open(s) in (0, 1]` (`P0-4`)."""
     if len(seq_clean) < 16:
         return 1.0
     ddg = compute_turner2004_mccaskill_ddg_open(seq_clean, 0, len(seq_clean))
     if ddg <= -35.0:
         return 1.0
-    return max(0.025, min(1.0, 1.0 / (1.0 + math.exp(max(-12.0, min(12.0, ddg)) / TURNER_RT_310K_KCAL_MOL))))
+    return min(1.0, max(1e-6, 1.0 / (1.0 + math.exp(max(-12.0, min(12.0, ddg)) / TURNER_RT_310K_KCAL_MOL))))
+
+
+@functools.lru_cache(maxsize=4096)
+def _cached_guide_turner_single_strand_openness(seq_clean: str) -> float:
+    """Smoothly regularized fixed-adapter T4 RNA ligase capture efficiency `P_eff(s) = eps_lig + (1 - eps_lig) * P_open(s)` (`P0-4`)."""
+    p_open = compute_guide_turner_single_strand_openness_thermo(seq_clean)
+    return T4_LIGASE_BACKGROUND_CAPTURE_FLOOR + (1.0 - T4_LIGASE_BACKGROUND_CAPTURE_FLOOR) * p_open
 
 
 def _debiased_total_small_rna_to_ago2_weights(
@@ -172,6 +182,7 @@ def enrich_perturbation_rows_and_recommendations(
 
     p_set = perturbed_members_set or set()
     sib_set = (sibling_family_set or set()) - p_set
+    p_or_sib_set = p_set | sib_set
     has_channel_maps = repression_by_gene_mirna_b is not None
     use_counterfactual_survival = (counterfactual_sites_a is not None) or (counterfactual_sites_b is not None)
     cf_fams_by_guide: dict[str, tuple[str, ...]] | None = None
@@ -309,12 +320,18 @@ def enrich_perturbation_rows_and_recommendations(
 
         is_direct = g in direct_target_genes
         if use_counterfactual_survival:
-            if fast_point_only and not is_direct:
+            cf_a_g_cur = cf_a_outer.get(g)
+            cf_b_g_cur = cf_b_outer.get(g)
+            if (fast_point_only and not is_direct) or (
+                not is_direct
+                and not any(ent[0] in p_or_sib_set for ent in (cf_a_g_cur or ()))
+                and not any(ent[0] in p_or_sib_set for ent in (cf_b_g_cur or ()))
+            ):
                 pert_lfc, sib_lfc, other_lfc, nonlin_lfc, recon_err_lfc = 0.0, 0.0, p_lfc, 0.0, 0.0
             else:
                 pert_lfc, sib_lfc, other_lfc, nonlin_lfc, recon_err_lfc = eval_cf_fn(
-                    cf_a_outer.get(g),
-                    cf_b_outer.get(g),
+                    cf_a_g_cur,
+                    cf_b_g_cur,
                     p_lfc,
                     p_set,
                     sib_set,
@@ -2214,6 +2231,43 @@ def parse_post_perturbation_ago2_ip(
             f"基準状態 inputType は '{baseline_input_type}' です。厳密な前後比較には基準側も 'ago2_ip' で揃えることを推奨します。"
         )
 
+    unloaded_duplex_confounding: dict[str, Any] | None = None
+    if exposure_assay_type == "total_small_rna":
+        # P1-2: Explicit non-identifiability audit for vesicular / endosomal unloaded synthetic duplex excess
+        # (`Thomson et al., Nucleic Acids Res. 2013`: 50%-95% of post-transfection total small-RNA is non-RISC duplex)
+        raw_ref_sh = float(raw_small_rna_pert_share_out) if raw_small_rna_pert_share_out is not None else float(obs_pert_share)
+        odds_loaded = max(0.0, float(obs_pert_share)) / max(1e-9, 1.0 - min(0.999999, float(obs_pert_share)))
+        # Sensitivity over endosomal/vesicular sequestration fraction `phi_vesicle in [0.50, 0.95]` under `w^0.72` chaperone scaling
+        sh_phi95 = (odds_loaded * math.pow(0.05 / 0.50, 0.72)) / (1.0 + odds_loaded * math.pow(0.05 / 0.50, 0.72))
+        sh_phi50 = (odds_loaded * math.pow(0.50 / 0.15, 0.72)) / (1.0 + odds_loaded * math.pow(0.50 / 0.15, 0.72))
+        # HSC70/HSP90 chaperone-mediated RISC loading Michaelis-Menten saturation ceiling (`S_max = 0.65`)
+        mm_km_odds = 0.35
+        mm_sat_ceiling = 0.65 * (odds_loaded / (mm_km_odds + odds_loaded)) if odds_loaded > 0.0 else 0.0
+        unloaded_duplex_confounding = {
+            "vesicleSequestrationFractionRange": [0.50, 0.95],
+            "effectiveLoadedAgo2ShareInterval": [round(min(sh_phi95, obs_pert_share), 6), round(min(0.95, max(sh_phi50, obs_pert_share)), 6)],
+            "chaperoneMichaelisMentenSaturatedShare": round(mm_sat_ceiling, 6),
+            "rawTotalSmallRnaShare": round(raw_ref_sh, 6),
+            "identifiabilityNote": (
+                "Total cellular small-RNA-seq after synthetic mimic transfection mixes active AGO2-loaded guide with "
+                "endosomal/vesicular and cytoplasmic free unloaded duplexes (Thomson et al., NAR 2013); direct AGO2-IP/RIP "
+                "is required for point-identified loaded RISC share."
+            ),
+        }
+        if raw_ref_sh >= 0.25:
+            warn_list.append(
+                f"全細胞小分子RNA未装填ミミック混入注意 [total_small_rna_unloaded_duplex_confounding]: "
+                f"total_small_rna 生リード占有率 ({raw_ref_sh * 100.0:.1f}%) には小胞隔離・未装填二本鎖ミミックが混入し得るため、"
+                f"実効AGO2装填率の感度区間 [{unloaded_duplex_confounding['effectiveLoadedAgo2ShareInterval'][0] * 100.0:.1f}%, "
+                f"{unloaded_duplex_confounding['effectiveLoadedAgo2ShareInterval'][1] * 100.0:.1f}%] を記録しました。"
+            )
+
+    ident_tier = (
+        "direct_ago2_ip_oracle"
+        if exposure_assay_type == "ago2_ip_rip"
+        else ("indirect_total_small_rna_vesicle_confounded" if exposure_assay_type == "total_small_rna" else "nominal_assumed_prior")
+    )
+
     prov = {
         "sampleId": sample_id,
         "replicateCount": rep_count,
@@ -2225,6 +2279,8 @@ def parse_post_perturbation_ago2_ip(
         "perReplicateShareRangeByGuide": rep_range_by_guide,
         "denominatorScope": denom_scope,
         "exposureAssayType": exposure_assay_type,
+        "exposureIdentifiabilityTier": ident_tier,
+        "unloadedDuplexConfoundingInterval": unloaded_duplex_confounding,
         "measurementMode": measurement_mode,
         "baselineInputType": baseline_input_type,
         "baselineMatchedAgo2Ip": bool(baseline_input_type == "ago2_ip"),
@@ -2336,6 +2392,8 @@ def _reclassify_and_rebuild_perturbation_tables(
         "calibrated_candidate_1_5x",
         "calibrated_ago2_eviction_log2fc",
         "baseline_repression_headroom_log2fc",
+        "baseline_repression_headroom_raw_log2fc",
+        "calibrated_repression_headroom_log2fc",
         "antagonistic_direct_vs_eviction_cancellation",
         "fractional_derepression_eta",
         "competition_hijack_z_score",

@@ -9,11 +9,16 @@ import math
 import os
 import random
 import sqlite3
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 from zipfile import ZipFile
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.fetch_reference_data import (
     import_mirgenedb_compatibility,
@@ -120,8 +125,9 @@ class BrandingTests(unittest.TestCase):
         self.assertIn('id="vizBentoGrid"', html)
         self.assertIn('id="validationDesignerPanel"', html)
         self.assertIn('id="versionPill"', html)
-        self.assertIn("v1.25.1", html)
+        self.assertIn(f"v{MODEL_VERSION}", html)
         self.assertNotIn("v2.0.0", html)
+        self.assertIn('value="paper_benchmark_v1_25_2"', html)
         self.assertIn('value="paper_benchmark_v1_25_1"', html)
         self.assertIn('value="paper_benchmark_v1_25_0"', html)
         self.assertIn('value="paper_benchmark_v1_24_1"', html)
@@ -2451,7 +2457,7 @@ class Round3PeerReviewRegressionTests(unittest.TestCase):
                     "inputType": "ngs",
                     "dataUseAcknowledged": True,
                     "pastedText": "miRNA,expression\nhsa-miR-demo-a-5p,100\n",
-                    "options": {"maxMirnaMolecules": 200, "maxMrnaMolecules": 1000, "randomSeed": 7},
+                    "options": {"matchingMode": "stable_da", "maxMirnaMolecules": 200, "maxMrnaMolecules": 1000, "randomSeed": 7},
                 },
                 results_dir,
             )
@@ -2474,7 +2480,7 @@ class Round3PeerReviewRegressionTests(unittest.TestCase):
                     "inputType": "ago2_ip",
                     "dataUseAcknowledged": True,
                     "pastedText": "miRNA,expression\nhsa-miR-demo-a-5p,70\nhsa-miR-demo-b-5p,30\n",
-                    "options": {"maxMirnaMolecules": 200, "maxMrnaMolecules": 1000},
+                    "options": {"matchingMode": "stable_da", "maxMirnaMolecules": 200, "maxMrnaMolecules": 1000},
                 },
                 results_dir,
             )
@@ -2585,7 +2591,7 @@ class Round3PeerReviewRegressionTests(unittest.TestCase):
                     "inputType": "ngs",
                     "dataUseAcknowledged": True,
                     "pastedText": "miRNA,expression\nhsa-miR-pert-5p,80\nhsa-miR-other-5p,20\n",
-                    "options": {"maxMirnaMolecules": 200, "maxMrnaMolecules": 1000, "randomSeed": 11},
+                    "options": {"matchingMode": "stable_da", "maxMirnaMolecules": 200, "maxMrnaMolecules": 1000, "randomSeed": 11},
                 },
                 results_dir,
             )
@@ -2869,7 +2875,7 @@ class Round3PeerReviewRegressionTests(unittest.TestCase):
                     "inputType": "ngs",
                     "dataUseAcknowledged": True,
                     "pastedText": "miRNA,expression\nhsa-miR-test-a-5p,20\nhsa-miR-test-b-5p,20\nhsa-miR-endo-5p,960\n",
-                    "options": {"maxMirnaMolecules": 100, "maxMrnaMolecules": 1000, "randomSeed": 42},
+                    "options": {"matchingMode": "stable_da", "maxMirnaMolecules": 100, "maxMrnaMolecules": 1000, "randomSeed": 42},
                 },
                 results_dir,
             )
@@ -2961,7 +2967,7 @@ class Round4PeerReviewRegressionTests(unittest.TestCase):
                         "hsa-miR-16-2-3p,250\n"
                         "hsa-miR-endo-5p,400\n"
                     ),
-                    "options": {"maxMirnaMolecules": 1200, "maxMrnaMolecules": 5000, "randomSeed": 77},
+                    "options": {"matchingMode": "stable_da", "maxMirnaMolecules": 1200, "maxMrnaMolecules": 5000, "randomSeed": 77},
                 },
                 results_dir,
             )
@@ -7777,7 +7783,7 @@ class Round11V180ScientificRegressionTests(unittest.TestCase):
                 },
                 root / "res_p20",
             )
-            self.assertEqual(res_p18["modelVersion"], "1.25.1")
+            self.assertEqual(res_p18["modelVersion"], MODEL_VERSION)
             self.assertEqual(res_p18["analysisStateSchemaVersion"], 31)
             self.assertEqual(res_p18["summary"]["presetProfile"], "paper_benchmark_v1_20")
             # Backward-compatible historical preset aliases `paper_benchmark_v1_19`, `paper_benchmark_v1_18`, `paper_benchmark_v1_17`, & `paper_benchmark_v1_16` remain valid
@@ -7793,7 +7799,7 @@ class Round11V180ScientificRegressionTests(unittest.TestCase):
                 },
                 root / "res_p15_alias",
             )
-            self.assertEqual(res_p15_alias["modelVersion"], "1.25.1")
+            self.assertEqual(res_p15_alias["modelVersion"], MODEL_VERSION)
             self.assertEqual(res_p15_alias["analysisStateSchemaVersion"], 31)
             self.assertEqual(res_p15_alias["summary"]["presetProfile"], "paper_benchmark_v1_19")
 
@@ -15986,7 +15992,7 @@ class Round23V1200ScientificRegressionTests(unittest.TestCase):
                     },
                 )
                 self.assertEqual(st_a, 200)
-                self.assertEqual(out_a["modelVersion"], "1.25.1")
+                self.assertEqual(out_a["modelVersion"], MODEL_VERSION)
                 self.assertEqual(out_a["analysisStateSchemaVersion"], 31)
 
                 st_m, out_m = _invoke_post_json(
@@ -16256,8 +16262,8 @@ class TestRound24Loop2MediationDoseGuiBenchmark(unittest.TestCase):
     """Round 24 Loop 2 (provisional MiRAGE v1.22.0 -> v1.22.1, schema 23) regression suite covering virtual 5' isomiRs, FWL deconvolution, mediation, dose calibration, GUI & benchmark parity."""
 
     def test_r24_l2_01_v1_22_1_schema_and_virtual_5p_isomir_5nt_linear_bias(self) -> None:
-        self.assertEqual(analysis_mod.MODEL_VERSION, "1.25.1")
-        self.assertEqual(analysis_mod.CODE_PROVENANCE_VERSION, "MiRAGE-1.25.1")
+        self.assertEqual(analysis_mod.MODEL_VERSION, "1.25.2")
+        self.assertEqual(analysis_mod.CODE_PROVENANCE_VERSION, "MiRAGE-1.25.2")
         self.assertEqual(analysis_mod.ANALYSIS_STATE_SCHEMA_VERSION, 31)
         real_db = Path(__file__).resolve().parents[1] / "data" / "reference.sqlite"
         if not real_db.is_file():

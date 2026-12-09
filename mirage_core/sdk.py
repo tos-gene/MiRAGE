@@ -733,14 +733,37 @@ def extract_expression_from_anndata_grouped(
 
 
 class MirageEngine:
-    """High-level programmatic interface to MiRAGE v1.25.1 for single-cell, spatial, Snakemake & Nextflow workflows."""
+    """High-level programmatic interface to MiRAGE v1.25.2 for single-cell, spatial, Snakemake & Nextflow workflows."""
 
-    def __init__(self, db_path: str | Path | None = None, results_root: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        db_path: str | Path | None = None,
+        results_root: str | Path | None = None,
+        *,
+        max_cached_jobs: int = 16,
+    ) -> None:
+        from collections import OrderedDict
+
         self.db_path = Path(db_path).expanduser().resolve() if db_path else _default_db_path()
         self._owns_tmp = results_root is None
         self._tmp_obj: tempfile.TemporaryDirectory[str] | None = None
         self._explicit_results_root = Path(results_root).expanduser().resolve() if results_root is not None else None
-        self._in_memory_states: dict[str, dict[str, Any]] = {}
+        self._max_cached_jobs = max(1, int(max_cached_jobs))
+        self._in_memory_states: OrderedDict[str, dict[str, Any]] = OrderedDict()
+
+    def _remember_in_memory_state(self, job_id: str, state_obj: dict[str, Any]) -> None:
+        jid_s = str(job_id)
+        self._in_memory_states.pop(jid_s, None)
+        self._in_memory_states[jid_s] = state_obj
+        while len(self._in_memory_states) > self._max_cached_jobs:
+            self._in_memory_states.popitem(last=False)
+
+    def _get_in_memory_state(self, job_id: str) -> dict[str, Any] | None:
+        jid_s = str(job_id)
+        st = self._in_memory_states.get(jid_s)
+        if st is not None:
+            self._in_memory_states.move_to_end(jid_s)
+        return st
 
     @property
     def results_root(self) -> Path:
@@ -852,7 +875,7 @@ class MirageEngine:
         res = A.run_analysis(self.db_path, payload, self._ephemeral_or_results_root())
         in_mem_st = res.pop("_inMemoryState", None)
         if isinstance(in_mem_st, dict):
-            self._in_memory_states[str(res["jobId"])] = in_mem_st
+            self._remember_in_memory_state(str(res["jobId"]), in_mem_st)
         return res
 
     def predict_perturbation(
@@ -896,8 +919,9 @@ class MirageEngine:
             }
             if self._owns_tmp:
                 req["_skipDiskCsv"] = True
-            if jid in self._in_memory_states:
-                req["_inMemoryState"] = self._in_memory_states[jid]
+            st_mem = self._get_in_memory_state(jid)
+            if st_mem is not None:
+                req["_inMemoryState"] = st_mem
             for k_opt, v_opt in merged_extra.items():
                 if k_opt != "jobId":
                     req[k_opt] = v_opt
@@ -1084,7 +1108,7 @@ class MirageEngine:
                 tf_cascade_mode=tf_cascade_mode,
                 extra_options=extra_opts_g,
             )
-            st_g_mem = self._in_memory_states.get(str(res_g.get("jobId") or ""))
+            st_g_mem = self._get_in_memory_state(str(res_g.get("jobId") or ""))
             if isinstance(st_g_mem, dict):
                 eq_g_mem = st_g_mem.get("perGuideEquilibriumDataA")
                 if isinstance(eq_g_mem, dict) and eq_g_mem:
@@ -1217,8 +1241,9 @@ class MirageEngine:
             "effectTableText": effect_table_text,
             "perturbationScope": perturbation_scope,
         }
-        if jid_r in self._in_memory_states:
-            req["_inMemoryState"] = self._in_memory_states[jid_r]
+        st_r = self._get_in_memory_state(jid_r)
+        if st_r is not None:
+            req["_inMemoryState"] = st_r
         if self._owns_tmp:
             req["_skipDiskCsv"] = True
         if extra_payload:
@@ -1256,8 +1281,9 @@ class MirageEngine:
             "isomirB": isomir_b,
             "percentA": int(percent_a),
         }
-        if jid_i in self._in_memory_states:
-            req_iso["_inMemoryState"] = self._in_memory_states[jid_i]
+        st_i = self._get_in_memory_state(jid_i)
+        if st_i is not None:
+            req_iso["_inMemoryState"] = st_i
         return A.run_option_isomir(
             self.db_path,
             req_iso,
@@ -1282,8 +1308,9 @@ class MirageEngine:
         base_res = self.fit_baseline(mirna_counts=mirna_profile, baseline_tpm=baseline_rna, tissue=tissue, condition=condition)
         jid_d = str(base_res["jobId"])
         req: dict[str, Any] = {"jobId": jid_d, "mirna": mirna, "modality": modality}
-        if jid_d in self._in_memory_states:
-            req["_inMemoryState"] = self._in_memory_states[jid_d]
+        st_d = self._get_in_memory_state(jid_d)
+        if st_d is not None:
+            req["_inMemoryState"] = st_d
         if self._owns_tmp:
             req["_skipDiskCsv"] = True
         eff_series = empirical_dose_series if empirical_dose_series is not None else empirical_calibration_series
@@ -1329,8 +1356,9 @@ class MirageEngine:
         base_res = self.fit_baseline(mirna_counts=mirna_profile, baseline_tpm=baseline_rna, tissue=tissue, condition=condition)
         jid_s = str(base_res["jobId"])
         req_s: dict[str, Any] = {"jobId": jid_s, "mirna": mirna, "effect": effect}
-        if jid_s in self._in_memory_states:
-            req_s["_inMemoryState"] = self._in_memory_states[jid_s]
+        st_s = self._get_in_memory_state(jid_s)
+        if st_s is not None:
+            req_s["_inMemoryState"] = st_s
         return A.run_option_stoichiometry_sensitivity(
             self.db_path,
             req_s,

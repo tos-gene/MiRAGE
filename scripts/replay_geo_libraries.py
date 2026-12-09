@@ -38,6 +38,7 @@ from mirage_core.presets import (
     CALIBRATION_COEFFICIENT_PROVENANCE,
     V1_25_0_CANONICAL_PRESET,
     V1_25_1_CANONICAL_PRESET,
+    V1_25_2_CANONICAL_PRESET,
     build_ablation_solve_plan,
 )
 from scripts import benchmark_rank_contrast as ranking
@@ -56,7 +57,8 @@ MODES = (
     "continuous_langmuir_v1_24_1",
     "continuous_langmuir_v1_25_0",
     "continuous_langmuir_v1_25_1",
-    "continuous_langmuir_v1_25_1_eviction",
+    "continuous_langmuir_v1_25_2",
+    "continuous_langmuir_v1_25_2_eviction",
     "L7_minus_CDS",
     "L7_minus_S3",
     "L7_minus_S1",
@@ -72,15 +74,15 @@ SEQUENTIAL_ABLATION_CHAIN = (
     ("L4_Plus_CDS_Sweep_Raw", "L4_Plus_CDS_Sweep_Raw"),
     ("L5_Plus_KD_Orthogonal_S3_Raw", "L5_Plus_KD_Orthogonal_S3_Raw"),
     ("L6_Plus_Nonconserved_Sponge_S1_Raw", "L6_Plus_Nonconserved_Sponge_S1_Raw"),
-    ("L7_Full_Canonical_v1_25_1", "continuous_langmuir_v1_25_1"),
+    ("L7_Full_Canonical_v1_25_2", "continuous_langmuir_v1_25_2"),
     ("L8_Plus_Ribosome_Shielding_Probe", "L8_Plus_Ribosome_Shielding_Probe"),
     ("L9_Plus_Lineage_Stoichiometry_Probe", "L9_Plus_Lineage_Stoichiometry_Probe"),
 )
 LOLO_DROP_ONE_PAIRS = (
-    ("drop_CDS_30pct", "continuous_langmuir_v1_25_1", "L7_minus_CDS"),
-    ("drop_KD_Orthogonal_S3", "continuous_langmuir_v1_25_1", "L7_minus_S3"),
-    ("drop_Nonconserved_Sponge_S1", "continuous_langmuir_v1_25_1", "L7_minus_S1"),
-    ("drop_Amplitude_Calibration", "continuous_langmuir_v1_25_1", "L7_minus_Calibration"),
+    ("drop_CDS_30pct", "continuous_langmuir_v1_25_2", "L7_minus_CDS"),
+    ("drop_KD_Orthogonal_S3", "continuous_langmuir_v1_25_2", "L7_minus_S3"),
+    ("drop_Nonconserved_Sponge_S1", "continuous_langmuir_v1_25_2", "L7_minus_S1"),
+    ("drop_Amplitude_Calibration", "continuous_langmuir_v1_25_2", "L7_minus_Calibration"),
 )
 METRICS = (
     "hits_up_at_20",
@@ -193,8 +195,13 @@ def _run_single_contrast_modes(conn, db: Path, temp: Path, dbhash: str, pid: int
     base_occ_canonical = {}
     oof_channels_canonical = {}
     eviction_canonical = {}
-    _ = (ABLATION_LADDER_V1_24, V1_25_0_CANONICAL_PRESET, V1_25_1_CANONICAL_PRESET)
+    _ = (ABLATION_LADDER_V1_24, V1_25_0_CANONICAL_PRESET, V1_25_1_CANONICAL_PRESET, V1_25_2_CANONICAL_PRESET)
     cell_line_code = "HeLa" if cell == "HeLa" else "HEK293T"
+    # `[P2-6]` Build virtual mRNA profile once per contrast and chain warm-start free-guide equilibrium across modes
+    precomp_mrna = B.analysis_mod.build_mrna_profile_from_weights(
+        competition_tpm, 250_000, seed=42, include_molecule_stream=False
+    )
+    warm_ff_a: dict[str, float] | None = None
 
     def _extract_raw_and_cal(pred_raw: dict[str, float], rows_b: list[dict]) -> tuple[dict[str, float], dict[str, float]]:
         cal_p = {
@@ -216,7 +223,16 @@ def _run_single_contrast_modes(conn, db: Path, temp: Path, dbhash: str, pid: int
             conn, db, temp, jid, pid, profile, competition_tpm,
             matching_mode=base_mode, site_overlap_mode="competitive", cached_db_hash=dbhash,
             tissue_code_override=cell_line_code, persist_disk=False,
+            precomputed_mrna_profile_and_ranks=precomp_mrna,
+            initial_f_free_by_guide=warm_ff_a,
         )
+        eq_a_bm = st.get("perGuideEquilibriumDataA") or {}
+        if eq_a_bm:
+            warm_ff_a = {
+                str(mk): float(vk["freeAgo2PerMrna"])
+                for mk, vk in eq_a_bm.items()
+                if isinstance(vk, dict) and float(vk.get("freeAgo2PerMrna", 0.0)) > 0.0
+            } or warm_ff_a
         res = B.run_option_mirna_perturbation(
             db,
             dict(
@@ -261,7 +277,16 @@ def _run_single_contrast_modes(conn, db: Path, temp: Path, dbhash: str, pid: int
             local_accessibility_mode=str(s_opts.get("localAccessibilityMode", "off")),
             tissue_code_override=cell_line_code,
             persist_disk=False,
+            precomputed_mrna_profile_and_ranks=precomp_mrna,
+            initial_f_free_by_guide=warm_ff_a,
         )
+        eq_a_pl = st.get("perGuideEquilibriumDataA") or {}
+        if eq_a_pl:
+            warm_ff_a = {
+                str(mk): float(vk["freeAgo2PerMrna"])
+                for mk, vk in eq_a_pl.items()
+                if isinstance(vk, dict) and float(vk.get("freeAgo2PerMrna", 0.0)) > 0.0
+            } or warm_ff_a
         req_s = dict(
             jobId=jid, _inMemoryState=st, mirna=guide, effect="mimic_35pct", tfCascadeMode="off",
             evaluateDoseStability=False, pointPredictionOnly=True,
@@ -308,16 +333,27 @@ def _run_single_contrast_modes(conn, db: Path, temp: Path, dbhash: str, pid: int
                         float(r_b.get("log2_fold_change") or 0.0),
                         float(r_b.get("perturbed_mirna_log2fc") or 0.0),
                         float(r_b.get("endogenous_displacement_log2fc") or 0.0),
-                        float(r_b.get("baseline_repression_headroom_log2fc") or 0.0),
+                        float(
+                            r_b.get("baseline_repression_headroom_raw_log2fc")
+                            if r_b.get("baseline_repression_headroom_raw_log2fc") is not None
+                            else (r_b.get("baseline_repression_headroom_log2fc") or 0.0)
+                        ),
                     )
                     eviction_canonical[gs_b] = float(r_b.get("calibrated_ago2_eviction_log2fc") or 0.0)
             evic_full_map = {str(gk): 0.0 for gk in cal_p}
             for r_b in (rows_b or []):
                 gs_e = str(r_b.get("Gene_Symbol") or "")
                 if gs_e:
-                    evic_full_map[gs_e] = float(r_b.get("calibrated_ago2_eviction_log2fc") or 0.0)
-            preds_modes["continuous_langmuir_v1_25_1_eviction"] = evic_full_map
-            configs["continuous_langmuir_v1_25_1_eviction"] = st["effectiveModelConfigHash"]
+                    ev_raw_v = float(r_b.get("calibrated_ago2_eviction_log2fc") or 0.0)
+                    cal_net_v = float(cal_p.get(gs_e, r_b.get("calibrated_log2_fold_change") or 0.0))
+                    is_dir_e = bool(r_b.get("is_direct_target"))
+                    # `[P1-3]` Domain-consistent physical eviction derepression head:
+                    # On non-targets (`MRE_pert = 0`), reports pure endogenous AGO2 eviction (`calibrated_ago2_eviction_log2fc`);
+                    # on direct targets (`MRE_pert > 0`), caps at `min(cal_net_v, ev_raw_v)` so net-repressed direct targets
+                    # (`cal_net_v <= 0`) are never falsely ranked as positive derepression candidates.
+                    evic_full_map[gs_e] = min(cal_net_v, ev_raw_v) if is_dir_e else ev_raw_v
+            preds_modes["continuous_langmuir_v1_25_2_eviction"] = evic_full_map
+            configs["continuous_langmuir_v1_25_2_eviction"] = st["effectiveModelConfigHash"]
         shutil.rmtree(temp / jid, ignore_errors=True)
 
     return preds_modes, configs, delta_occ_canonical, base_occ_canonical, oof_channels_canonical, eviction_canonical
@@ -496,7 +532,7 @@ def run(args):
                 for zs_m, zs_pred_src in (
                     ("TargetScan", {g: 0.0 for g in nontarget_obs}),
                     ("loading_competition_only", {g: float(preds["loading_competition_only"][g]) for g in nontarget_obs}),
-                    ("continuous_langmuir_v1_25_1_eviction", {g: float(evic_map_c.get(g, preds["continuous_langmuir_v1_25_1"][g])) for g in nontarget_obs}),
+                    ("continuous_langmuir_v1_25_2_eviction", {g: float(evic_map_c.get(g, preds["continuous_langmuir_v1_25_2"][g])) for g in nontarget_obs}),
                 ):
                     ev_zs = B.evaluate_perturbation_metrics_v14(
                         nontarget_obs, zs_pred_src, set(), set(), math.log2(1.5), is_calibrated_lfc=True
@@ -538,7 +574,7 @@ def run(args):
                            controlsByTreated=[[design[i]["sampleId"] for i in pool] for pool in pools],
                            metrics=vals,
                            zeroSiteBlindSpotMetrics=zero_site_metrics,
-                           _fwlTriples=[(float(d_occ_c.get(g, 0.0)), float(preds["continuous_langmuir_v1_25_1"][g]), float(observed[g])) for g in eval_genes],
+                           _fwlTriples=[(float(d_occ_c.get(g, 0.0)), float(preds["continuous_langmuir_v1_25_2"][g]), float(observed[g])) for g in eval_genes],
                            _oofPayload=(dict(observed), set(direct), dict(oof_chs_c)),
                            _baseOccSample=(ctpm, b_occ_c) if cond == sorted_guides[0][0] else None)
                 matched_pairs = [(t, c) for t in treated for c, lib in enumerate(design)
@@ -648,7 +684,7 @@ def run(args):
                 calibration_mode="nested_cv_calibrated",
                 perturbed_mirna_log2fc=p_ch,
                 endogenous_displacement_log2fc=i_ch,
-                max_post_transcriptional_headroom_log2fc=hr_v,
+                max_post_transcriptional_headroom_log2fc=max(0.0, float(gi)) * hr_v,
             )
             pred_te[gk] = yc
             sq_errs.append((y_obs - yc) ** 2)
@@ -707,7 +743,7 @@ def run(args):
     }
 
     zero_site_macro: dict[str, dict[str, float | None]] = {}
-    for zs_m in ("TargetScan", "loading_competition_only", "continuous_langmuir_v1_25_1_eviction"):
+    for zs_m in ("TargetScan", "loading_competition_only", "continuous_langmuir_v1_25_2_eviction"):
         zero_site_macro[zs_m] = {}
         for zk in ("roc_up_zero_site", "ap_up_zero_site", "hits_up_at_20_zero_site", "physiological_up_0_25_cand_count", "physiological_up_0_25_precision"):
             zvs = [
@@ -884,7 +920,7 @@ def render_ablation_markdown(report: dict) -> str:
             "",
             "| Evaluation Regime | Mean Calib Slope | Mean RMSE (log2FC) | Down >=1.5x Cands | Down >=1.5x Precision |",
             "|---|---:|---:|---:|---:|",
-            f"| Fixed Canonical (`1.84 / 2.25`) | {_fmt_opt(scores['continuous_langmuir_v1_25_1'].get('cal_slope_all'), 4)} | NA | {_fmt_opt(scores['continuous_langmuir_v1_25_1'].get('cand_count_down_1_5x'), 2)} | {_fmt_opt(scores['continuous_langmuir_v1_25_1'].get('prec_down_1_5x'), 4)} |",
+            f"| Fixed Canonical (`1.84 / 2.25`) | {_fmt_opt(scores['continuous_langmuir_v1_25_2'].get('cal_slope_all'), 4)} | NA | {_fmt_opt(scores['continuous_langmuir_v1_25_2'].get('cand_count_down_1_5x'), 2)} | {_fmt_opt(scores['continuous_langmuir_v1_25_2'].get('prec_down_1_5x'), 4)} |",
             f"| **28-Fold Leave-One-Perturbation-Out (`LOPO OOF`)** | {_fmt_opt(lopo_m.get('cal_slope_all'), 4)} | {_fmt_opt(lopo_m.get('rmse_all'), 4)} | {_fmt_opt(lopo_m.get('cand_count_down_1_5x'), 2)} | {_fmt_opt(lopo_m.get('prec_down_1_5x'), 4)} |",
             f"| **2-Fold Leave-One-Cell-Line-Out (`HeLa <-> HEK293FT LOCO`)** | {_fmt_opt(loco_m.get('cal_slope_all'), 4)} | {_fmt_opt(loco_m.get('rmse_all'), 4)} | {_fmt_opt(loco_m.get('cand_count_down_1_5x'), 2)} | {_fmt_opt(loco_m.get('prec_down_1_5x'), 4)} |",
         ])
@@ -900,7 +936,7 @@ def render_ablation_markdown(report: dict) -> str:
         for zs_k, zs_lbl in (
             ("TargetScan", "Static TargetScan 8.0 (`0.0` blind spot)"),
             ("loading_competition_only", "MiRAGE `loading_competition_only` (`L2`)"),
-            ("continuous_langmuir_v1_25_1_eviction", "MiRAGE `v1.25.1` Physical Eviction Head (`calibrated_ago2_eviction_log2fc`)"),
+            ("continuous_langmuir_v1_25_2_eviction", "MiRAGE `v1.25.2` Physical Eviction Head (`calibrated_ago2_eviction_log2fc` on `MRE_pert = 0`)"),
         ):
             zr = zs_a.get(zs_k) or {}
             md_ab.append(
@@ -908,21 +944,23 @@ def render_ablation_markdown(report: dict) -> str:
                 f"| {_fmt_opt(zr.get('hits_up_at_20_zero_site'), 2)} | {_fmt_opt(zr.get('physiological_up_0_25_cand_count'), 2)} "
                 f"| {_fmt_opt(zr.get('physiological_up_0_25_precision'), 4)} |"
             )
-    if "continuous_langmuir_v1_25_1" in scores and "continuous_langmuir_v1_25_1_eviction" in scores:
-        sc_net = scores["continuous_langmuir_v1_25_1"]
-        sc_evi = scores["continuous_langmuir_v1_25_1_eviction"]
+    if "continuous_langmuir_v1_25_2" in scores and "continuous_langmuir_v1_25_2_eviction" in scores:
+        sc_net = scores["continuous_langmuir_v1_25_2"]
+        sc_evi = scores["continuous_langmuir_v1_25_2_eviction"]
+        sc_v1251 = scores.get("continuous_langmuir_v1_25_1") or {}
         sc_v1250 = scores.get("continuous_langmuir_v1_25_0") or {}
         sc_v1241 = scores.get("continuous_langmuir_v1_24_1") or {}
         md_ab.extend([
             "",
-            "## 6. Dual Causal Head & Historical Preset Comparison (`v1.24.1` vs `v1.25.0` vs `v1.25.1`)",
+            "## 6. Dual Causal Head & Historical Preset Comparison (`v1.24.1` vs `v1.25.0` vs `v1.25.1` vs `v1.25.2`)",
             "",
             "| Causal Head / Historical Preset | Down Hits@20 | Up Hits@20 | Up ROC-AUC | Up AP | Calib Slope |",
             "|---|---:|---:|---:|---:|---:|",
             f"| `continuous_langmuir_v1_24_1` (Historical `v1.24.1`, 13-nt clash, 1D `ln K_D` S3) | {_fmt_opt(sc_v1241.get('hits_down_at_20'), 2)} | {_fmt_opt(sc_v1241.get('hits_up_at_20'), 2)} | {_fmt_opt(sc_v1241.get('roc_up_all'), 4)} | {_fmt_opt(sc_v1241.get('ap_up_all'), 4)} | {_fmt_opt(sc_v1241.get('cal_slope_all'), 4)} |",
             f"| `continuous_langmuir_v1_25_0` (Historical `v1.25.0`, 7-nt clash, bivariate flat-UTR S3) | {_fmt_opt(sc_v1250.get('hits_down_at_20'), 2)} | {_fmt_opt(sc_v1250.get('hits_up_at_20'), 2)} | {_fmt_opt(sc_v1250.get('roc_up_all'), 4)} | {_fmt_opt(sc_v1250.get('ap_up_all'), 4)} | {_fmt_opt(sc_v1250.get('cal_slope_all'), 4)} |",
-            f"| **`continuous_langmuir_v1_25_1` (Canonical Net Transcriptome Head)** | **{_fmt_opt(sc_net.get('hits_down_at_20'), 2)}** | **{_fmt_opt(sc_net.get('hits_up_at_20'), 2)}** | **{_fmt_opt(sc_net.get('roc_up_all'), 4)}** | **{_fmt_opt(sc_net.get('ap_up_all'), 4)}** | **{_fmt_opt(sc_net.get('cal_slope_all'), 4)}** |",
-            f"| **`continuous_langmuir_v1_25_1_eviction` (Physical AGO2-Eviction Derepression Head)** | {_fmt_opt(sc_evi.get('hits_down_at_20'), 2)} | **{_fmt_opt(sc_evi.get('hits_up_at_20'), 2)}** | **{_fmt_opt(sc_evi.get('roc_up_all'), 4)}** | **{_fmt_opt(sc_evi.get('ap_up_all'), 4)}** | {_fmt_opt(sc_evi.get('cal_slope_all'), 4)} |",
+            f"| `continuous_langmuir_v1_25_1` (Historical `v1.25.1`, 7-nt clash, full-`L_UTR` decay S3) | {_fmt_opt(sc_v1251.get('hits_down_at_20'), 2)} | {_fmt_opt(sc_v1251.get('hits_up_at_20'), 2)} | {_fmt_opt(sc_v1251.get('roc_up_all'), 4)} | {_fmt_opt(sc_v1251.get('ap_up_all'), 4)} | {_fmt_opt(sc_v1251.get('cal_slope_all'), 4)} |",
+            f"| **`continuous_langmuir_v1_25_2` (Canonical Net Transcriptome Head, `d_bound` S3)** | **{_fmt_opt(sc_net.get('hits_down_at_20'), 2)}** | **{_fmt_opt(sc_net.get('hits_up_at_20'), 2)}** | **{_fmt_opt(sc_net.get('roc_up_all'), 4)}** | **{_fmt_opt(sc_net.get('ap_up_all'), 4)}** | **{_fmt_opt(sc_net.get('cal_slope_all'), 4)}** |",
+            f"| **`continuous_langmuir_v1_25_2_eviction` (Domain-Consistent Physical Eviction Derepression Head)** | {_fmt_opt(sc_evi.get('hits_down_at_20'), 2)} | **{_fmt_opt(sc_evi.get('hits_up_at_20'), 2)}** | **{_fmt_opt(sc_evi.get('roc_up_all'), 4)}** | **{_fmt_opt(sc_evi.get('ap_up_all'), 4)}** | {_fmt_opt(sc_evi.get('cal_slope_all'), 4)} |",
         ])
     return "\n".join(md_ab) + "\n"
 

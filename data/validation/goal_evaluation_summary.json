@@ -1,7 +1,7 @@
 {
   "computationalAndPublicGeoReadinessPct": 100.0,
-  "computationalAndPublicGeoPassedItems": 354,
-  "computationalAndPublicGeoTotalItems": 354,
+  "computationalAndPublicGeoPassedItems": 363,
+  "computationalAndPublicGeoTotalItems": 363,
   "prospectiveWetlabTrialGate": {
     "id": "EXT-03",
     "passed": 0,
@@ -10,19 +10,19 @@
     "turnkeyKitCommand": "mirage design-ext03 --mirna hsa-miR-155-5p --gene SOCS1 --out-dir ./ext03_kit"
   },
   "scientificReadinessPct": 95,
-  "modelVersion": "1.25.1",
+  "modelVersion": "1.25.2",
   "analysisStateSchemaVersion": 31,
-  "elapsedSeconds": 35.54,
-  "passedItems": 354,
-  "totalItems": 355,
-  "achievementPct": 99.72,
-  "softwareAndDbPassedItems": 351,
-  "softwareAndDbTotalItems": 351,
+  "elapsedSeconds": 100.16,
+  "passedItems": 363,
+  "totalItems": 364,
+  "achievementPct": 99.73,
+  "softwareAndDbPassedItems": 360,
+  "softwareAndDbTotalItems": 360,
   "softwareAndDbAchievementPct": 100.0,
   "breakdown": {
     "unitTests": {
-      "passed": 254,
-      "total": 254,
+      "passed": 258,
+      "total": 258,
       "skipped": 0,
       "failedIds": []
     },
@@ -31,8 +31,8 @@
       "total": 28
     },
     "round24ScientificAndParityGate": {
-      "passed": 69,
-      "total": 69,
+      "passed": 74,
+      "total": 74,
       "failedIds": []
     },
     "publicGeoExternalEmpiricalDatasets": {
@@ -490,7 +490,7 @@
       "detail": {
         "cli_rc": 0,
         "showcases_ok": true,
-        "hmga2_sc1_lfc": 0.62,
+        "hmga2_sc1_lfc": 0.6222,
         "db_mtime_unchanged": true
       }
     },
@@ -549,7 +549,7 @@
       "detail": {
         "async_endpoint_routing": true,
         "strict_csp_clean": true,
-        "modelVersion": "1.25.1",
+        "modelVersion": "1.25.2",
         "schemaVersion": 31
       }
     },
@@ -717,7 +717,7 @@
       "category": "round24_scientific_gate",
       "passed": true,
       "detail": {
-        "defaultCanonicalPresetId": "paper_benchmark_v1_25_1",
+        "defaultCanonicalPresetId": "paper_benchmark_v1_25_2",
         "ablationLadderCount": 12
       }
     },
@@ -769,7 +769,7 @@
           "biologicalReplicates": 4,
           "pairedIndirectSdAssumedLog2FC": 0.1,
           "quadrant2HijackMdes80PctLog2FC": 0.2012,
-          "leadHijackSensorPredictedLog2FC": 0.3555,
+          "leadHijackSensorPredictedLog2FC": 0.3554,
           "hijackPoweredAt80Pct": true,
           "stage2BinomialMinPassDonors": 3,
           "stage2AssumedPerDonorHitProb": 0.85,
@@ -812,8 +812,73 @@
       "category": "round24_scientific_gate",
       "passed": true,
       "detail": {
-        "mir1DebiasedAgo2Share": 0.37162,
-        "mir124DebiasedAgo2Share": 0.51936
+        "mir1DebiasedAgo2Share": 0.38885,
+        "mir124DebiasedAgo2Share": 0.49699
+      }
+    },
+    {
+      "id": "R35-01_v1_25_2_pegrna_zero_mirnome_7mer_collisions_and_u6_plus1g_pol3_safety",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "ensembl3UtrConstructsVerified": 79,
+        "inSituMirnome7merCollisions": 0,
+        "missingU6Plus1G": 0,
+        "unflaggedU6Pol3Tttt": 0
+      }
+    },
+    {
+      "id": "R35-02_v1_25_2_dimension_consistent_headroom_and_eta_hijack_scale_invariance",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "etaCal": 0.59080307,
+        "etaRaw": 0.59080307,
+        "absDiff": 0.0
+      }
+    },
+    {
+      "id": "R35-03_v1_25_2_default_preset_unification_and_s3_boundary_distance_orthogonality",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "defaultPreset": "paper_benchmark_v1_25_2",
+        "spearmanVsLnKd": 0.004231,
+        "spearmanVsLnBoundaryDist": -0.430323,
+        "eProxLongUtr": 0.82902,
+        "eMidLongUtr": 0.70355
+      }
+    },
+    {
+      "id": "R35-04_v1_25_2_cold_disk_step2_and_8vertex_shapley_latency_and_csr_v2_sparse_tf",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "coldDiskStep2Seconds": 1.993,
+        "shapley8VertexSeconds": 2.147,
+        "csrFormatVersion": 2,
+        "sparseTfMatrix": true
+      }
+    },
+    {
+      "id": "R35-05_v1_25_2_post_perturbation_exposure_provenance_and_unloaded_duplex_interval",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "exposureIdentifiabilityTier": "indirect_total_small_rna_vesicle_confounded",
+        "unloadedDuplexConfoundingInterval": {
+          "vesicleSequestrationFractionRange": [
+            0.5,
+            0.95
+          ],
+          "effectiveLoadedAgo2ShareInterval": [
+            0.387921,
+            0.88782
+          ],
+          "chaperoneMichaelisMentenSaturatedShare": 0.588114,
+          "rawTotalSmallRnaShare": 0.8,
+          "identifiabilityNote": "Total cellular small-RNA-seq after synthetic mimic transfection mixes active AGO2-loaded guide with endosomal/vesicular and cytoplasmic free unloaded duplexes (Thomson et al., NAR 2013); direct AGO2-IP/RIP is required for point-identified loaded RISC share."
+        }
       }
     },
     {

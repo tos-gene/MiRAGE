@@ -30,7 +30,7 @@ except ImportError:  # pragma: no cover
     np = None  # type: ignore
     HAS_NUMPY = False
 
-CSR_STORE_FORMAT_VERSION = 1
+CSR_STORE_FORMAT_VERSION = 2
 
 SiteRecordTuple = tuple[str, str, int, int, str, float, float, float, float, float | None]
 
@@ -46,10 +46,10 @@ class _CsrTableBacking:
         "txs",
         "stypes",
         "owner_indptr",
+        "owner_pair_indptr",
         "pair_owner_ids",
         "pair_gene_ids",
         "pair_indptr",
-        "pair_lookup",
         "gene_id_arr",
         "tx_id_arr",
         "us_arr",
@@ -69,6 +69,7 @@ class _CsrTableBacking:
         txs: tuple[str, ...],
         stypes: tuple[str, ...],
         owner_indptr: Any,
+        owner_pair_indptr: Any,
         pair_owner_ids: Any,
         pair_gene_ids: Any,
         pair_indptr: Any,
@@ -90,15 +91,10 @@ class _CsrTableBacking:
         self.txs = tuple(intern(s) for s in txs)
         self.stypes = tuple(intern(s) for s in stypes)
         self.owner_indptr = owner_indptr
+        self.owner_pair_indptr = owner_pair_indptr
         self.pair_owner_ids = pair_owner_ids
         self.pair_gene_ids = pair_gene_ids
         self.pair_indptr = pair_indptr
-        # Compact integer-packed `(owner_id << 32) | gene_id -> pair_idx` index (~2-4 MB vs 150 MB tuple dict)
-        p_own_l = pair_owner_ids.tolist()
-        p_gen_l = pair_gene_ids.tolist()
-        self.pair_lookup: dict[int, int] = {
-            ((int(o_i) << 32) | int(g_i)): idx_p for idx_p, (o_i, g_i) in enumerate(zip(p_own_l, p_gen_l))
-        }
         self.gene_id_arr = gene_id_arr
         self.tx_id_arr = tx_id_arr
         self.us_arr = us_arr
@@ -412,10 +408,10 @@ class CsrPairSiteMap(Mapping[tuple[str, str], Sequence[SiteRecordTuple]]):
         self._b = backing
 
     def __bool__(self) -> bool:
-        return self._b is not None and len(self._b.pair_lookup) > 0
+        return self._b is not None and int(self._b.pair_gene_ids.shape[0]) > 0
 
     def __len__(self) -> int:
-        return len(self._b.pair_lookup) if self._b is not None else 0
+        return int(self._b.pair_gene_ids.shape[0]) if self._b is not None else 0
 
     def _resolve_pair_idx(self, key: object) -> int | None:
         if self._b is None or not isinstance(key, tuple) or len(key) != 2:
@@ -426,7 +422,15 @@ class CsrPairSiteMap(Mapping[tuple[str, str], Sequence[SiteRecordTuple]]):
         gid = self._b.gene_to_id.get(key[1])
         if gid is None:
             return None
-        return self._b.pair_lookup.get((oid << 32) | gid)
+        p_lo = int(self._b.owner_pair_indptr[oid])
+        p_hi = int(self._b.owner_pair_indptr[oid + 1])
+        if p_hi <= p_lo:
+            return None
+        sub_g = self._b.pair_gene_ids[p_lo:p_hi]
+        pos = int(np.searchsorted(sub_g, gid))
+        if pos < (p_hi - p_lo) and int(sub_g[pos]) == gid:
+            return p_lo + pos
+        return None
 
     def __contains__(self, key: object) -> bool:
         return self._resolve_pair_idx(key) is not None
@@ -520,14 +524,19 @@ def _serialize_owner_dict_to_csr(
 ) -> dict[str, Any]:
     assert HAS_NUMPY and np is not None
     owners = sorted(by_owner.keys())
-    gene_vocab: dict[str, int] = {}
+    all_genes_set: set[str] = set()
+    for recs_g in by_owner.values():
+        for rec_g in recs_g:
+            all_genes_set.add(rec_g[0])
+    genes_list: list[str] = sorted(all_genes_set)
+    gene_vocab: dict[str, int] = {gn_k: i_g for i_g, gn_k in enumerate(genes_list)}
     tx_vocab: dict[str, int] = {"": 0}
     stype_vocab: dict[str, int] = {"": 0}
-    genes_list: list[str] = []
     txs_list: list[str] = [""]
     stypes_list: list[str] = [""]
 
     owner_indptr = [0]
+    owner_pair_indptr = [0]
     pair_owner_ids: list[int] = []
     pair_gene_ids: list[int] = []
     pair_indptr = [0]
@@ -542,43 +551,36 @@ def _serialize_owner_dict_to_csr(
     row_cursor = 0
     for oid, own in enumerate(owners):
         recs = by_owner[own]
-        prev_gid = -1
+        # Group by ascending `gid` within each owner so `pair_gene_ids[p_lo:p_hi]` supports zero-dict `mmap` binary search (`P2-1`)
+        by_gid: dict[int, list[SiteRecordTuple]] = {}
         for rec in recs:
-            gn, tx, us, ue, stp, ucs, wcs, dair, ka_r, r_kd = rec
-            gid = gene_vocab.get(gn)
-            if gid is None:
-                gid = len(genes_list)
-                gene_vocab[gn] = gid
-                genes_list.append(gn)
-            tid = tx_vocab.get(tx)
-            if tid is None:
-                tid = len(txs_list)
-                tx_vocab[tx] = tid
-                txs_list.append(tx)
-            sid = stype_vocab.get(stp)
-            if sid is None:
-                sid = len(stypes_list)
-                stype_vocab[stp] = sid
-                stypes_list.append(stp)
-
-            if gid != prev_gid:
-                if prev_gid >= 0:
-                    pair_indptr.append(row_cursor)
-                pair_owner_ids.append(oid)
-                pair_gene_ids.append(gid)
-                prev_gid = gid
-
-            gene_ids_col.append(gid)
-            tx_ids_col.append(tid)
-            us_col.append(int(us))
-            ue_col.append(int(ue))
-            stype_col.append(sid)
-            floats_col.append(
-                (float(ucs), float(wcs), float(dair), float(ka_r), (math.nan if r_kd is None else float(r_kd)))
-            )
-            row_cursor += 1
-        if prev_gid >= 0:
+            by_gid.setdefault(gene_vocab[rec[0]], []).append(rec)
+        for gid in sorted(by_gid):
+            pair_owner_ids.append(oid)
+            pair_gene_ids.append(gid)
+            for rec in by_gid[gid]:
+                _gn, tx, us, ue, stp, ucs, wcs, dair, ka_r, r_kd = rec
+                tid = tx_vocab.get(tx)
+                if tid is None:
+                    tid = len(txs_list)
+                    tx_vocab[tx] = tid
+                    txs_list.append(tx)
+                sid = stype_vocab.get(stp)
+                if sid is None:
+                    sid = len(stypes_list)
+                    stype_vocab[stp] = sid
+                    stypes_list.append(stp)
+                gene_ids_col.append(gid)
+                tx_ids_col.append(tid)
+                us_col.append(int(us))
+                ue_col.append(int(ue))
+                stype_col.append(sid)
+                floats_col.append(
+                    (float(ucs), float(wcs), float(dair), float(ka_r), (math.nan if r_kd is None else float(r_kd)))
+                )
+                row_cursor += 1
             pair_indptr.append(row_cursor)
+        owner_pair_indptr.append(len(pair_gene_ids))
         owner_indptr.append(row_cursor)
 
     n_genes = len(genes_list)
@@ -600,6 +602,7 @@ def _serialize_owner_dict_to_csr(
 
     arr_specs = {
         "owner_indptr": np.asarray(owner_indptr, dtype=np.int32),
+        "owner_pair_indptr": np.asarray(owner_pair_indptr, dtype=np.int32),
         "pair_owner_ids": np.asarray(pair_owner_ids, dtype=np.int32),
         "pair_gene_ids": np.asarray(pair_gene_ids, dtype=np.int32),
         "pair_indptr": np.asarray(pair_indptr, dtype=np.int32),
@@ -634,6 +637,7 @@ def _mmap_load_backing(prefix: str, meta_tbl: dict[str, Any], store_dir: Path) -
         return None
     names = (
         "owner_indptr",
+        "owner_pair_indptr",
         "pair_owner_ids",
         "pair_gene_ids",
         "pair_indptr",
@@ -659,6 +663,7 @@ def _mmap_load_backing(prefix: str, meta_tbl: dict[str, Any], store_dir: Path) -
         txs=tuple(meta_tbl["txs"]),
         stypes=tuple(meta_tbl["stypes"]),
         owner_indptr=loaded["owner_indptr"],
+        owner_pair_indptr=loaded["owner_pair_indptr"],
         pair_owner_ids=loaded["pair_owner_ids"],
         pair_gene_ids=loaded["pair_gene_ids"],
         pair_indptr=loaded["pair_indptr"],

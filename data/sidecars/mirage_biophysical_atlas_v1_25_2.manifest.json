@@ -1,11 +1,11 @@
 {
   "sidecarFormatVersion": 4,
-  "sidecarFile": "mirage_biophysical_atlas_v1_25_1.npz",
-  "sidecarSha256": "e68087454f420ca3bb54fb0cf0df7afa96352c255d65fa159de3027c6799efb5",
-  "sidecarBytes": 240701,
+  "sidecarFile": "mirage_biophysical_atlas_v1_25_2.npz",
+  "sidecarSha256": "4c6d58d9ecee39d37ad80f7b7db1855fbfbb4bb75ca1bddb3caef0f26c74458d",
+  "sidecarBytes": 243230,
   "allowPickle": false,
   "referenceDbContentHash": "sha256:39c7fc2661f1d31f9c32994beac611d7644768e95ddfce7849f0845314f76a51",
-  "referenceDbFileSha256VerifiedUnchanged": "b8c7e6a49cbd2df2c6bacb4fd688c731c60d9184e3aa8bdcc0a2e234e0fb3318",
+  "referenceDbFileSha256VerifiedUnchanged": "17c1f6adf9c2a98a090df71edc77f1185ca71149374f27ef9c965dd6c8bc04d8",
   "refflatAnnotationSource": "hg38_refFlat.txt.gz",
   "refflatSha256": "8d6bb2d024c1c0c466ed5f2cb05eeb1c9d1ccba03d8c525ffac5a0fab790da1e",
   "refflatCodingGenesWithSpliced3UtrCount": 18984,
@@ -50,6 +50,16 @@
       "meanContextScore": -0.242087,
       "meanPredictedLnKd": -4.446774
     }
+  },
+  "siteTypeBoundaryDistanceS3V1252": {
+    "referenceBoundaryDistanceNt": 404.39,
+    "boundaryDistanceDecayExponent": 0.04,
+    "pooledGuideSiteCount": 225953,
+    "pooledSpearmanEfficacyVsLnKd": 0.004231,
+    "pooledSpearmanEfficacyVsLnBoundaryDist": -0.430323,
+    "pooledSpearmanEfficacyVsLnUtr": -0.308856,
+    "pooledMeanEfficacy": 0.55,
+    "perturbationRnaSeqLabelsUsed": 0
   },
   "siteTypeKdOrthogonalWithPhysicalUtrDecayV1251": {
     "referenceUtrLengthNt": 2507.4,
