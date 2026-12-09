@@ -432,6 +432,10 @@ def _run_protocol_card_endpoint(db_p: Path, payload: dict[str, Any], res_p: Path
                         )
     if not target_gene:
         target_gene = "PRIMARY_TARGET"
+    if not flank_seq and target_gene and target_gene != "PRIMARY_TARGET":
+        from mirage_core.atlas_sidecar import get_biophysical_sidecar_atlas
+
+        flank_seq = (getattr(get_biophysical_sidecar_atlas(), "gene_utr_sequences", None) or {}).get(target_gene.upper())
     card = build_wetlab_protocol_card(
         perturbed_mirna=mirna,
         target_gene=target_gene,
@@ -456,8 +460,8 @@ def _run_diff_rewire_endpoint(db_p: Path, payload: dict[str, Any]) -> dict[str, 
     state_b_name = str(payload.get("stateBName") or "Mesenchymal_High_Sponge").strip()
     mirna = str(payload.get("mirna") or "hsa-miR-155-5p").strip()
     effect = str(payload.get("effect") or "mimic_35pct").strip()
-    tissue_a = str(payload.get("tissueA") or payload.get("tissue") or "liver").strip()
-    tissue_b = str(payload.get("tissueB") or payload.get("tissue") or "colon").strip()
+    tissue_a = str(payload.get("tissueA") or payload.get("tissue") or "HeLa").strip()
+    tissue_b = str(payload.get("tissueB") or payload.get("tissue") or "HEK293T").strip()
     condition = str(payload.get("condition") or "normal").strip()
 
     rna_a = payload.get("rnaStateA")
@@ -466,13 +470,15 @@ def _run_diff_rewire_endpoint(db_p: Path, payload: dict[str, Any]) -> dict[str, 
     mir_b = payload.get("mirnaStateB")
     if not isinstance(rna_a, dict) or not rna_a:
         rna_a = {
+            "AGO2": 165.0, "AGO1": 95.0, "TNRC6A": 70.0,
             "SOCS1": 140.0, "CEBPB": 180.0, "BACH1": 90.0, "HMGA2": 45.0,
-            "IGF2BP1": 40.0, "ZEB1": 25.0, "ZEB2": 20.0, "DICER1": 80.0, "GAPDH": 999380.0,
+            "IGF2BP1": 40.0, "ZEB1": 25.0, "ZEB2": 20.0, "DICER1": 80.0, "GAPDH": 999050.0,
         }
     if not isinstance(rna_b, dict) or not rna_b:
         rna_b = {
+            "AGO2": 48.0, "AGO1": 30.0, "TNRC6A": 25.0,
             "SOCS1": 140.0, "CEBPB": 180.0, "BACH1": 90.0, "HMGA2": 1800.0,
-            "IGF2BP1": 1600.0, "ZEB1": 950.0, "ZEB2": 900.0, "DICER1": 80.0, "GAPDH": 994260.0,
+            "IGF2BP1": 1600.0, "ZEB1": 950.0, "ZEB2": 900.0, "DICER1": 80.0, "GAPDH": 994157.0,
         }
     if not mir_a:
         mir_a = resolve_lineage_mirna_profile("HeLa")
@@ -615,15 +621,23 @@ class MiRAGEHandler(BaseHTTPRequestHandler):
                 )
                 return False
             origin = self.headers.get("Origin", "").strip()
-            if origin and origin.lower() != "null":
-                parsed_o = urlparse(origin)
-                o_host = self._extract_host_only(parsed_o.netloc)
-                if not o_host or o_host not in allowed:
-                    self.respond_json(
-                        {"error": "Cross-origin state-mutating request rejected (CSRF protection)."},
-                        status=HTTPStatus.FORBIDDEN,
-                    )
-                    return False
+            if origin:
+                if origin.lower() == "null":
+                    if os.environ.get("MIRAGE_ALLOW_NULL_ORIGIN") != "1":
+                        self.respond_json(
+                            {"error": "Null-origin state-mutating request rejected (CSRF protection)."},
+                            status=HTTPStatus.FORBIDDEN,
+                        )
+                        return False
+                else:
+                    parsed_o = urlparse(origin)
+                    o_host = self._extract_host_only(parsed_o.netloc)
+                    if not o_host or o_host not in allowed:
+                        self.respond_json(
+                            {"error": "Cross-origin state-mutating request rejected (CSRF protection)."},
+                            status=HTTPStatus.FORBIDDEN,
+                        )
+                        return False
         return True
 
     def log_message(self, format: str, *args) -> None:  # noqa: A002

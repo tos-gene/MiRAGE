@@ -164,11 +164,7 @@ def _eval_subpop_survival_and_thetas_from_activities(
                                 joint_occ_override[(min(ia, ib), max(ia, ib))] = 0.0
             else:
                 # 1D interval graph with steric clearance `steric_gap_nt` (and 35-nt cooperative reach when cooperative mode is active)
-                comp_reach_nt = (
-                    max(steric_gap_nt, 35)
-                    if close_site_mode in {"proximate_cooperative", "boltzmann_cooperative", "boltzmann_cooperative_13nt"}
-                    else steric_gap_nt
-                )
+                comp_reach_nt = _ec.resolve_interaction_horizon_nt(steric_gap_nt, close_site_mode)
                 by_start = sorted(tx_idxs, key=lambda ii: (activity_items[ii][1], activity_items[ii][2], ii))
                 comps_tx: list[list[int]] = []
                 cur_c = [by_start[0]]
@@ -231,11 +227,12 @@ def _eval_subpop_survival_and_thetas_from_activities(
                             mult_comp_prod *= max(0.0, min(1.0, math.exp(min(0.0, ln_z_surv - ln_zc))))
                     else:
                         pred_c: list[int] = []
+                        _sp_c = (steric_gap_nt + 1) if steric_gap_nt > 0 else 0
                         for r_one in range(1, m_c + 1):
                             s_r = activity_items[s_end[r_one - 1]][1]
                             p_r = 0
                             for q_one in range(r_one - 1, 0, -1):
-                                if activity_items[s_end[q_one - 1]][2] + steric_gap_nt < s_r:
+                                if activity_items[s_end[q_one - 1]][2] + _sp_c < s_r:
                                     p_r = q_one
                                     break
                             pred_c.append(p_r)
@@ -669,11 +666,12 @@ def _build_subpop_pred_idx(
     if overlap_mode == "exact_coordinate_only" or m_sub <= 1:
         return [0] * m_sub
     pred_sub: list[int] = []
+    _sp_sub = (steric_gap_nt + 1) if steric_gap_nt > 0 else 0
     for k_one in range(1, m_sub + 1):
         s_k = entries[sub_indices[k_one - 1]][0]
         p_k = 0
         for q_one in range(k_one - 1, 0, -1):
-            if entries[sub_indices[q_one - 1]][1] + steric_gap_nt < s_k:
+            if entries[sub_indices[q_one - 1]][1] + _sp_sub < s_k:
                 p_k = q_one
                 break
         pred_sub.append(p_k)
@@ -1105,10 +1103,11 @@ def evaluate_shared_isoform_lfc_bounds(
                         continue
                     if tx_u and tx_v and tx_u != tx_v:
                         continue
+                    _sp_ov = (steric_gap_nt + 1) if steric_gap_nt > 0 else 0
                     ov_uv = (
                         (us_u == us_v and ue_u == ue_v)
                         if overlap_mode == "exact_coordinate_only"
-                        else (max(us_u, us_v) <= min(ue_u, ue_v) + steric_gap_nt)
+                        else (max(us_u, us_v) <= min(ue_u, ue_v) + _sp_ov)
                     )
                     if ov_uv:
                         visited_pk[v_idx] = True
@@ -1562,11 +1561,12 @@ def _eval_subpop_survival_interval_from_activity_box(
                     s_end = sorted(rc, key=lambda ii: (items_box[ii][2], items_box[ii][1], ii))
                     m_c = len(s_end)
                     p_idx: list[int] = []
+                    _sp_bx = (steric_gap_nt + 1) if steric_gap_nt > 0 else 0
                     for r1 in range(1, m_c + 1):
                         sr = items_box[s_end[r1 - 1]][1]
                         pr = 0
                         for q1 in range(r1 - 1, 0, -1):
-                            if items_box[s_end[q1 - 1]][2] + steric_gap_nt < sr:
+                            if items_box[s_end[q1 - 1]][2] + _sp_bx < sr:
                                 pr = q1
                                 break
                         p_idx.append(pr)
@@ -3808,8 +3808,8 @@ def evaluate_gene_counterfactual_channels(
     _cf_precomp_subpops: list[tuple[float, list[tuple[Any, ...]]] | None] = []
     if _can_precomp_kin_cf:
         _clash_cf = _ec.resolve_effective_steric_clash_gap_nt(steric_gap_nt, close_site_mode)
-        _reach_cf = max(steric_gap_nt, 35)
-        _min_coop_cf = max(_clash_cf, 8)
+        _reach_cf = _ec.resolve_interaction_horizon_nt(steric_gap_nt, close_site_mode)
+        _min_coop_cf = max((_clash_cf + 1) if _clash_cf > 0 else 0, 8)
         _cfac_cf = _ec.COOP_CATALYTIC_BURST_BOLTZMANN
         for _wt_p, _jl_p in subpop_specs:
             _by_tx_p: dict[str, list[tuple[int, int, int, float, int]]] = {}

@@ -2352,7 +2352,8 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
     utr_seq_entries = parse_utr_sequences_payload(raw_utr_seq_input)
     option_run_id = uuid.uuid4().hex[:10]
 
-    state = _ec.load_analysis_state(results_root, job_id)
+    in_mem_iso = payload.get("_inMemoryState")
+    state = in_mem_iso if isinstance(in_mem_iso, dict) else _ec.load_analysis_state(results_root, job_id)
     if not utr_seq_entries and isinstance(state.get("utrSequenceEntries"), list) and state["utrSequenceEntries"]:
         utr_seq_entries = [dict(x) for x in state["utrSequenceEntries"] if isinstance(x, dict)]
     if cand_mode in {"db_plus_utr_sequence_scan", "utr_sequence_scan"} and not utr_seq_entries:
@@ -5226,7 +5227,8 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
     else:
         masked_tf_drivers_pert = None
 
-    state = _ec.load_analysis_state(results_root, job_id)
+    in_mem_iso = payload.get("_inMemoryState")
+    state = in_mem_iso if isinstance(in_mem_iso, dict) else _ec.load_analysis_state(results_root, job_id)
     with _ec._open_pinned_reference_snapshot(db_path) as (conn, _pinned_bundle, pinned_db_hash):
         _ec._check_state_with_pinned_conn(state, db_path, conn, pinned_db_hash)
         ctx_st = _ec.resolve_step2_execution_context(conn, state, payload)

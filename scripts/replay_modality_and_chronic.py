@@ -25,13 +25,6 @@ import hashlib
 import itertools
 import json
 import math
-import os
-
-os.environ.setdefault("VECLIB_MAXIMUM_THREADS", "1")
-os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-os.environ.setdefault("OMP_NUM_THREADS", "1")
-os.environ.setdefault("MKL_NUM_THREADS", "1")
-
 from concurrent.futures import ProcessPoolExecutor
 import multiprocessing as mp
 import sqlite3
@@ -143,7 +136,7 @@ def _ext04_null_chunk_worker(task: dict[str, Any]) -> tuple[int, float]:
 
 def _quantify_gse196460_post_tfx_shares(conn: sqlite3.Connection, ext_dir: Path) -> dict[str, Any]:
     """Quantify post-transfection small-RNA loaded shares from `GSE196460_RAW.tar` (`GSM5884621..624`) (`Consensus 1.4`)."""
-    cache_dir = get_secure_user_cache_dir() / "gse196460_post_tfx_v1_25_0"
+    cache_dir = get_secure_user_cache_dir() / "gse196460_post_tfx_v1_25_1"
     tar_p = ext_dir / "GSE196460_RAW.tar"
     gff_p = ext_dir / "hsa_mirbase23.1.gff3"
     gtf_p = ext_dir / "gencode.v29.annotation.gtf.gz"
@@ -230,9 +223,15 @@ def render_modality_markdown(report: dict[str, Any]) -> str:
     for coh_k, rec_hk in sorted(hek_exp["cohorts"].items()):
         b_m = rec_hk["blindMimic35PctMetrics"]
         o_m = rec_hk["measuredSmallRnaShareMetrics"]
+        eff_ago_sh = rec_hk.get("effectiveLoadedAgo2Share")
+        sh_disp = (
+            f"`{100.0 * rec_hk['measuredRawSmallRnaShare']:.2f}%` raw → `{100.0 * float(eff_ago_sh):.2f}%` AGO2"
+            if eff_ago_sh is not None
+            else f"`{100.0 * rec_hk['measuredRawSmallRnaShare']:.2f}%`"
+        )
         lines.append(
             f"| `GSE197483` `{coh_k}` (HEK293T) | `GSE196460` Post-Tfx Small-RNA (`{','.join(rec_hk['postTfxSampleIds'])}`) "
-            f"| `{100.0 * rec_hk['measuredRawSmallRnaShare']:.2f}%` "
+            f"| {sh_disp} "
             f"| `{b_m['cal_slope_all']:.4f}` / `{b_m['rmse_all']:.4f}` "
             f"| `{o_m['cal_slope_all']:.4f}` / `{o_m['rmse_all']:.4f}` "
             f"| `{o_m['hits_down_at_20']:.2f}` / `{o_m['hits_up_at_20']:.2f}` |"
@@ -469,7 +468,9 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
                         "sampleId": "_".join(pt_info["sampleIds"]),
                         "replicateCount": 2,
                         "denominatorScope": "all_sequenced_ago2_guides",
-                        "observedPerturbedLoadedShare": raw_sh_hk,
+                        "exposureAssayType": "total_small_rna",
+                        "guideCounts": pt_info["weightsByCanon"],
+                        "observedPerturbedRawSmallRnaShare": raw_sh_hk,
                     },
                 },
                 tmp,
@@ -496,11 +497,18 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
                     "directTargetMeanPredictedLog2FC": round(dir_pred_mean, 6),
                 }
 
+            eff_loaded_hk = float(
+                ((res_hk_meas.get("postPerturbationAgo2IpProvenance") or {}).get("observedPerturbedLoadedShare"))
+                or pt_info["measuredCalibratedAgo2Share"]
+                or raw_sh_hk
+            )
             hek_exposure_cohorts[coh_id] = {
                 "targetGuide": mir_c,
                 "postTfxSampleIds": pt_info["sampleIds"],
+                "exposureAssayType": "total_small_rna",
                 "measuredRawSmallRnaShare": round(raw_sh_hk, 6),
                 "measuredCalibratedAgo2Share": pt_info["measuredCalibratedAgo2Share"],
+                "effectiveLoadedAgo2Share": round(eff_loaded_hk, 6),
                 "blindMimic35PctMetrics": _score_hk(res_hk_blind),
                 "measuredSmallRnaShareMetrics": _score_hk(res_hk_meas),
             }

@@ -200,6 +200,7 @@ from mirage_core.biophysics import (
     DEFAULT_COOP_STERIC_CLASH_NT,
     HUMAN_ENDOGENOUS_TDMD_TRIGGERS,
     apply_pre_steady_state_relaxation,
+    calibrate_gene_channels,
     calibrate_perturbation_log2fc,
     compile_batched_coop_newton_plan,
     compile_transfer_matrix_topology,
@@ -271,6 +272,8 @@ from mirage_core.presets import (
     V1_24_1_LINEAGE_STOICH_PRESET,
     V1_25_0_CANONICAL_PRESET,
     V1_25_0_LINEAGE_STOICH_PRESET,
+    V1_25_1_CANONICAL_PRESET,
+    V1_25_1_LINEAGE_STOICH_PRESET,
 )
 from mirage_core.protocol_card import build_wetlab_protocol_card, design_apa_witness_qpcr_assay
 from mirage_core.reverse_inference import (
@@ -308,7 +311,13 @@ VALID_CONTINUOUS_SURVIVAL_FORMULAS: frozenset[str] = frozenset(
 )
 DEFAULT_CONTINUOUS_SURVIVAL_FORMULA = "additive_log_efficacy"
 VALID_POST_BINDING_EFFICACY_MODES: frozenset[str] = frozenset(
-    {"context_scaled", "uniform_constant", "pure_context_orthogonal"}
+    {
+        "context_scaled",
+        "uniform_constant",
+        "pure_context_orthogonal",
+        "pure_context_orthogonal_v1_25_0",
+        "pure_context_orthogonal_v1_24",
+    }
 )
 DEFAULT_POST_BINDING_EFFICACY_MODE = "context_scaled"
 UNIFORM_CONSTANT_POST_BINDING_EFFICACY = 0.55
@@ -406,6 +415,8 @@ VALID_AGO2_IP_REPLICATE_AGGREGATION_MODES: frozenset[str] = frozenset(
 )
 DEFAULT_AGO2_IP_REPLICATE_AGGREGATION_MODE = "biological_replicates"
 ANALYSIS_PRESET_PROFILES: dict[str, dict[str, Any]] = {
+    "paper_benchmark_v1_25_1": dict(V1_25_1_CANONICAL_PRESET),
+    "paper_benchmark_v1_25_1_lineage_stoich": dict(V1_25_1_LINEAGE_STOICH_PRESET),
     "paper_benchmark_v1_25_0": dict(V1_25_0_CANONICAL_PRESET),
     "paper_benchmark_v1_25_0_lineage_stoich": dict(V1_25_0_LINEAGE_STOICH_PRESET),
     "paper_benchmark_v1_24_1": dict(V1_24_1_CANONICAL_PRESET),
@@ -1991,6 +2002,35 @@ def parse_mirna_payload(
     val_col = str(payload.get("mirnaValueColumn") or opts_in.get("mirnaValueColumn") or "").strip() or None
     if transient_input_path is not None:
         return parse_mirna_path(conn, transient_input_path, transient_source_label, value_column=val_col)
+
+    raw_mir_dict = payload.get("customMirnaCounts")
+    if isinstance(raw_mir_dict, dict) and raw_mir_dict:
+        from mirage_core.mirna_token_resolver import is_sequencing_qc_artifact_token, resolve_human_mirna_token
+
+        rows_d: list[MirnaInputRow] = []
+        warns_d: list[str] = []
+        unmapped_d = 0
+        for raw_k, raw_v in raw_mir_dict.items():
+            tok_s = str(raw_k or "").strip()
+            if not tok_s or is_sequencing_qc_artifact_token(tok_s):
+                continue
+            fv = float(raw_v)
+            if fv < 0.0:
+                raise ValueError(f"Negative miRNA abundance ({fv}) for {tok_s!r}.")
+            if fv == 0.0:
+                continue
+            cans, ok_tok = resolve_human_mirna_token(tok_s, alias_map, conn=conn)
+            if ok_tok and cans:
+                split_v = fv / float(len(cans))
+                for c_nm in cans:
+                    rows_d.append(MirnaInputRow(raw_name=tok_s, canonical_name=c_nm, value=split_v))
+            else:
+                unmapped_d += 1
+        if unmapped_d > 0:
+            warns_d.append(f"{unmapped_d} miRNA rows could not be mapped to canonical human mature miRNAs and were skipped.")
+        if not rows_d:
+            raise ValueError("No valid positive human miRNA entries were found in customMirnaCounts.")
+        return MirnaInputParseResult(rows=rows_d, warnings=warns_d, input_format="dict", source_label="in_memory_dict")
 
     demo_input = str(payload.get("demoInput") or "").strip()
     if demo_input:
@@ -4223,7 +4263,70 @@ def classify_mirna_db_coverage(
 
 
 _TF_MATRIX_CACHE: dict[tuple[str, str, str, bool], dict[str, Any] | None] = {}
+_TF_BASE_CORR_CACHE: dict[tuple[str, int, bool], dict[str, Any] | None] = {}
 _TF_MATRIX_LOCK = threading.Lock()
+
+
+def _load_or_save_tf_base_npz_cache(
+    snap_hash: str,
+    n_tf_catalog: int,
+    *,
+    save_payload: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Persist or reload unmasked sparse TF base correlations (`allow_pickle=False`) across processes (`P2-1`)."""
+    if not HAS_NUMPY:
+        return None
+    from mirage_core.io_sqlite import get_secure_user_cache_dir
+
+    cdir = get_secure_user_cache_dir()
+    if cdir is None:
+        return None
+    short_h = snap_hash.split(":", 1)[-1][:24]
+    cfile = cdir / f"mirage_tf_base_v1_{short_h}_ntf{n_tf_catalog}.npz"
+    if save_payload is not None:
+        if len(save_payload["genes_all"]) < 1000:
+            return None
+        try:
+            g_joined = "\n".join(save_payload["genes_all"]).encode("ascii", errors="replace")
+            g_u8 = np.frombuffer(g_joined, dtype=np.uint8)
+            tmp_f = cfile.with_name(f"{cfile.stem}.{os.getpid()}.tmp.npz")
+            np.savez(
+                tmp_f,
+                genes_ascii=g_u8,
+                tf_indices=np.asarray(save_payload["tf_indices"], dtype=np.int32),
+                n_p=np.asarray([int(save_payload["n_p"])], dtype=np.int32),
+                nz_r=save_payload["nz_r"],
+                nz_c=save_payload["nz_c"],
+                nz_v=save_payload["nz_v"],
+            )
+            os.replace(tmp_f, cfile)
+        except Exception:
+            pass
+        return None
+    if not cfile.is_file():
+        return None
+    try:
+        with np.load(cfile, allow_pickle=False) as zf:
+            genes_all = bytes(zf["genes_ascii"].tobytes()).decode("ascii").split("\n")
+            tf_indices = [int(x) for x in zf["tf_indices"].tolist()]
+            n_p = int(zf["n_p"][0])
+            nz_r = np.asarray(zf["nz_r"], dtype=np.int32)
+            nz_c = np.asarray(zf["nz_c"], dtype=np.int32)
+            nz_v = np.asarray(zf["nz_v"], dtype=np.float64)
+        g2i = {g: idx for idx, g in enumerate(genes_all)}
+        tf_names = [genes_all[idx] for idx in tf_indices]
+        return {
+            "genes_all": genes_all,
+            "g2i": g2i,
+            "tf_indices": tf_indices,
+            "tf_names": tf_names,
+            "n_p": n_p,
+            "nz_r": nz_r,
+            "nz_c": nz_c,
+            "nz_v": nz_v,
+        }
+    except Exception:
+        return None
 
 
 def get_tf_coregulation_model(
@@ -4237,90 +4340,120 @@ def get_tf_coregulation_model(
     owns_conn = conn is None
     active_conn = sqlite3.connect(db_path) if owns_conn else conn
     assert active_conn is not None
+    base_corr_entry: dict[str, Any] | None = None
     try:
         _bundle_tf, snap_hash = _get_synchronized_db_bundle_and_hash(active_conn)
+        n_tf_cat = len(HUMAN_TF_REGULATORS)
         tf_atlas_cur = get_biophysical_sidecar_atlas()
-        atlas_sha_key = f"{tf_atlas_cur.source_sha256 or 'builtin'}:ntf{len(HUMAN_TF_REGULATORS)}"
+        atlas_sha_key = f"{tf_atlas_cur.source_sha256 or 'builtin'}:ntf{n_tf_cat}:np{int(HAS_NUMPY)}"
         cache_key = (resolved, snap_hash, atlas_sha_key, bool(exclude_lineage_specific_edges))
+        base_key = (snap_hash, n_tf_cat, bool(HAS_NUMPY))
         with _TF_MATRIX_LOCK:
             if cache_key in _TF_MATRIX_CACHE:
                 return _TF_MATRIX_CACHE[cache_key]
+            if base_key in _TF_BASE_CORR_CACHE:
+                base_corr_entry = _TF_BASE_CORR_CACHE[base_key]
+                if base_corr_entry is None:
+                    _TF_MATRIX_CACHE[cache_key] = None
+                    return None
 
-        prof_rows = active_conn.execute(
-            "SELECT profile_id, tissue_code, condition FROM expression_profile ORDER BY profile_id"
-        ).fetchall()
-        if len(prof_rows) < 6:
-            with _TF_MATRIX_LOCK:
-                _TF_MATRIX_CACHE[cache_key] = None
-            return None
-        genes_all = sorted(
-            {str(r[0]) for r in active_conn.execute("SELECT DISTINCT gene_symbol FROM mrna_expression").fetchall()}
-        )
-        g2i = {g: idx for idx, g in enumerate(genes_all)}
-        tf_indices = [g2i[g] for g in sorted(HUMAN_TF_REGULATORS) if g in g2i]
-        if not tf_indices:
-            with _TF_MATRIX_LOCK:
-                _TF_MATRIX_CACHE[cache_key] = None
-            return None
-        tf_names = [genes_all[idx] for idx in tf_indices]
-        by_tissue: dict[str, dict[str, int]] = {}
-        n_g = len(genes_all)
-        n_p = len(prof_rows)
+        if base_corr_entry is None and HAS_NUMPY:
+            disk_base = _load_or_save_tf_base_npz_cache(snap_hash, n_tf_cat)
+            if disk_base is not None:
+                base_corr_entry = disk_base
+                with _TF_MATRIX_LOCK:
+                    _TF_BASE_CORR_CACHE[base_key] = base_corr_entry
 
-        if HAS_NUMPY:
-            mat_all = np.zeros((n_g, n_p), dtype=np.float64)
-            obs_all = np.zeros((n_g, n_p), dtype=bool)
-            for col, (pid, tcode, cond) in enumerate(prof_rows):
-                by_tissue.setdefault(str(tcode), {})[str(cond)] = col
-                for gene, tpm in active_conn.execute("SELECT gene_symbol, tpm FROM mrna_expression WHERE profile_id = ?", (pid,)):
-                    gi_row = g2i[str(gene)]
-                    mat_all[gi_row, col] = math.log2(max(0.0, float(tpm)) + 1.0)
-                    obs_all[gi_row, col] = True
-        else:
-            py_mat = [[0.0] * n_p for _ in range(n_g)]
-            py_obs = [[False] * n_p for _ in range(n_g)]
-            for col, (pid, tcode, cond) in enumerate(prof_rows):
-                by_tissue.setdefault(str(tcode), {})[str(cond)] = col
-                for gene, tpm in active_conn.execute("SELECT gene_symbol, tpm FROM mrna_expression WHERE profile_id = ?", (pid,)):
-                    gi_row = g2i[str(gene)]
-                    py_mat[gi_row][col] = math.log2(max(0.0, float(tpm)) + 1.0)
-                    py_obs[gi_row][col] = True
+        if base_corr_entry is None:
+            prof_rows = active_conn.execute(
+                "SELECT profile_id, tissue_code, condition FROM expression_profile ORDER BY profile_id"
+            ).fetchall()
+            if len(prof_rows) < 6:
+                with _TF_MATRIX_LOCK:
+                    _TF_BASE_CORR_CACHE[base_key] = None
+                    _TF_MATRIX_CACHE[cache_key] = None
+                return None
+            genes_all = sorted(
+                {str(r[0]) for r in active_conn.execute("SELECT DISTINCT gene_symbol FROM mrna_expression").fetchall()}
+            )
+            g2i = {g: idx for idx, g in enumerate(genes_all)}
+            tf_indices = [g2i[g] for g in sorted(HUMAN_TF_REGULATORS) if g in g2i]
+            if not tf_indices:
+                with _TF_MATRIX_LOCK:
+                    _TF_BASE_CORR_CACHE[base_key] = None
+                    _TF_MATRIX_CACHE[cache_key] = None
+                return None
+            tf_names = [genes_all[idx] for idx in tf_indices]
+            by_tissue: dict[str, dict[str, int]] = {}
+            n_g = len(genes_all)
+            n_p = len(prof_rows)
+
+            if HAS_NUMPY:
+                mat_all = np.zeros((n_g, n_p), dtype=np.float64)
+                obs_all = np.zeros((n_g, n_p), dtype=bool)
+                for col, (pid, tcode, cond) in enumerate(prof_rows):
+                    by_tissue.setdefault(str(tcode), {})[str(cond)] = col
+                    for gene, tpm in active_conn.execute("SELECT gene_symbol, tpm FROM mrna_expression WHERE profile_id = ?", (pid,)):
+                        gi_row = g2i[str(gene)]
+                        mat_all[gi_row, col] = math.log2(max(0.0, float(tpm)) + 1.0)
+                        obs_all[gi_row, col] = True
+            else:
+                py_mat = [[0.0] * n_p for _ in range(n_g)]
+                py_obs = [[False] * n_p for _ in range(n_g)]
+                for col, (pid, tcode, cond) in enumerate(prof_rows):
+                    by_tissue.setdefault(str(tcode), {})[str(cond)] = col
+                    for gene, tpm in active_conn.execute("SELECT gene_symbol, tpm FROM mrna_expression WHERE profile_id = ?", (pid,)):
+                        gi_row = g2i[str(gene)]
+                        py_mat[gi_row][col] = math.log2(max(0.0, float(tpm)) + 1.0)
+                        py_obs[gi_row][col] = True
     finally:
         if owns_conn:
             active_conn.close()
 
     r_cut = 0.50
-    paired_c = [by_tissue[t]["cancer"] for t in sorted(by_tissue) if "normal" in by_tissue[t] and "cancer" in by_tissue[t]]
-    paired_n = [by_tissue[t]["normal"] for t in sorted(by_tissue) if "normal" in by_tissue[t] and "cancer" in by_tissue[t]]
+    if base_corr_entry is None:
+        paired_c = [by_tissue[t]["cancer"] for t in sorted(by_tissue) if "normal" in by_tissue[t] and "cancer" in by_tissue[t]]
+        paired_n = [by_tissue[t]["normal"] for t in sorted(by_tissue) if "normal" in by_tissue[t] and "cancer" in by_tissue[t]]
+        if HAS_NUMPY:
+            corr_pan, _both_pan_ok = exact_masked_tf_corr_blas(mat_all, obs_all, tf_indices, 6)
+            if len(paired_c) >= 4:
+                dmat = mat_all[:, paired_c] - mat_all[:, paired_n]
+                dmask = obs_all[:, paired_c] & obs_all[:, paired_n]
+                corr_del, both_del_ok = exact_masked_tf_corr_blas(dmat, dmask, 4) if False else exact_masked_tf_corr_blas(dmat, dmask, tf_indices, 4)
+                joint_del_cnt = dmask[tf_indices].astype(np.int32) @ dmask.astype(np.int32).T
+                use_del = both_del_ok & (joint_del_cnt >= 4)
+                corr_hyb = np.where(use_del, 0.5 * corr_pan + 0.5 * corr_del, corr_pan)
+            else:
+                corr_hyb = corr_pan
+            for k, gi in enumerate(tf_indices):
+                corr_hyb[k, gi] = 0.0
+            base_w_np = np.where(np.abs(corr_hyb) >= r_cut, np.sign(corr_hyb) * (np.abs(corr_hyb) - r_cut), 0.0)
+            nz_r_np, nz_c_np = np.nonzero(base_w_np)
+            base_corr_entry = {
+                "genes_all": genes_all,
+                "g2i": g2i,
+                "tf_indices": tf_indices,
+                "tf_names": tf_names,
+                "n_p": n_p,
+                "nz_r": nz_r_np.astype(np.int32),
+                "nz_c": nz_c_np.astype(np.int32),
+                "nz_v": base_w_np[nz_r_np, nz_c_np].astype(np.float64),
+            }
+            with _TF_MATRIX_LOCK:
+                _TF_BASE_CORR_CACHE[base_key] = base_corr_entry
+            _load_or_save_tf_base_npz_cache(snap_hash, n_tf_cat, save_payload=base_corr_entry)
 
     if HAS_NUMPY:
-        def _znorm_masked(matrix: Any, mask: Any, min_obs: int) -> tuple[Any, Any, Any]:
-            cnts = mask.sum(axis=1, keepdims=True)
-            safe_cnts = np.maximum(1, cnts)
-            means = np.where(mask, matrix, 0.0).sum(axis=1, keepdims=True) / safe_cnts
-            diffs = np.where(mask, matrix - means, 0.0)
-            stds = np.sqrt((diffs * diffs).sum(axis=1, keepdims=True) / safe_cnts)
-            out = np.zeros_like(matrix)
-            ok = (cnts[:, 0] >= min_obs) & (stds[:, 0] > 0.20)
-            out[ok] = np.where(mask[ok], diffs[ok] / stds[ok], 0.0)
-            return out, ok, cnts[:, 0]
-
-        def _exact_masked_corr_matrix(matrix: Any, mask: Any, min_obs: int) -> tuple[Any, Any]:
-            return exact_masked_tf_corr_blas(matrix, mask, tf_indices, min_obs)
-
-        corr_pan, _both_pan_ok = _exact_masked_corr_matrix(mat_all, obs_all, 6)
-        if len(paired_c) >= 4:
-            dmat = mat_all[:, paired_c] - mat_all[:, paired_n]
-            dmask = obs_all[:, paired_c] & obs_all[:, paired_n]
-            corr_del, both_del_ok = _exact_masked_corr_matrix(dmat, dmask, 4)
-            joint_del_cnt = dmask[tf_indices].astype(np.int32) @ dmask.astype(np.int32).T
-            use_del = both_del_ok & (joint_del_cnt >= 4)
-            corr_hyb = np.where(use_del, 0.5 * corr_pan + 0.5 * corr_del, corr_pan)
-        else:
-            corr_hyb = corr_pan
-        for k, gi in enumerate(tf_indices):
-            corr_hyb[k, gi] = 0.0
-        weights: Any = np.where(np.abs(corr_hyb) >= r_cut, np.sign(corr_hyb) * (np.abs(corr_hyb) - r_cut), 0.0)
+        assert base_corr_entry is not None
+        genes_all = base_corr_entry["genes_all"]
+        g2i = base_corr_entry["g2i"]
+        tf_indices = base_corr_entry["tf_indices"]
+        tf_names = base_corr_entry["tf_names"]
+        n_p = int(base_corr_entry["n_p"])
+        n_g = len(genes_all)
+        weights: Any = np.zeros((len(tf_indices), n_g), dtype=np.float64)
+        if len(base_corr_entry["nz_r"]) > 0:
+            weights[base_corr_entry["nz_r"], base_corr_entry["nz_c"]] = base_corr_entry["nz_v"]
         curated_tf_edges_applied = 0
         curated_lineage_edges_applied = 0
         if len(genes_all) >= 200:
@@ -11117,6 +11250,7 @@ def run_continuous_langmuir_simulation(
                 s_air.append(u_gs)
                 acc_mult_r = compute_local_accessibility_multiplier(
                     us,
+                    utr_end_1based=ue,
                     local_utr_seq=_gene_single_seq_loc,
                     mre_rel_start=(max(0, us - 1) if _gene_single_seq_loc and us > 0 else None),
                     mre_rel_end=(ue if _gene_single_seq_loc and ue > 0 else None),
@@ -11136,8 +11270,18 @@ def run_continuous_langmuir_simulation(
                             predicted_ln_kd=_ln_kd,
                             utr_length_nt=_gene_utr_len_loc,
                             gene_symbol=gn,
+                            s3_mode=(
+                                "bivariate_utr_flat_v1_25_0"
+                                if eff_post_binding_mode == "pure_context_orthogonal_v1_25_0"
+                                else (
+                                    "kd_only_v1_24"
+                                    if eff_post_binding_mode == "pure_context_orthogonal_v1_24"
+                                    else "kd_orthogonal_physical_utr_decay"
+                                )
+                            ),
                         )
-                        if eff_post_binding_mode == "pure_context_orthogonal"
+                        if eff_post_binding_mode
+                        in {"pure_context_orthogonal", "pure_context_orthogonal_v1_25_0", "pure_context_orthogonal_v1_24"}
                         else rep_scale * (0.18 + 1.35 * max(0.0, -unadj_cs))
                     )
                 )
@@ -11336,7 +11480,8 @@ def run_continuous_langmuir_simulation(
         "boltzmann_cooperative_13nt",
     }
     eff_clash_gap_nt = resolve_effective_steric_clash_gap_nt(eff_steric_gap_nt, eff_close_site_mode)
-    comp_reach_nt_solver = max(eff_steric_gap_nt, 35) if is_coop_hamiltonian else eff_steric_gap_nt
+    _min_clash_sp_solver = (eff_clash_gap_nt + 1) if eff_clash_gap_nt > 0 else 0
+    comp_reach_nt_solver = resolve_interaction_horizon_nt(eff_steric_gap_nt, eff_close_site_mode)
 
     if eff_overlap_mode == "exact_coordinate_only":
         by_exact_coord: dict[tuple[int, str, int, int], list[tuple[int, int, int, int]]] = {}
@@ -11414,7 +11559,7 @@ def run_continuous_langmuir_simulation(
                     s_r = sorted_by_end[r_one - 1][0]
                     p_r = 0
                     for q_one in range(r_one - 1, 0, -1):
-                        if sorted_by_end[q_one - 1][1] + eff_clash_gap_nt < s_r:
+                        if sorted_by_end[q_one - 1][1] + _min_clash_sp_solver < s_r:
                             p_r = q_one
                             break
                     pred_idx.append(p_r)
@@ -12234,7 +12379,7 @@ def run_continuous_langmuir_simulation(
                         t0_v = (z0_k + z01_k) * inv_z2
                         t1_v = (z1_k + z01_k) * inv_z2
                         kr_2 = rt0 * t0_v + rt1 * t1_v
-                        if is_coop_hamiltonian and z01_k > 0.0 and max(eff_clash_gap_nt, 8) <= gap_2 <= 35:
+                        if is_coop_hamiltonian and z01_k > 0.0 and max(_min_clash_sp_solver, 8) <= gap_2 <= 35:
                             cfac_2 = COOP_CATALYTIC_BURST_PROXIMATE if eff_close_site_mode == "proximate_cooperative" else COOP_CATALYTIC_BURST_BOLTZMANN
                             kr_2 += cfac_2 * (rt0 + rt1) * (z01_k * inv_z2)
                         st_2 = max(_surv_floor_kin, min(1.0, 1.0 / (1.0 + max(0.0, kr_2))))
@@ -12519,7 +12664,7 @@ def run_continuous_langmuir_simulation(
                         if is_coop_hamiltonian
                         else 0.0
                     )
-                    _min_coop_g = max(eff_clash_gap_nt, 8)
+                    _min_coop_g = max(_min_clash_sp_solver, 8)
                     for _gi_v, _hexp_v, _cunr_v, _jl_v, _jset_v in var_subpops:
                         _gs_v = site_locs_by_gi[_gi_v]
                         _pos_tx: dict[str, list[tuple[int, int, int, float, float, int]]] = {}
@@ -15281,12 +15426,20 @@ def run_analysis(
         "paper_benchmark_v1_24_1_lineage_stoich",
         "paper_benchmark_v1_25_0",
         "paper_benchmark_v1_25_0_lineage_stoich",
+        "paper_benchmark_v1_25_1",
+        "paper_benchmark_v1_25_1_lineage_stoich",
         "paper_benchmark_v2_0",
         "upregulation_top20_loading_only",
         "direct_repression_depletion_only",
     } and _matches_preset(raw_preset):
         resolved_preset_id = raw_preset
         resolved_preset_label = ANALYSIS_PRESET_PROFILES[raw_preset]["label"]
+    elif _matches_preset("paper_benchmark_v1_25_1"):
+        resolved_preset_id = "paper_benchmark_v1_25_1"
+        resolved_preset_label = ANALYSIS_PRESET_PROFILES["paper_benchmark_v1_25_1"]["label"]
+    elif _matches_preset("paper_benchmark_v1_25_1_lineage_stoich"):
+        resolved_preset_id = "paper_benchmark_v1_25_1_lineage_stoich"
+        resolved_preset_label = ANALYSIS_PRESET_PROFILES["paper_benchmark_v1_25_1_lineage_stoich"]["label"]
     elif _matches_preset("paper_benchmark_v1_25_0"):
         resolved_preset_id = "paper_benchmark_v1_25_0"
         resolved_preset_label = ANALYSIS_PRESET_PROFILES["paper_benchmark_v1_25_0"]["label"]
@@ -15667,6 +15820,15 @@ def run_analysis(
                 if float(v_k) > 0.0
             }
 
+        skip_disk_csv_s1 = parse_bool_flag(payload.get("_skipDiskCsv") or options.get("_skipDiskCsv"), default=False)
+        in_mem_only_s1 = parse_bool_flag(payload.get("_inMemoryOnlyState") or options.get("_inMemoryOnlyState"), default=False)
+        raw_init_ff_s1 = payload.get("_initialFFreeByGuide") or options.get("_initialFFreeByGuide")
+        init_ff_s1: dict[str, float] | None = (
+            {str(k): float(v) for k, v in raw_init_ff_s1.items() if float(v) > 0.0}
+            if isinstance(raw_init_ff_s1, dict) and raw_init_ff_s1
+            else None
+        )
+
         simulation = simulate_expression_profile(
             conn,
             profile_id=profile_id,
@@ -15702,11 +15864,13 @@ def run_analysis(
             masked_site_keys=masked_site_keys,
             physical_site_affinity_overrides=site_affinity_overrides,
             include_coupled_snapshot=(matching_mode in {"continuous_langmuir", "target_depletion_only"}),
+            include_match_rows=(not skip_disk_csv_s1),
             apo_ago2_turnover_ratio=apo_ago2_turnover_ratio,
             cds_decoy_demand_fraction=cds_decoy_demand_fraction,
             nonconserved_seed_sponge_fraction=nonconserved_seed_sponge_fraction,
             tissue_code=tissue_code,
             local_accessibility_mode=local_accessibility_mode,
+            initial_f_free_by_guide=init_ff_s1,
         )
         snap_a_step1 = simulation.pop("_coupled_solver_snapshot", None)
         cache_coupled_snap_a_in_memory(job_id, eff_model_cfg_hash_a, db_content_hash, snap_a_step1)
@@ -15733,85 +15897,86 @@ def run_analysis(
         data_a_rows, correction_r, data_a_map, data_a_summary = compute_correction_and_data_a(expression_rows)
         baseline_tpm_map = {str(row["Gene_Symbol"]): float(row["original_tpm"]) for row in expression_rows}
 
-        write_csv(
-            result_dir / "data_a.csv",
-            [
-                "Gene_Symbol",
-                "dataA_tpm",
-                "correction_R",
-                "matched_state_tpm",
-                "baseline_tpm",
-                "absolute_tpm_difference",
-                "baseline_molecule_units",
-                "matched_molecule_units",
-                "virtual_count",
-                "matched_molecules",
-                "matched_fraction",
-            ],
-            data_a_rows,
-        )
-        write_csv(
-            result_dir / "match_pairs.csv",
-            [
-                "miRNA_rank",
-                "miRNA",
-                "Gene_Symbol",
-                "mRNA_molecule_rank",
-                "mRNA_expression_rank",
-                "TargetScan_family",
-                "TargetScan_site_count",
-                "TargetScan_candidate_rank",
-                "Representative_Transcript_ID",
-                "TargetScan_site_types",
-                "TargetScan_utr_span",
-                "Isoform_usage_ratio",
-            ],
-            match_rows,
-        )
-        write_csv(
-            result_dir / "normalized_mirna.csv",
-            [
-                "miRNA",
-                "raw_input_expression",
-                "input_expression",
-                "virtual_molecules",
-                "active_virtual_molecules",
-                "matched_virtual_molecules",
-                "targetscan_family",
-                "db_target_count",
-                "db_target_coverage_status",
-                "expressed_target_count",
-                "target_coverage_status",
-            ],
-            normalized_rows,
-        )
-        write_csv(
-            result_dir / "matching_diagnostics.csv",
-            [
-                "matching_mode",
-                "rank_coupling_beta",
-                "repression_mode",
-                "proposals",
-                "rejections",
-                "unmatched_mirna_molecules",
-                "blocking_pairs_checked",
-                "blocking_pairs",
-                "saturated_genes",
-            ],
-            [
-                {
-                    "matching_mode": matching_diagnostics.get("matching_mode"),
-                    "rank_coupling_beta": matching_diagnostics.get("rank_coupling_beta", rank_coupling_beta),
-                    "repression_mode": matching_diagnostics.get("repression_mode", repression_mode),
-                    "proposals": matching_diagnostics.get("proposals"),
-                    "rejections": matching_diagnostics.get("rejections"),
-                    "unmatched_mirna_molecules": matching_diagnostics.get("unmatched_mirna_molecules"),
-                    "blocking_pairs_checked": matching_diagnostics.get("blocking_pairs_checked"),
-                    "blocking_pairs": matching_diagnostics.get("blocking_pairs"),
-                    "saturated_genes": matching_diagnostics.get("saturated_genes", 0),
-                }
-            ],
-        )
+        if not skip_disk_csv_s1:
+            write_csv(
+                result_dir / "data_a.csv",
+                [
+                    "Gene_Symbol",
+                    "dataA_tpm",
+                    "correction_R",
+                    "matched_state_tpm",
+                    "baseline_tpm",
+                    "absolute_tpm_difference",
+                    "baseline_molecule_units",
+                    "matched_molecule_units",
+                    "virtual_count",
+                    "matched_molecules",
+                    "matched_fraction",
+                ],
+                data_a_rows,
+            )
+            write_csv(
+                result_dir / "match_pairs.csv",
+                [
+                    "miRNA_rank",
+                    "miRNA",
+                    "Gene_Symbol",
+                    "mRNA_molecule_rank",
+                    "mRNA_expression_rank",
+                    "TargetScan_family",
+                    "TargetScan_site_count",
+                    "TargetScan_candidate_rank",
+                    "Representative_Transcript_ID",
+                    "TargetScan_site_types",
+                    "TargetScan_utr_span",
+                    "Isoform_usage_ratio",
+                ],
+                match_rows,
+            )
+            write_csv(
+                result_dir / "normalized_mirna.csv",
+                [
+                    "miRNA",
+                    "raw_input_expression",
+                    "input_expression",
+                    "virtual_molecules",
+                    "active_virtual_molecules",
+                    "matched_virtual_molecules",
+                    "targetscan_family",
+                    "db_target_count",
+                    "db_target_coverage_status",
+                    "expressed_target_count",
+                    "target_coverage_status",
+                ],
+                normalized_rows,
+            )
+            write_csv(
+                result_dir / "matching_diagnostics.csv",
+                [
+                    "matching_mode",
+                    "rank_coupling_beta",
+                    "repression_mode",
+                    "proposals",
+                    "rejections",
+                    "unmatched_mirna_molecules",
+                    "blocking_pairs_checked",
+                    "blocking_pairs",
+                    "saturated_genes",
+                ],
+                [
+                    {
+                        "matching_mode": matching_diagnostics.get("matching_mode"),
+                        "rank_coupling_beta": matching_diagnostics.get("rank_coupling_beta", rank_coupling_beta),
+                        "repression_mode": matching_diagnostics.get("repression_mode", repression_mode),
+                        "proposals": matching_diagnostics.get("proposals"),
+                        "rejections": matching_diagnostics.get("rejections"),
+                        "unmatched_mirna_molecules": matching_diagnostics.get("unmatched_mirna_molecules"),
+                        "blocking_pairs_checked": matching_diagnostics.get("blocking_pairs_checked"),
+                        "blocking_pairs": matching_diagnostics.get("blocking_pairs"),
+                        "saturated_genes": matching_diagnostics.get("saturated_genes", 0),
+                    }
+                ],
+            )
 
         target_sources = {
             str(row[0])
@@ -15900,24 +16065,22 @@ def run_analysis(
                     ),
                 }
             )
-        write_csv(
-            result_dir / "data_attribution.csv",
-            [
-                "provider",
-                "dataset",
-                "role",
-                "source_url",
-                "terms_or_citation_url",
-                "licence_scope",
-            ],
-            attribution_rows,
-        )
+        if not skip_disk_csv_s1:
+            write_csv(
+                result_dir / "data_attribution.csv",
+                [
+                    "provider",
+                    "dataset",
+                    "role",
+                    "source_url",
+                    "terms_or_citation_url",
+                    "licence_scope",
+                ],
+                attribution_rows,
+            )
 
-        write_analysis_state(
-            results_root,
-            job_id,
-            {
-                "jobId": job_id,
+        state_obj_s1: dict[str, Any] = {
+            "jobId": job_id,
                 "toolName": TOOL_NAME,
                 "modelVersion": MODEL_VERSION,
                 "analysisStateSchemaVersion": ANALYSIS_STATE_SCHEMA_VERSION,
@@ -16013,34 +16176,36 @@ def run_analysis(
                 "continuousActiveByMirnaDataA": simulation.get("continuous_active_by_mirna"),
                 "correctedVirtualMrnaMoleculesDataA": sim_summary["correctedVirtualMrnaMolecules"],
                 "rawInputRetained": False,
-            },
-        )
+        }
+        if not in_mem_only_s1:
+            write_analysis_state(results_root, job_id, state_obj_s1)
 
         # Release the pinned read mark and write job audit telemetry outside `reference.sqlite` (`P3-01`: strict read-only DB!)
         if conn.in_transaction:
             conn.execute("COMMIT")
         completed_ts = utc_now()
-        try:
-            audit_jsonl = results_root / "analysis_jobs_audit.jsonl"
-            audit_line = json.dumps(
-                {
-                    "jobId": job_id,
-                    "tissueCode": tissue_code,
-                    "condition": condition,
-                    "inputType": input_type,
-                    "status": "completed",
-                    "warningCount": len(warnings),
-                    "matchedPairs": len(match_rows),
-                    "completedAt": completed_ts,
-                    "resultDir": str(result_dir),
-                },
-                ensure_ascii=False,
-                separators=(",", ":"),
-            )
-            with audit_jsonl.open("a", encoding="utf-8") as afh:
-                afh.write(audit_line + "\n")
-        except OSError:
-            pass
+        if not in_mem_only_s1:
+            try:
+                audit_jsonl = results_root / "analysis_jobs_audit.jsonl"
+                audit_line = json.dumps(
+                    {
+                        "jobId": job_id,
+                        "tissueCode": tissue_code,
+                        "condition": condition,
+                        "inputType": input_type,
+                        "status": "completed",
+                        "warningCount": len(warnings),
+                        "matchedPairs": len(match_rows),
+                        "completedAt": completed_ts,
+                        "resultDir": str(result_dir),
+                    },
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                )
+                with audit_jsonl.open("a", encoding="utf-8") as afh:
+                    afh.write(audit_line + "\n")
+            except OSError:
+                pass
         if os.environ.get("MIRAGE_RECORD_DB_JOB_AUDIT") == "1":
             try:
                 conn.execute("BEGIN IMMEDIATE")
@@ -16097,7 +16262,7 @@ def run_analysis(
                 "data_attribution.csv",
             ]
         }
-        return {
+        out_s1: dict[str, Any] = {
             "jobId": job_id,
             "toolName": TOOL_NAME,
             "status": "completed",
@@ -16193,6 +16358,9 @@ def run_analysis(
             "warnings": warnings[:50],
             "topMatchedGenes": top_matched,
         }
+        if in_mem_only_s1:
+            out_s1["_inMemoryState"] = state_obj_s1
+        return out_s1
 
 
 def _compute_db_signature(db_path: Path) -> str:
@@ -18706,7 +18874,7 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
             row_u0["primary_isoform_candidate_1_5x_status"] = p_c15_0
 
         if tf_cascade_eta > 0.0:
-            tf_net_m = get_tf_coregulation_model(db_path, conn=conn)
+            tf_net_m = get_tf_coregulation_model(db_path, conn=conn, exclude_lineage_specific_edges=True)
             if tf_net_m is not None:
                 row_by_g_0 = {str(rx["Gene_Symbol"]): rx for rx in data_b_rows}
                 tf_names_m: list[str] = tf_net_m["tf_names"]
@@ -19205,7 +19373,7 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
 
             tf_net_names_p: set[str] = set()
             if tf_cascade_eta > 0.0:
-                tf_m_p = get_tf_coregulation_model(db_path, conn=conn)
+                tf_m_p = get_tf_coregulation_model(db_path, conn=conn, exclude_lineage_specific_edges=True)
                 tf_net_names_p = set(tf_m_p["tf_names"]) if tf_m_p is not None else set(HUMAN_TF_REGULATORS)
 
             def _mre_site_burden_for_entry(e_u: dict[str, Any]) -> tuple[int, int]:
@@ -21112,64 +21280,70 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
     calibrated_up_1_5x_cnt = 0
     calibrated_down_1_5x_cnt = 0
 
+    _sf_a_cal = survival_factor_a or {}
+    _thr_15_cal = math.log2(1.5) - 1e-9
+    _is_uncal_s2 = amplitude_calibration_mode_s2 in {"none", "off", "uncalibrated"}
+    _static_sign_mult = 1.0 if direction == "up" else (-1.0 if direction == "down" else 0.0)
     for r_cal in data_b_rows:
         g_cal = str(r_cal.get("Gene_Symbol") or "")
-        raw_lfc_v = (
-            float(r_cal["log2_fold_change"])
-            if isinstance(r_cal.get("log2_fold_change"), (int, float)) and math.isfinite(float(r_cal["log2_fold_change"]))
-            else 0.0
-        )
-        # True uncontaminated baseline survival `S_g^{(A)} in (0, 1]` (`B-03` — eliminates `correction_R = S_bar / S_g` distortion!)
-        s_a_true = float(survival_factor_a.get(g_cal, 0.0)) if survival_factor_a else 0.0
-        if not (0.0 < s_a_true <= 1.0):
-            corr_fb = max(1.0, float(r_cal.get("correction_R") or r_cal.get("repression_headroom_fold") or 1.0))
-            s_a_true = 1.0 / corr_fb
-        headroom_lfc_v = -math.log2(max(1e-6, min(1.0, s_a_true)))
+        _raw_obj = r_cal.get("log2_fold_change")
+        raw_lfc_v = float(_raw_obj) if isinstance(_raw_obj, (int, float)) and math.isfinite(float(_raw_obj)) else 0.0
         is_dir_cal = g_cal in direct_target_genes
-        pert_ch_v = (
-            float(r_cal["perturbed_mirna_log2fc"])
-            if isinstance(r_cal.get("perturbed_mirna_log2fc"), (int, float))
-            else None
-        )
-        disp_ch_v = (
-            float(r_cal["endogenous_displacement_log2fc"])
-            if isinstance(r_cal.get("endogenous_displacement_log2fc"), (int, float))
-            else None
-        )
+        _pert_obj = r_cal.get("perturbed_mirna_log2fc")
+        pert_ch_v = float(_pert_obj) if isinstance(_pert_obj, (int, float)) else None
+        _disp_obj = r_cal.get("endogenous_displacement_log2fc")
+        disp_ch_v = float(_disp_obj) if isinstance(_disp_obj, (int, float)) else None
         tf_ch_v = float(r_cal.get("tf_cascade_log2fc") or 0.0)
-        cal_lfc_v = calibrate_perturbation_log2fc(
-            raw_lfc_v,
-            is_direct_target=is_dir_cal,
-            baseline_occupancy=float(r_cal.get("baseline_saturation_pct") or 0.0) / 100.0,
-            calibration_mode=amplitude_calibration_mode_s2,
-            perturbed_mirna_log2fc=pert_ch_v,
-            endogenous_displacement_log2fc=disp_ch_v,
-            tf_cascade_log2fc=tf_ch_v,
-            max_post_transcriptional_headroom_log2fc=headroom_lfc_v,
-        )
-        r_cal["calibrated_log2_fold_change"] = round(cal_lfc_v, 8)
-        cal_chs = decompose_calibrated_channels(
-            calibrated_total_log2fc=cal_lfc_v,
-            perturbed_mirna_log2fc=pert_ch_v or 0.0,
-            sibling_family_log2fc=float(r_cal.get("sibling_family_log2fc") or 0.0),
-            other_mirnas_log2fc=float(r_cal.get("other_mirnas_log2fc") or 0.0),
-            nonlinear_interaction_log2fc=float(r_cal.get("nonlinear_interaction_log2fc") or 0.0),
-            tf_cascade_log2fc=tf_ch_v,
-        )
-        for ch_k, ch_v in cal_chs.items():
-            r_cal[ch_k] = round(ch_v, 8)
-        eviction_linear_v = (
-            float(cal_chs["calibrated_sibling_family_log2fc"])
-            + float(cal_chs["calibrated_other_mirnas_log2fc"])
-        )
-        comp_derep_v = eviction_linear_v + (float(cal_chs["calibrated_nonlinear_interaction_log2fc"]) if not is_dir_cal else 0.0)
-        eviction_amp_v = eviction_linear_v if is_dir_cal else comp_derep_v
-        dir_cal_ch_v = float(cal_chs["calibrated_perturbed_mirna_log2fc"])
-        is_tug_of_war_cancel = bool(
-            is_dir_cal
-            and float(r_cal.get("dataA_tpm") or 0.0) > 0.0
-            and ((dir_cal_ch_v <= -0.08 and eviction_amp_v >= 0.10) or (dir_cal_ch_v >= 0.08 and eviction_amp_v <= -0.10))
-        )
+        s_a_true = float(_sf_a_cal.get(g_cal, 0.0))
+        corr_fb = max(1.0, float(r_cal.get("correction_R") or r_cal.get("repression_headroom_fold") or 1.0))
+        if (
+            not is_dir_cal
+            and raw_lfc_v == 0.0
+            and (pert_ch_v is None or pert_ch_v == 0.0)
+            and (disp_ch_v is None or disp_ch_v == 0.0)
+            and tf_ch_v == 0.0
+        ):
+            eff_sa0 = s_a_true if (0.0 < s_a_true <= 1.0) else (1.0 / corr_fb)
+            headroom_lfc_v = -math.log2(max(1e-6, min(1.0, eff_sa0)))
+            cal_lfc_v = 0.0
+            r_cal["calibrated_log2_fold_change"] = 0.0
+            r_cal["calibrated_perturbed_mirna_log2fc"] = 0.0
+            r_cal["calibrated_sibling_family_log2fc"] = 0.0
+            r_cal["calibrated_other_mirnas_log2fc"] = 0.0
+            r_cal["calibrated_nonlinear_interaction_log2fc"] = 0.0
+            r_cal["calibrated_tf_cascade_log2fc"] = 0.0
+            eviction_amp_v = 0.0
+            is_tug_of_war_cancel = False
+        else:
+            cal_lfc_v, headroom_lfc_v, cal_chs = calibrate_gene_channels(
+                raw_lfc_v,
+                is_direct_target=is_dir_cal,
+                baseline_occupancy=float(r_cal.get("baseline_saturation_pct") or 0.0) / 100.0,
+                baseline_survival_a=s_a_true,
+                correction_r_fallback=corr_fb,
+                calibration_mode=amplitude_calibration_mode_s2,
+                perturbed_mirna_log2fc=pert_ch_v,
+                endogenous_displacement_log2fc=disp_ch_v,
+                sibling_family_log2fc=float(r_cal.get("sibling_family_log2fc") or 0.0),
+                other_mirnas_log2fc=float(r_cal.get("other_mirnas_log2fc") or 0.0),
+                nonlinear_interaction_log2fc=float(r_cal.get("nonlinear_interaction_log2fc") or 0.0),
+                tf_cascade_log2fc=tf_ch_v,
+            )
+            r_cal["calibrated_log2_fold_change"] = round(cal_lfc_v, 8)
+            for ch_k, ch_v in cal_chs.items():
+                r_cal[ch_k] = round(ch_v, 8)
+            eviction_linear_v = (
+                float(cal_chs["calibrated_sibling_family_log2fc"])
+                + float(cal_chs["calibrated_other_mirnas_log2fc"])
+            )
+            comp_derep_v = eviction_linear_v + (float(cal_chs["calibrated_nonlinear_interaction_log2fc"]) if not is_dir_cal else 0.0)
+            eviction_amp_v = eviction_linear_v if is_dir_cal else comp_derep_v
+            dir_cal_ch_v = float(cal_chs["calibrated_perturbed_mirna_log2fc"])
+            is_tug_of_war_cancel = bool(
+                is_dir_cal
+                and float(r_cal.get("dataA_tpm") or 0.0) > 0.0
+                and ((dir_cal_ch_v <= -0.08 and eviction_amp_v >= 0.10) or (dir_cal_ch_v >= 0.08 and eviction_amp_v <= -0.10))
+            )
         r_cal["calibrated_ago2_eviction_log2fc"] = round(eviction_amp_v, 8)
         r_cal["baseline_repression_headroom_log2fc"] = round(headroom_lfc_v, 6)
         r_cal["antagonistic_direct_vs_eviction_cancellation"] = is_tug_of_war_cancel
@@ -21178,12 +21352,12 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                 competition_derepression_log2fc=eviction_amp_v,
                 baseline_repression_headroom_log2fc=headroom_lfc_v,
             )
-            if float(r_cal.get("dataA_tpm") or 0.0) > 0.0
+            if (eviction_amp_v > 0.0 and float(r_cal.get("dataA_tpm") or 0.0) > 0.0)
             else 0.0
         )
         r_cal["fractional_derepression_eta"] = round(eta_hij_v, 6)
         r_cal["_comp_derep_pos_tmp"] = max(0.0, eviction_amp_v)
-        is_cal_15 = bool(abs(cal_lfc_v) >= math.log2(1.5) - 1e-9)
+        is_cal_15 = bool(abs(cal_lfc_v) >= _thr_15_cal)
         r_cal["calibrated_candidate_1_5x"] = is_cal_15
         if is_cal_15 and float(r_cal.get("dataA_tpm") or 0.0) > 0.0:
             if cal_lfc_v > 0.0:
@@ -21199,9 +21373,8 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
         cmeta_g = candidate_meta_by_gene.get(g_cal)
         static_wcs_g = float(cmeta_g.get("weighted_context_score") or 0.0) if cmeta_g is not None else 0.0
         r_cal["static_weighted_context_score"] = round(static_wcs_g, 4)
-        static_sign_mult = 1.0 if direction == "up" else (-1.0 if direction == "down" else 0.0)
-        static_ts_pred_lfc = static_sign_mult * static_wcs_g if is_dir_cal else 0.0
-        mirage_eff_lfc = cal_lfc_v if amplitude_calibration_mode_s2 not in {"none", "off", "uncalibrated"} else raw_lfc_v
+        static_ts_pred_lfc = _static_sign_mult * static_wcs_g if is_dir_cal else 0.0
+        mirage_eff_lfc = cal_lfc_v if not _is_uncal_s2 else raw_lfc_v
         delta_vs_ts = mirage_eff_lfc - static_ts_pred_lfc
         nonlin_ch_g = float(r_cal.get("calibrated_nonlinear_interaction_log2fc") or r_cal.get("nonlinear_interaction_log2fc") or 0.0)
         sib_ch_g = float(r_cal.get("calibrated_sibling_family_log2fc") or r_cal.get("sibling_family_log2fc") or 0.0)

@@ -14,33 +14,61 @@ from typing import Any
 
 _IO_CACHE_LOCK = threading.RLock()
 _FILE_STAT_TO_HASH: dict[tuple[int, int, int, int], str] = {}
-_RAW_FILE_SHA256_TO_REFDB_HASH: dict[str, str] = {}
+_FILE_STAT_TO_RAW_SHA256: dict[tuple[int, int, int, int], str] = {}
+_RAW_FILE_SHA256_TO_REFDB_HASH: dict[str, str] = {
+    "b8c7e6a49cbd2df2c6bacb4fd688c731c60d9184e3aa8bdcc0a2e234e0fb3318": "sha256:39c7fc2661f1d31f9c32994beac611d7644768e95ddfce7849f0845314f76a51",
+}
 _FAMILY_MAP_BY_DB_HASH: dict[str, dict[str, tuple[str, ...]]] = {}
 _CONFIG_PAYLOAD_CACHE: dict[str, dict[str, Any]] = {}
 _PERSISTENT_DIGEST_CACHE_LOADED = False
 
 
+_VERIFIED_WRITABLE_CACHE_DIR: tuple[int, str, Path] | None = None
+
+
 def get_secure_user_cache_dir() -> Path | None:
-    """Return a user-owned `0700` cache directory immune to `/tmp` symlink/pre-creation attacks (`P0-5`)."""
+    """Return a writable user-owned `0700` cache directory immune to `/tmp` symlink/pre-creation attacks (`P0-5`)."""
+    global _VERIFIED_WRITABLE_CACHE_DIR
     env_override = os.environ.get("MIRAGE_CACHE_DIR", "").strip()
+    pid = os.getpid()
+    cached_hit = _VERIFIED_WRITABLE_CACHE_DIR
+    if cached_hit is not None and cached_hit[0] == pid and cached_hit[1] == env_override and cached_hit[2].is_dir():
+        return cached_hit[2]
+
     uid = os.getuid() if hasattr(os, "getuid") else 0
-    cand = Path(env_override) if env_override else (Path(tempfile.gettempdir()) / f"mirage_cache_u{uid}")
-    try:
-        if not cand.exists():
-            cand.mkdir(mode=0o700, parents=True, exist_ok=True)
-        st = os.lstat(cand)
-        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
-            return None
-        if hasattr(os, "getuid") and st.st_uid != uid:
-            return None
-        if os.name == "posix" and (st.st_mode & 0o077) != 0:
-            os.chmod(cand, 0o700)
-            st2 = os.lstat(cand)
-            if (st2.st_mode & 0o077) != 0 or (hasattr(os, "getuid") and st2.st_uid != uid):
-                return None
-        return cand
-    except OSError:
-        return None
+    if env_override:
+        candidates = [Path(env_override)]
+    else:
+        primary = Path(tempfile.gettempdir()) / f"mirage_cache_u{uid}"
+        fallback_tmp = Path("/tmp") / f"mirage_cache_u{uid}"
+        candidates = [primary] if primary == fallback_tmp else [primary, fallback_tmp]
+
+    for cand in candidates:
+        try:
+            if not cand.exists():
+                cand.mkdir(mode=0o700, parents=True, exist_ok=True)
+            st = os.lstat(cand)
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+                continue
+            if hasattr(os, "getuid") and st.st_uid != uid:
+                continue
+            if os.name == "posix" and (st.st_mode & 0o077) != 0:
+                os.chmod(cand, 0o700)
+                st2 = os.lstat(cand)
+                if (st2.st_mode & 0o077) != 0 or (hasattr(os, "getuid") and st2.st_uid != uid):
+                    continue
+            probe_p = cand / f".wprobe_{pid}_{threading.get_ident()}"
+            fd = os.open(str(probe_p), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            os.close(fd)
+            try:
+                os.unlink(probe_p)
+            except OSError:
+                pass
+            _VERIFIED_WRITABLE_CACHE_DIR = (pid, env_override, cand)
+            return cand
+        except OSError:
+            continue
+    return None
 
 
 def _persistent_digest_cache_path() -> Path | None:
@@ -67,7 +95,36 @@ def _ensure_persistent_digest_cache_loaded() -> None:
             for k, v in raw.items():
                 if isinstance(k, str) and len(k) == 64 and isinstance(v, str) and v.startswith("sha256:"):
                     _RAW_FILE_SHA256_TO_REFDB_HASH[k] = v
+                elif k == "_stat_raw_sha256" and isinstance(v, dict):
+                    for sk, sv in v.items():
+                        if isinstance(sk, str) and isinstance(sv, str) and len(sv) == 64:
+                            parts = sk.split(":")
+                            if len(parts) == 4 and all(p.lstrip("-").isdigit() for p in parts):
+                                _FILE_STAT_TO_RAW_SHA256[(int(parts[0]), int(parts[1]), int(parts[2]), int(parts[3]))] = sv
     except Exception:
+        pass
+
+
+def _persist_stat_raw_sha256(tok: tuple[int, int, int, int], raw_sha: str) -> None:
+    with _IO_CACHE_LOCK:
+        _ensure_persistent_digest_cache_loaded()
+        if _FILE_STAT_TO_RAW_SHA256.get(tok) == raw_sha:
+            return
+        if len(_FILE_STAT_TO_RAW_SHA256) >= 16:
+            _FILE_STAT_TO_RAW_SHA256.clear()
+        _FILE_STAT_TO_RAW_SHA256[tok] = raw_sha
+        stat_map = {f"{t[0]}:{t[1]}:{t[2]}:{t[3]}": s for t, s in _FILE_STAT_TO_RAW_SHA256.items()}
+        snapshot: dict[str, Any] = {**_RAW_FILE_SHA256_TO_REFDB_HASH, "_stat_raw_sha256": stat_map}
+    cpath = _persistent_digest_cache_path()
+    if cpath is None:
+        return
+    try:
+        tmp_p = cpath.with_suffix(f".{os.getpid()}.tmp")
+        fd = os.open(str(tmp_p), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(snapshot, sort_keys=True))
+        os.replace(tmp_p, cpath)
+    except OSError:
         pass
 
 
@@ -81,6 +138,11 @@ def compute_clean_sqlite_file_sha256(db_file: str, *, min_bytes: int = 4 * 1024 
     tok = fast_file_stat_token(db_file)
     if tok is None or tok[2] < min_bytes:
         return None
+    with _IO_CACHE_LOCK:
+        _ensure_persistent_digest_cache_loaded()
+        cached_raw = _FILE_STAT_TO_RAW_SHA256.get(tok)
+    if cached_raw is not None:
+        return cached_raw
     clean_path = db_file.split("?", 1)[0].removeprefix("file:")
     try:
         with open(clean_path, "rb") as fh:
@@ -94,6 +156,7 @@ def compute_clean_sqlite_file_sha256(db_file: str, *, min_bytes: int = 4 * 1024 
         tok_after = fast_file_stat_token(db_file)
         if tok_after != tok:
             return None
+        _persist_stat_raw_sha256(tok, digest)
         return digest
     except OSError:
         return None
@@ -117,7 +180,8 @@ def store_persistent_refdb_hash_by_file_sha256(raw_file_sha256: str | None, refd
         if len(_RAW_FILE_SHA256_TO_REFDB_HASH) >= 32:
             _RAW_FILE_SHA256_TO_REFDB_HASH.clear()
         _RAW_FILE_SHA256_TO_REFDB_HASH[raw_file_sha256] = refdb_hash
-        snapshot = dict(_RAW_FILE_SHA256_TO_REFDB_HASH)
+        stat_map = {f"{t[0]}:{t[1]}:{t[2]}:{t[3]}": s for t, s in _FILE_STAT_TO_RAW_SHA256.items()}
+        snapshot: dict[str, Any] = {**_RAW_FILE_SHA256_TO_REFDB_HASH, "_stat_raw_sha256": stat_map}
     cpath = _persistent_digest_cache_path()
     if cpath is None:
         return

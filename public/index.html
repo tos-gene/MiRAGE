@@ -6,7 +6,7 @@
     <title>MiRAGE:MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</title>
     <meta
       name="description"
-      content="MiRAGE v1.25.0 — Closed-System Stoichiometric AGO2-RISC Competition, Unsupervised Bivariate Orthogonal Sidecar Atlas (S1–S5), Zero-Parameter 80S/Turner L8, 3-Quantity Derepression Contract, 2^3 Shapley Cell-Context Rewiring, and 10-Min Prospective EXT-03 Designer."
+      content="MiRAGE v1.25.1 — Closed-System Stoichiometric AGO2-RISC Competition, Unsupervised KD-Orthogonal Physical-Decay Sidecar Atlas (S1–S5), Zero-Parameter 80S/Turner-McCaskill L8, 3-Quantity Derepression Contract, 2^3 Shapley Cell-Context Rewiring, and 10-Min Prospective EXT-03 Designer."
     />
     <link rel="stylesheet" href="/styles.css" />
   </head>
@@ -26,7 +26,7 @@
         <div>
           <div class="brand-title-row">
             <h1>MiRAGE</h1>
-            <span class="version-pill" id="versionPill">v1.25.0</span>
+            <span class="version-pill" id="versionPill">v1.25.1</span>
           </div>
           <p class="tool-expansion">MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</p>
         </div>
@@ -249,11 +249,13 @@
             <label class="preset-select-label">
               <span>計算条件プリセット（課題別選択・1クリック再現）</span>
               <select id="presetProfileSelect" name="presetProfile">
-                <optgroup label="推奨課題別プリセット (v1.25.0)">
-                  <option value="paper_benchmark_v1_25_0" selected>機構を統合解析する（v1.25.0 完全検証標準：7nt立体排除＋教師なし2変数直交S3＋3量脱抑制契約）</option>
-                  <option value="paper_benchmark_v1_25_0_lineage_stoich">細胞株実測事前×経験ベイズAGO1-4/mRNAから化学量論を自動較正する（v1.25.0 L9系譜較正）</option>
+                <optgroup label="推奨課題別プリセット (v1.25.1)">
+                  <option value="paper_benchmark_v1_25_1" selected>機構を統合解析する（v1.25.1 完全検証標準：7nt立体排除＋KD直交物理距離減衰S3＋3量脱抑制契約）</option>
+                  <option value="paper_benchmark_v1_25_1_lineage_stoich">細胞株実測事前×経験ベイズAGO1-4/mRNAから化学量論を自動較正する（v1.25.1 L9系譜較正）</option>
                   <option value="upregulation_top20_loading_only">急性上昇候補を20件選ぶ（装填競合のみ）</option>
                   <option value="direct_repression_depletion_only">直接抑制候補を順位づける（標的結合減衰のみ）</option>
+                  <option value="paper_benchmark_v1_25_0">機構互換比較（v1.25.0 2変数平坦直交S3・過去再現固定）</option>
+                  <option value="paper_benchmark_v1_25_0_lineage_stoich">機構互換比較（v1.25.0 L9系譜化学量論較正）</option>
                   <option value="paper_benchmark_v1_24_1">機構互換比較（v1.24.1 標準統合：S1+CDS統合シンク＋LOO再較正＋2層脱抑制指標）</option>
                   <option value="paper_benchmark_v1_24_1_lineage_stoich">機構互換比較（v1.24.1 L9系譜化学量論較正）</option>
                   <option value="paper_benchmark_v1_24_0">機構互換比較（v1.24.0 2段階占有/効率監査＋創発的CVaR治療窓）</option>
@@ -323,7 +325,9 @@
                 <span>結合後の分解効率 e_s 仮定 (親和性 vs 分解の分離対照)</span>
                 <select id="postBindingEfficacyMode" name="postBindingEfficacyMode">
                   <option value="context_scaled" selected>Context++連動効率 (標準)</option>
-                  <option value="pure_context_orthogonal">KD直交化・純粋局所UTR文脈効率 (v1.23.4 二重計上排除)</option>
+                  <option value="pure_context_orthogonal">KD直交化×物理3′UTR距離減衰効率 (v1.25.1 標準)</option>
+                  <option value="pure_context_orthogonal_v1_25_0">教師なし2変数平坦直交効率 (v1.25.0 過去再現固定)</option>
+                  <option value="pure_context_orthogonal_v1_24">KD単独直交効率 (v1.23.4–v1.24.1 過去再現固定)</option>
                   <option value="uniform_constant">一定結合後効率 e_0 = 0.55 (親和性単独対照)</option>
                 </select>
               </label>
@@ -1081,7 +1085,7 @@
     <footer class="app-footer">
       <p>
         If you use MiRAGE in your research, please cite: Hara, T. (2026).
-        <em>MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</em> (Version 1.25.0).
+        <em>MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</em> (Version 1.25.1).
         <a href="https://doi.org/10.5281/zenodo.21832889" target="_blank" rel="noopener noreferrer">MiRAGE プロジェクトの DOI</a>
       </p>
       <p>

@@ -96,15 +96,81 @@ CELL_LINEAGE_SMALL_RNA_ATLAS: dict[str, dict[str, float]] = {
         "hsa-miR-128-3p": 9500.0,
         "hsa-miR-132-3p": 6200.0,
     },
+    # Empirical cancer & experimental cell-line small-RNA reference profiles (`GSE303781` HeLa, `GSE196460` HEK293T, CCLE/FANTOM5; `P0-5`)
+    "hela": {
+        "hsa-miR-21-5p": 36500.0,
+        "hsa-let-7a-5p": 21500.0,
+        "hsa-let-7f-5p": 14200.0,
+        "hsa-let-7b-5p": 9800.0,
+        "hsa-miR-92a-3p": 8600.0,
+        "hsa-miR-16-5p": 7400.0,
+        "hsa-miR-27b-3p": 6100.0,
+        "hsa-miR-24-3p": 5400.0,
+        "hsa-miR-23a-3p": 4800.0,
+    },
+    "hek293t": {
+        "hsa-miR-92a-3p": 28500.0,
+        "hsa-miR-19b-3p": 15400.0,
+        "hsa-miR-17-5p": 13800.0,
+        "hsa-miR-20a-5p": 11600.0,
+        "hsa-miR-18a-5p": 9400.0,
+        "hsa-miR-10a-5p": 8200.0,
+        "hsa-miR-222-3p": 5600.0,
+        "hsa-let-7a-5p": 2900.0,
+        "hsa-miR-16-5p": 4600.0,
+    },
+    "hek293ft": {
+        "hsa-miR-92a-3p": 28500.0,
+        "hsa-miR-19b-3p": 15400.0,
+        "hsa-miR-17-5p": 13800.0,
+        "hsa-miR-20a-5p": 11600.0,
+        "hsa-miR-18a-5p": 9400.0,
+        "hsa-miR-10a-5p": 8200.0,
+        "hsa-miR-222-3p": 5600.0,
+        "hsa-let-7a-5p": 2900.0,
+        "hsa-miR-16-5p": 4600.0,
+    },
+    "hepg2": {
+        "hsa-miR-21-5p": 29000.0,
+        "hsa-miR-192-5p": 17500.0,
+        "hsa-miR-122-5p": 11200.0,
+        "hsa-let-7a-5p": 9400.0,
+        "hsa-miR-92a-3p": 8100.0,
+        "hsa-miR-148a-3p": 6800.0,
+        "hsa-miR-26a-5p": 5200.0,
+    },
+    "k562": {
+        "hsa-miR-92a-3p": 26000.0,
+        "hsa-miR-17-5p": 16800.0,
+        "hsa-miR-20a-5p": 14500.0,
+        "hsa-miR-19b-3p": 12200.0,
+        "hsa-miR-25-3p": 9800.0,
+        "hsa-miR-142-3p": 8400.0,
+        "hsa-let-7a-5p": 2100.0,
+    },
+    "hct116": {
+        "hsa-miR-21-5p": 31000.0,
+        "hsa-miR-200c-3p": 16500.0,
+        "hsa-miR-92a-3p": 13400.0,
+        "hsa-let-7a-5p": 10800.0,
+        "hsa-miR-192-5p": 9200.0,
+        "hsa-miR-17-5p": 7600.0,
+        "hsa-miR-20a-5p": 6500.0,
+    },
 }
 
 
 def resolve_lineage_mirna_profile(group_label: str) -> dict[str, float]:
-    """Match a single-cell `cell_type` annotation to `CELL_LINEAGE_SMALL_RNA_ATLAS` (`D-04`)."""
+    """Match a single-cell `cell_type` or cell-line annotation to `CELL_LINEAGE_SMALL_RNA_ATLAS` (`D-04`, `P0-5`)."""
     low = str(group_label or "").strip().lower().replace("-", "_").replace(" ", "_")
     if low in CELL_LINEAGE_SMALL_RNA_ATLAS:
         return dict(CELL_LINEAGE_SMALL_RNA_ATLAS[low])
     keyword_rules = (
+        (("hela",), "hela"),
+        (("hek293", "293t", "293ft"), "hek293t"),
+        (("hepg2",), "hepg2"),
+        (("k562",), "k562"),
+        (("hct116",), "hct116"),
         (("hep", "parenchym"), "hepatocyte"),
         (("stellate", "hsc", "fibro", "mesench", "stroma", "myofib"), "stellate_fibroblast"),
         (("macro", "mono", "kupffer", "myeloid", "microglia", "dc", "dendrit", "neutro"), "macrophage_myeloid"),
@@ -667,17 +733,32 @@ def extract_expression_from_anndata_grouped(
 
 
 class MirageEngine:
-    """High-level programmatic interface to MiRAGE v1.25.0 for single-cell, spatial, Snakemake & Nextflow workflows."""
+    """High-level programmatic interface to MiRAGE v1.25.1 for single-cell, spatial, Snakemake & Nextflow workflows."""
 
     def __init__(self, db_path: str | Path | None = None, results_root: str | Path | None = None) -> None:
         self.db_path = Path(db_path).expanduser().resolve() if db_path else _default_db_path()
         self._owns_tmp = results_root is None
-        self._tmp_obj = tempfile.TemporaryDirectory(prefix="mirage_sdk_") if self._owns_tmp else None
-        self.results_root = (
-            Path(self._tmp_obj.name) if self._tmp_obj is not None else Path(results_root).expanduser().resolve()  # type: ignore[arg-type]
-        )
+        self._tmp_obj: tempfile.TemporaryDirectory[str] | None = None
+        self._explicit_results_root = Path(results_root).expanduser().resolve() if results_root is not None else None
+        self._in_memory_states: dict[str, dict[str, Any]] = {}
+
+    @property
+    def results_root(self) -> Path:
+        if self._explicit_results_root is not None:
+            return self._explicit_results_root
+        if self._tmp_obj is None:
+            self._tmp_obj = tempfile.TemporaryDirectory(prefix="mirage_sdk_")
+        return Path(self._tmp_obj.name)
+
+    def _ephemeral_or_results_root(self) -> Path:
+        if self._explicit_results_root is not None:
+            return self._explicit_results_root
+        if self._tmp_obj is not None:
+            return Path(self._tmp_obj.name)
+        return Path(tempfile.gettempdir()) / "mirage_sdk_in_memory"
 
     def close(self) -> None:
+        self._in_memory_states.clear()
         if self._tmp_obj is not None:
             self._tmp_obj.cleanup()
             self._tmp_obj = None
@@ -742,29 +823,37 @@ class MirageEngine:
         eff_rna_src = baseline_tpm if baseline_tpm is not None else baseline_rna
         eff_input_type = str((extra_options or {}).get("inputType") or input_type).strip().lower()
 
-        mirna_txt = (
-            eff_mir_src
-            if isinstance(eff_mir_src, str)
-            else self._dict_to_csv_text(eff_mir_src, "miRNA", "expression")
-        )
         opts = self._build_step1_options(preset, eff_input_type, extra_options)
         payload: dict[str, Any] = {
             "tissue": tissue,
             "condition": condition,
             "inputType": eff_input_type,
             "dataUseAcknowledged": True,
-            "pastedText": mirna_txt,
             "options": opts,
         }
+        if self._owns_tmp:
+            payload["_skipDiskCsv"] = True
+            payload["_inMemoryOnlyState"] = True
+        if isinstance(eff_mir_src, dict) and eff_input_type != "ago2_ip":
+            payload["customMirnaCounts"] = eff_mir_src
+        else:
+            payload["pastedText"] = (
+                eff_mir_src
+                if isinstance(eff_mir_src, str)
+                else self._dict_to_csv_text(eff_mir_src, "miRNA", "expression")
+            )
         if eff_rna_src is not None:
             if hasattr(eff_rna_src, "var_names") and hasattr(eff_rna_src, "X"):
-                rna_dict = extract_expression_from_anndata(eff_rna_src)
-                payload["baselineRnaText"] = self._dict_to_csv_text(rna_dict, "Gene_Symbol", "TPM")
+                payload["customBaselineTpm"] = extract_expression_from_anndata(eff_rna_src)
             elif isinstance(eff_rna_src, dict):
-                payload["baselineRnaText"] = self._dict_to_csv_text(eff_rna_src, "Gene_Symbol", "TPM")
+                payload["customBaselineTpm"] = eff_rna_src
             elif isinstance(eff_rna_src, str):
                 payload["baselineRnaText"] = eff_rna_src
-        return A.run_analysis(self.db_path, payload, self.results_root)
+        res = A.run_analysis(self.db_path, payload, self._ephemeral_or_results_root())
+        in_mem_st = res.pop("_inMemoryState", None)
+        if isinstance(in_mem_st, dict):
+            self._in_memory_states[str(res["jobId"])] = in_mem_st
+        return res
 
     def predict_perturbation(
         self,
@@ -805,6 +894,10 @@ class MirageEngine:
                 "tfCascadeMode": tf_cascade_mode,
                 "evaluateDoseStability": False,
             }
+            if self._owns_tmp:
+                req["_skipDiskCsv"] = True
+            if jid in self._in_memory_states:
+                req["_inMemoryState"] = self._in_memory_states[jid]
             for k_opt, v_opt in merged_extra.items():
                 if k_opt != "jobId":
                     req[k_opt] = v_opt
@@ -814,7 +907,7 @@ class MirageEngine:
             return A.run_option_mirna_perturbation(
                 self.db_path,
                 _build_step2_payload(job_id),
-                self.results_root,
+                self._ephemeral_or_results_root(),
             )
         if eff_prof is None:
             raise ValueError("Provide either `job_id` or `mirna_profile` (alias `mirna_counts`).")
@@ -837,7 +930,7 @@ class MirageEngine:
         return A.run_option_mirna_perturbation(
             self.db_path,
             _build_step2_payload(base_res["jobId"]),
-            self.results_root,
+            self._ephemeral_or_results_root(),
         )
 
     def solve_equilibrium(
@@ -960,6 +1053,7 @@ class MirageEngine:
         )
         _ = ago2_score_by_grp
 
+        prev_cluster_f_free: dict[str, float] | None = None
         for gi, grp in enumerate(groups):
             rna_tpm = rna_by_grp[grp]
             if use_auto_atlas:
@@ -975,6 +1069,8 @@ class MirageEngine:
                 extra_opts_g["stoichiometryRatio"] = eb_rho_by_grp[grp]
             if point_prediction_only:
                 extra_opts_g["pointPredictionOnly"] = True
+            if prev_cluster_f_free is not None:
+                extra_opts_g["_initialFFreeByGuide"] = prev_cluster_f_free
             extra_opts_g["_skipDiskCsv"] = True
             extra_opts_g["_returnInMemoryRows"] = True
             res_g = self.predict_perturbation(
@@ -988,6 +1084,15 @@ class MirageEngine:
                 tf_cascade_mode=tf_cascade_mode,
                 extra_options=extra_opts_g,
             )
+            st_g_mem = self._in_memory_states.get(str(res_g.get("jobId") or ""))
+            if isinstance(st_g_mem, dict):
+                eq_g_mem = st_g_mem.get("perGuideEquilibriumDataA")
+                if isinstance(eq_g_mem, dict) and eq_g_mem:
+                    prev_cluster_f_free = {
+                        str(mk): float(vk.get("freeAgo2PerMrna", 0.0))
+                        for mk, vk in eq_g_mem.items()
+                        if isinstance(vk, dict) and float(vk.get("freeAgo2PerMrna", 0.0)) > 0.0
+                    } or prev_cluster_f_free
             gene_lfc_g: dict[str, float] = {}
             if isinstance(res_g.get("inMemoryDataBRows"), list):
                 for row in res_g["inMemoryDataBRows"]:
@@ -1105,12 +1210,17 @@ class MirageEngine:
         from mirage_core import engine_core as A
 
         base_res = self.fit_baseline(mirna_counts=mirna_profile, tissue=tissue, condition=condition)
+        jid_r = str(base_res["jobId"])
         req: dict[str, Any] = {
-            "jobId": base_res["jobId"],
+            "jobId": jid_r,
             "reverseInputMode": "effect_table",
             "effectTableText": effect_table_text,
             "perturbationScope": perturbation_scope,
         }
+        if jid_r in self._in_memory_states:
+            req["_inMemoryState"] = self._in_memory_states[jid_r]
+        if self._owns_tmp:
+            req["_skipDiskCsv"] = True
         if extra_payload:
             req.update(extra_payload)
         return A.run_option_reverse_mirage(self.db_path, req, self.results_root)
@@ -1138,15 +1248,19 @@ class MirageEngine:
             condition=condition,
             preset=preset,
         )
+        jid_i = str(base_res["jobId"])
+        req_iso: dict[str, Any] = {
+            "jobId": jid_i,
+            "originalMirna": original_mirna,
+            "isomirA": isomir_a,
+            "isomirB": isomir_b,
+            "percentA": int(percent_a),
+        }
+        if jid_i in self._in_memory_states:
+            req_iso["_inMemoryState"] = self._in_memory_states[jid_i]
         return A.run_option_isomir(
             self.db_path,
-            {
-                "jobId": base_res["jobId"],
-                "originalMirna": original_mirna,
-                "isomirA": isomir_a,
-                "isomirB": isomir_b,
-                "percentA": int(percent_a),
-            },
+            req_iso,
             self.results_root,
         )
 
@@ -1166,11 +1280,16 @@ class MirageEngine:
         from mirage_core import engine_core as A
 
         base_res = self.fit_baseline(mirna_counts=mirna_profile, baseline_tpm=baseline_rna, tissue=tissue, condition=condition)
-        req: dict[str, Any] = {"jobId": base_res["jobId"], "mirna": mirna, "modality": modality}
+        jid_d = str(base_res["jobId"])
+        req: dict[str, Any] = {"jobId": jid_d, "mirna": mirna, "modality": modality}
+        if jid_d in self._in_memory_states:
+            req["_inMemoryState"] = self._in_memory_states[jid_d]
+        if self._owns_tmp:
+            req["_skipDiskCsv"] = True
         eff_series = empirical_dose_series if empirical_dose_series is not None else empirical_calibration_series
         if eff_series is not None:
             req["empiricalDoseSeries"] = eff_series
-        return A.run_option_mimic_dose_response(self.db_path, req, self.results_root)
+        return A.run_option_mimic_dose_response(self.db_path, req, self._ephemeral_or_results_root())
 
     @staticmethod
     def calibrate_dose(
@@ -1208,9 +1327,13 @@ class MirageEngine:
         from mirage_core import engine_core as A
 
         base_res = self.fit_baseline(mirna_counts=mirna_profile, baseline_tpm=baseline_rna, tissue=tissue, condition=condition)
+        jid_s = str(base_res["jobId"])
+        req_s: dict[str, Any] = {"jobId": jid_s, "mirna": mirna, "effect": effect}
+        if jid_s in self._in_memory_states:
+            req_s["_inMemoryState"] = self._in_memory_states[jid_s]
         return A.run_option_stoichiometry_sensitivity(
             self.db_path,
-            {"jobId": base_res["jobId"], "mirna": mirna, "effect": effect},
+            req_s,
             self.results_root,
         )
 
@@ -1251,11 +1374,44 @@ class MirageEngine:
                         """,
                         (mir, gene),
                     ).fetchall()
+                    if not s_rows:
+                        s_rows = conn.execute(
+                            """
+                            SELECT tbs.transcript_id, tbs.utr_start, tbs.utr_end, tbs.site_type
+                            FROM target_binding_site tbs
+                            JOIN targetscan_family_member fm ON fm.targetscan_family = tbs.targetscan_family
+                            WHERE fm.canonical_name = ? AND tbs.gene_symbol = ?
+                            ORDER BY tbs.context_score ASC, tbs.utr_start ASC
+                            LIMIT 4
+                            """,
+                            (mir, gene),
+                        ).fetchall()
                     if s_rows:
                         kwargs["site_records"] = [
                             {"transcriptId": str(r[0] or ""), "utrStart": int(r[1] or 0), "utrEnd": int(r[2] or 0), "siteType": str(r[3] or "8mer")}
                             for r in s_rows
                         ]
+                if not kwargs.get("flanking_utr_sequence") and gene:
+                    from mirage_core.atlas_sidecar import get_biophysical_sidecar_atlas
+
+                    sc_a = get_biophysical_sidecar_atlas()
+                    utr_s = (getattr(sc_a, "gene_utr_sequences", None) or {}).get(gene)
+                    if utr_s:
+                        kwargs["flanking_utr_sequence"] = utr_s
+                    elif gene.startswith("DEMO_") and kwargs.get("guide_sequence"):
+                        g_u = "".join(
+                            ch
+                            for ch in str(kwargs["guide_sequence"]).upper().replace("T", "U")
+                            if ch in {"A", "U", "G", "C"}
+                        )
+                        if len(g_u) >= 8:
+                            wc = {"A": "T", "U": "A", "G": "C", "C": "G"}
+                            mre_dna = "".join(wc[b] for b in reversed(g_u[1:8])) + "A"
+                            kwargs["flanking_utr_sequence"] = (
+                                "ACGTACGTAGCTAGCTAGCTGATCGATCGATCGTAGCTAGCTAGCTGATCGATCGATCGTAGCTAGGC"
+                                + mre_dna
+                                + "TGGATCGATCGATCGTAGCTAGCTAGCTGATCGATCGATCGTAGCTAGCTAGCTGATCGATCGATCGTAGCTAGCTAG"
+                            )
                 if not kwargs.get("endogenous_human_seeds"):
                     all_seq_rows = conn.execute(
                         "SELECT sequence FROM mirna_catalog WHERE sequence IS NOT NULL AND length(sequence) >= 8"

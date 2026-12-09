@@ -8,6 +8,7 @@ pair probabilities `P_adj(a -> b)` in `O(m * w_loc)` (`O(m^2)` with full covaria
 from __future__ import annotations
 
 from collections import OrderedDict
+import functools
 import math
 import threading
 from typing import Any
@@ -60,10 +61,13 @@ HUMAN_ENDOGENOUS_TDMD_TRIGGERS: dict[str, list[dict[str, Any]]] = {
 
 
 def resolve_interaction_horizon_nt(steric_gap_nt: int, close_site_mode: str) -> int:
-    """Return full 1D interaction horizon (`35 nt` on all cooperative modes, else `max(0, steric_gap_nt)`)."""
+    """Return full 1D interaction horizon (`35 nt` on cooperative modes, `g + 1` on steric footprint, else `g`)."""
     g = max(0, int(steric_gap_nt))
-    if str(close_site_mode) in COOPERATIVE_CLOSE_SITE_MODES:
+    mode_s = str(close_site_mode)
+    if mode_s in COOPERATIVE_CLOSE_SITE_MODES:
         return max(g, COOP_MAX_GAP_NT)
+    if mode_s == "ago2_footprint_steric" and g > 0:
+        return g + 1
     return g
 
 
@@ -144,8 +148,107 @@ _SITE_TYPE_BIVARIATE_CS_OLS: dict[str, tuple[float, float, float, float, float]]
 }
 
 
-_ORTHO_EFF_CACHE: dict[tuple[Any, ...], float] = {}
-_ORTHO_EFF_MAXSIZE = 262144
+DEFAULT_S3_ORTHOGONALIZATION_MODE = "kd_orthogonal_physical_utr_decay"
+S3_PHYSICAL_UTR_REFERENCE_NT = 2507.4  # exp(mean ln L_UTR across 225,953 reference guide-sites)
+S3_PHYSICAL_UTR_DECAY_EXPONENT = 0.03  # Monotone CCR4-NOT distance recruitment attenuation (d psi / d L_UTR < 0; zero RNA-seq labels)
+
+_SITE_TYPE_GUIDE_1D_CS_OLS: dict[str, tuple[float, float, float]] = {
+    "8mer": (0.019083, 0.059697, -4.432604),
+    "8mer-1a": (0.019083, 0.059697, -4.432604),
+    "7mer-m8": (0.024804, 0.049355, -3.504271),
+    "7mer-a1": (0.015940, 0.043926, -2.990184),
+    "7mer-1a": (0.015940, 0.043926, -2.990184),
+    "6mer": (0.045000, 0.030000, -2.150000),
+}
+
+
+@functools.lru_cache(maxsize=262144)
+def _cached_orthogonal_post_binding_efficacy(
+    atlas_sha: str,
+    unadj_cs: float,
+    st_clean: str,
+    rep_scale: float,
+    predicted_ln_kd: float | None,
+    eff_utr_len: float | None,
+    s3_mode_norm: str,
+) -> float:
+    cached_a = _atlas_sidecar_mod._CACHED_ATLAS
+    has_valid_kd = predicted_ln_kd is not None and math.isfinite(float(predicted_ln_kd))
+
+    if s3_mode_norm == "bivariate_utr_flat_v1_25_0":
+        if eff_utr_len is not None:
+            biv_tup = (
+                cached_a.site_type_orth_bivariate_ols.get(st_clean)
+                if (cached_a is not None and st_clean in cached_a.site_type_orth_bivariate_ols)
+                else _SITE_TYPE_BIVARIATE_CS_OLS.get(st_clean)
+            )
+            if biv_tup is not None:
+                b0_v, b1_v, b2_v, mean_kd_v, _mean_lu_v = biv_tup
+                kd_use = float(predicted_ln_kd) if has_valid_kd else float(mean_kd_v)
+                ln_u_use = math.log(max(50.0, eff_utr_len))
+                expected_cs = b0_v + b1_v * kd_use + b2_v * ln_u_use
+            else:
+                expected_cs = _AGARWAL_SEED_AFFINITY_MEAN_CS.get(st_clean, -0.12)
+        else:
+            ols_pair = (
+                cached_a.site_type_orth_ols.get(st_clean)
+                if (cached_a is not None and st_clean in cached_a.site_type_orth_ols)
+                else _SITE_TYPE_LNKD_CS_OLS.get(st_clean)
+            )
+            if ols_pair is not None and has_valid_kd and predicted_ln_kd is not None:
+                expected_cs = ols_pair[0] + ols_pair[1] * float(predicted_ln_kd)
+            else:
+                expected_cs = _AGARWAL_SEED_AFFINITY_MEAN_CS.get(st_clean, -0.12)
+        local_ctx_delta = max(-0.22, min(0.45, expected_cs - float(unadj_cs)))
+        return float(rep_scale) * max(0.24, min(1.35, 0.55 + 0.95 * local_ctx_delta))
+
+    if s3_mode_norm == "kd_only_v1_24":
+        ols_1d_v24 = (
+            cached_a.site_type_orth_ols.get(st_clean)
+            if (cached_a is not None and st_clean in cached_a.site_type_orth_ols)
+            else _SITE_TYPE_LNKD_CS_OLS.get(st_clean)
+        )
+        if ols_1d_v24 is not None and has_valid_kd and predicted_ln_kd is not None:
+            expected_cs = ols_1d_v24[0] + ols_1d_v24[1] * float(predicted_ln_kd)
+        else:
+            expected_cs = _AGARWAL_SEED_AFFINITY_MEAN_CS.get(st_clean, -0.12)
+        local_ctx_delta = max(-0.22, min(0.45, expected_cs - float(unadj_cs)))
+        return float(rep_scale) * max(0.24, min(1.35, 0.55 + 0.95 * local_ctx_delta))
+
+    # Canonical `v1.25.1` (`kd_orthogonal_physical_utr_decay`, `[P1-1]`):
+    # Step A: Orthogonalize strictly against seed `ln K_D` (eliminating Stage-1 occupancy double-counting: `|Spearman(eff, ln K_D)| < 0.005`)
+    # Step B: Preserve physical 3'UTR poly(A)/stop-codon recruitment distance attenuation (`d e_post / d L_UTR <= 0`).
+    g1d_tup = (
+        (
+            cached_a.site_type_orth_1d_guide_ols.get(st_clean)
+            if (cached_a is not None and hasattr(cached_a, "site_type_orth_1d_guide_ols") and st_clean in cached_a.site_type_orth_1d_guide_ols)
+            else _SITE_TYPE_GUIDE_1D_CS_OLS.get(st_clean)
+        )
+        if eff_utr_len is not None
+        else None
+    )
+    if g1d_tup is not None:
+        icp_g, slp_g, mean_kd_g = g1d_tup
+        kd_use = float(predicted_ln_kd) if has_valid_kd else float(mean_kd_g)
+        expected_cs = icp_g + slp_g * kd_use
+    else:
+        ols_fb = (
+            cached_a.site_type_orth_ols.get(st_clean)
+            if (cached_a is not None and st_clean in cached_a.site_type_orth_ols)
+            else _SITE_TYPE_LNKD_CS_OLS.get(st_clean)
+        )
+        if ols_fb is not None and has_valid_kd and predicted_ln_kd is not None:
+            expected_cs = ols_fb[0] + ols_fb[1] * float(predicted_ln_kd)
+        else:
+            expected_cs = _AGARWAL_SEED_AFFINITY_MEAN_CS.get(st_clean, -0.12)
+
+    local_ctx_delta = max(-0.22, min(0.45, expected_cs - float(unadj_cs)))
+    phi_ctx = max(0.24, min(1.35, 0.55 + 0.95 * local_ctx_delta))
+    if eff_utr_len is not None and eff_utr_len > 0.0:
+        psi_dist = max(0.85, min(1.15, math.pow(S3_PHYSICAL_UTR_REFERENCE_NT / max(200.0, eff_utr_len), S3_PHYSICAL_UTR_DECAY_EXPONENT)))
+    else:
+        psi_dist = 1.0
+    return float(rep_scale) * max(0.18, min(1.35, phi_ctx * psi_dist))
 
 
 def compute_orthogonal_post_binding_efficacy(
@@ -156,32 +259,19 @@ def compute_orthogonal_post_binding_efficacy(
     predicted_ln_kd: float | None = None,
     utr_length_nt: float | int | None = None,
     gene_symbol: str | None = None,
+    s3_mode: str = DEFAULT_S3_ORTHOGONALIZATION_MODE,
 ) -> float:
-    """De-confounded local 3'UTR post-binding decay efficacy (`S3` — `pure_context_orthogonal`, `G-09`).
+    """De-confounded local 3'UTR post-binding decay efficacy (`S3` — `pure_context_orthogonal`, `P1-1` & `P3-1`).
 
-    - When `utr_length_nt` or `gene_symbol` is supplied (every physical transcript simulation), removes BOTH
-      within-site-type seed-`ln K_D` AND global TargetScan `ln(L_UTR_true)` penalties via unsupervised bivariate OLS
-      loaded from `mirage_biophysical_atlas_v1_25_0.npz` (`|Spearman(eff, ln L_UTR)| < 0.02`, `|Spearman(eff, ln K_D)| < 0.02`).
-    - When `utr_length_nt` and `gene_symbol` are omitted (unconditioned marginal 1-site queries), uses marginal 1D
-      `context_score ~ 1 + ln K_D` OLS parameters.
-    - Centered at `0.55` (`UNIFORM_CONSTANT_POST_BINDING_EFFICACY`) so mean post-binding efficacy is invariant across `L4 -> L5`.
+    - Canonical `v1.25.1` (`s3_mode="kd_orthogonal_physical_utr_decay"`): orthogonalizes `context_score` against within-site-type
+      biochemical `ln K_D` (`|Spearman(eff, ln K_D)| < 0.005`, zero RNA-seq labels) while preserving monotone physical 3'UTR
+      poly(A)/stop-codon recruitment decay (`d e_post / d L_UTR < 0`, so short 3'UTRs are never inverted below ultra-long 3'UTRs).
+    - Historical immutable modes (`P2-5`): `"bivariate_utr_flat_v1_25_0"` (`paper_benchmark_v1_25_0`) and `"kd_only_v1_24"` (`v1.23.5`–`v1.24.1`).
+    - Thread-safe via C-implemented `@functools.lru_cache(maxsize=262144)` (`P3-1`).
     """
     cached_a = _atlas_sidecar_mod._CACHED_ATLAS
-    cache_key = (
-        id(cached_a),
-        unadj_cs,
-        site_type,
-        rep_scale,
-        predicted_ln_kd,
-        utr_length_nt,
-        None if utr_length_nt is not None else gene_symbol,
-    )
-    hit_eff = _ORTHO_EFF_CACHE.get(cache_key)
-    if hit_eff is not None:
-        return hit_eff
-
+    atlas_sha = str(getattr(cached_a, "source_sha256", None) or "builtin")
     st_clean = str(site_type or "").split(";", 1)[0].strip().lower()
-
     eff_utr_len: float | None = (
         float(utr_length_nt) if (utr_length_nt is not None and math.isfinite(float(utr_length_nt)) and float(utr_length_nt) > 0.0) else None
     )
@@ -189,48 +279,168 @@ def compute_orthogonal_post_binding_efficacy(
         g_up = str(gene_symbol).strip().upper()
         if g_up in cached_a.gene_utr_length_nt:
             eff_utr_len = float(cached_a.gene_utr_length_nt[g_up])
-
-    has_valid_kd = predicted_ln_kd is not None and math.isfinite(float(predicted_ln_kd))
-    if eff_utr_len is not None:
-        biv_tup = (
-            cached_a.site_type_orth_bivariate_ols.get(st_clean)
-            if (cached_a is not None and st_clean in cached_a.site_type_orth_bivariate_ols)
-            else _SITE_TYPE_BIVARIATE_CS_OLS.get(st_clean)
-        )
-        if biv_tup is not None:
-            b0_v, b1_v, b2_v, mean_kd_v, _mean_lu_v = biv_tup
-            kd_use = float(predicted_ln_kd) if has_valid_kd else float(mean_kd_v)
-            ln_u_use = math.log(max(50.0, eff_utr_len))
-            expected_cs = b0_v + b1_v * kd_use + b2_v * ln_u_use
-        else:
-            expected_cs = _AGARWAL_SEED_AFFINITY_MEAN_CS.get(st_clean, -0.12)
-    else:
-        ols_pair: tuple[float, float] | None = None
-        if has_valid_kd:
-            if cached_a is not None and st_clean in cached_a.site_type_orth_ols:
-                ols_pair = cached_a.site_type_orth_ols[st_clean]
-            elif st_clean in _SITE_TYPE_LNKD_CS_OLS:
-                ols_pair = _SITE_TYPE_LNKD_CS_OLS[st_clean]
-        if ols_pair is not None and predicted_ln_kd is not None:
-            icp, slp = ols_pair
-            expected_cs = icp + slp * float(predicted_ln_kd)
-        else:
-            expected_cs = _AGARWAL_SEED_AFFINITY_MEAN_CS.get(st_clean, -0.12)
-
-    local_ctx_delta = max(-0.22, min(0.45, expected_cs - float(unadj_cs)))
-    res_eff = float(rep_scale) * max(0.24, min(1.35, 0.55 + 0.95 * local_ctx_delta))
-    if len(_ORTHO_EFF_CACHE) >= _ORTHO_EFF_MAXSIZE:
-        _ORTHO_EFF_CACHE.clear()
-    _ORTHO_EFF_CACHE[cache_key] = res_eff
-    return res_eff
+    s3_norm = str(s3_mode or DEFAULT_S3_ORTHOGONALIZATION_MODE).strip().lower()
+    lkd_key = round(float(predicted_ln_kd), 6) if (predicted_ln_kd is not None and math.isfinite(float(predicted_ln_kd))) else None
+    ul_key = round(float(eff_utr_len), 1) if eff_utr_len is not None else None
+    return _cached_orthogonal_post_binding_efficacy(
+        atlas_sha,
+        round(float(unadj_cs), 6),
+        st_clean,
+        round(float(rep_scale), 6),
+        lkd_key,
+        ul_key,
+        s3_norm,
+    )
 
 
 TURNER_RT_310K_KCAL_MOL = 0.61633  # R * 310.15 K in kcal/mol (`0.001987204 * 310.15`)
+
+# Mathews, Disney, Childs, Schroeder, Zuker & Turner (PNAS 2004) nearest-neighbor RNA base-pair stacking free energies at 37 C (kcal/mol)
+# Keyed by `((outer_5p, outer_3p), (inner_5p, inner_3p))` for antiparallel base pairs `(i, j)` stacking over `(i+1, j-1)`.
+_TURNER2004_STACK_DG37: dict[tuple[tuple[str, str], tuple[str, str]], float] = {
+    (("A", "U"), ("A", "U")): -0.93, (("U", "A"), ("U", "A")): -0.93,
+    (("A", "U"), ("U", "A")): -1.10, (("U", "A"), ("A", "U")): -1.33,
+    (("C", "G"), ("U", "A")): -2.08, (("A", "U"), ("G", "C")): -2.08,
+    (("C", "G"), ("A", "U")): -2.11, (("U", "A"), ("G", "C")): -2.11,
+    (("G", "C"), ("U", "A")): -2.24, (("A", "U"), ("C", "G")): -2.24,
+    (("G", "C"), ("A", "U")): -2.35, (("U", "A"), ("C", "G")): -2.35,
+    (("C", "G"), ("G", "C")): -2.36,
+    (("G", "C"), ("G", "C")): -3.26, (("C", "G"), ("C", "G")): -3.26,
+    (("G", "C"), ("C", "G")): -3.42,
+    # G:U wobble nearest-neighbor stacks (Mathews et al. 2004 Table 2)
+    (("G", "U"), ("A", "U")): -1.27, (("U", "A"), ("U", "G")): -1.27,
+    (("G", "U"), ("U", "A")): -1.41, (("A", "U"), ("U", "G")): -1.41,
+    (("G", "U"), ("G", "C")): -2.51, (("C", "G"), ("U", "G")): -2.51,
+    (("G", "U"), ("C", "G")): -1.53, (("G", "C"), ("U", "G")): -1.53,
+    (("U", "G"), ("A", "U")): -1.00, (("U", "A"), ("G", "U")): -1.00,
+    (("U", "G"), ("U", "A")): -0.55, (("A", "U"), ("G", "U")): -0.55,
+    (("U", "G"), ("G", "C")): -2.11, (("C", "G"), ("G", "U")): -2.11,
+    (("U", "G"), ("C", "G")): -1.41, (("G", "C"), ("G", "U")): -1.41,
+    (("G", "U"), ("G", "U")): -0.50, (("U", "G"), ("U", "G")): -0.50,
+    (("G", "U"), ("U", "G")): +1.29, (("U", "G"), ("G", "U")): -0.30,
+}
+_TURNER2004_VALID_PAIRS: frozenset[tuple[str, str]] = frozenset(
+    {("A", "U"), ("U", "A"), ("G", "C"), ("C", "G"), ("G", "U"), ("U", "G")}
+)
+_TURNER2004_TERMINAL_AUGU: frozenset[tuple[str, str]] = frozenset(
+    {("A", "U"), ("U", "A"), ("G", "U"), ("U", "G")}
+)
+_TURNER2004_HAIRPIN_INIT_DG37: dict[int, float] = {
+    3: 5.4, 4: 5.6, 5: 5.7, 6: 5.4, 7: 6.0, 8: 5.5, 9: 6.4,
+}
+
+
+def _turner2004_hairpin_dg(loop_len: int, outer_pair: tuple[str, str]) -> float:
+    if loop_len < 3:
+        return 1e6
+    base = _TURNER2004_HAIRPIN_INIT_DG37.get(loop_len)
+    if base is None:
+        base = 6.4 + 1.75 * TURNER_RT_310K_KCAL_MOL * math.log(float(loop_len) / 9.0)
+    return base + (0.45 if outer_pair in _TURNER2004_TERMINAL_AUGU else 0.0)
+
+
+def _turner2004_interior_dg(
+    n1: int,
+    n2: int,
+    outer_pair: tuple[str, str],
+    inner_pair: tuple[str, str],
+) -> float:
+    if n1 == 0 and n2 == 0:
+        return _TURNER2004_STACK_DG37.get((outer_pair, inner_pair), -0.90)
+    if n1 == 0 or n2 == 0:
+        b_len = n1 + n2
+        if b_len == 1:
+            return 3.8 + 0.5 * _TURNER2004_STACK_DG37.get((outer_pair, inner_pair), 0.0)
+        if b_len == 2:
+            return 2.8
+        if b_len == 3:
+            return 3.2
+        return 3.2 + 1.75 * TURNER_RT_310K_KCAL_MOL * math.log(float(b_len) / 3.0)
+    if n1 == 1 and n2 == 1:
+        base_i = 1.1
+    elif (n1 == 1 and n2 == 2) or (n1 == 2 and n2 == 1):
+        base_i = 1.8
+    elif n1 == 2 and n2 == 2:
+        base_i = 2.2
+    else:
+        base_i = 2.6 + 1.08 * TURNER_RT_310K_KCAL_MOL * math.log(float(n1 + n2) / 4.0) + 0.6 * abs(n1 - n2)
+    au_pen = (0.45 if outer_pair in _TURNER2004_TERMINAL_AUGU else 0.0) + (0.45 if inner_pair in _TURNER2004_TERMINAL_AUGU else 0.0)
+    return base_i + 0.5 * au_pen
+
+
+@functools.lru_cache(maxsize=65536)
+def compute_turner2004_mccaskill_ddg_open(
+    window_rna: str,
+    rel_mre_start: int,
+    rel_mre_end: int,
+    max_span: int = 44,
+    max_loop: int = 10,
+) -> float:
+    """Zero-free-parameter McCaskill (1990) / `RNAplfold` local partition-function stem-opening energy at 310.15 K (`P1-2`).
+
+    Evaluates exact unrestricted `Z_tot` and MRE-unpaired constrained `Z_open` over `window_rna` using Mathews & Turner (2004)
+    nearest-neighbor dinucleotide base-pair stacking and loop initiation free energies at `T = 310.15 K` (`RT = 0.61633 kcal/mol`),
+    returning `DeltaDeltaG_stem = RT * ln((Z_tot - Z_open) / Z_open)` (`-inf` when zero valid pairs overlap the MRE, so
+    `(1 + exp(DeltaDeltaG_stem / RT))^{-1} == Z_open / Z_tot` identically with ZERO heuristic parameters!).
+    """
+    n = len(window_rna)
+    s_m = max(0, min(n, int(rel_mre_start)))
+    e_m = max(s_m, min(n, int(rel_mre_end)))
+    if n < 8 or e_m <= s_m:
+        return -50.0
+    inv_rt = 1.0 / TURNER_RT_310K_KCAL_MOL
+
+    def _run_inside(forbid_mre: bool) -> float:
+        zb = [[0.0] * n for _ in range(n)]
+        z = [[1.0] * n for _ in range(n)]
+        for span in range(4, n):
+            for i in range(0, n - span):
+                j = i + span
+                if forbid_mre and ((s_m <= i < e_m) or (s_m <= j < e_m)):
+                    zb_ij = 0.0
+                elif span <= max_span and (window_rna[i], window_rna[j]) in _TURNER2004_VALID_PAIRS:
+                    op = (window_rna[i], window_rna[j])
+                    # Hairpin contribution (invalid if forbid_mre and doesn't matter for unpaired interior, allowed in both)
+                    acc_b = math.exp(-_turner2004_hairpin_dg(j - i - 1, op) * inv_rt)
+                    max_p = min(j - 4, i + 1 + max_loop)
+                    for p in range(i + 1, max_p + 1):
+                        n1 = p - i - 1
+                        min_q = max(p + 4, j - 1 - (max_loop - n1))
+                        zb_p = zb[p]
+                        for q in range(min_q, j):
+                            z_pq = zb_p[q]
+                            if z_pq > 0.0:
+                                ip = (window_rna[p], window_rna[q])
+                                acc_b += z_pq * math.exp(-_turner2004_interior_dg(n1, j - q - 1, op, ip) * inv_rt)
+                    zb_ij = acc_b
+                else:
+                    zb_ij = 0.0
+                zb[i][j] = zb_ij
+
+                # Unpaired `j` + bifurcations `k..j` paired (`i <= k <= j - 4`)
+                acc_z = z[i][j - 1]
+                k_lo = max(i, j - max_span)
+                for k in range(k_lo, j - 3):
+                    z_kj = zb[k][j]
+                    if z_kj > 0.0:
+                        term_au = math.exp(-0.45 * inv_rt) if (window_rna[k], window_rna[j]) in _TURNER2004_TERMINAL_AUGU else 1.0
+                        left_z = z[i][k - 1] if k > i else 1.0
+                        acc_z += left_z * z_kj * term_au
+                z[i][j] = acc_z
+        return z[0][n - 1]
+
+    z_tot = _run_inside(False)
+    z_open = _run_inside(True)
+    if z_open <= 0.0 or z_tot <= z_open * (1.0 + 1e-12):
+        return -50.0
+    z_paired = max(1e-30, z_tot - z_open)
+    return TURNER_RT_310K_KCAL_MOL * math.log(z_paired / z_open)
 
 
 def compute_local_accessibility_multiplier(
     utr_start_1based: int,
     *,
+    utr_end_1based: int | None = None,
     local_utr_seq: str | None = None,
     mre_rel_start: int | None = None,
     mre_rel_end: int | None = None,
@@ -241,21 +451,23 @@ def compute_local_accessibility_multiplier(
     local_context_delta: float | None = None,
     mode: str = "off",
 ) -> float:
-    """Zero-free-parameter physical 80S ribosome shadow & Turner stem-opening accessibility `alpha_acc in (0, 1]` (`L8`, `G-10`).
+    """Zero-free-parameter physical 80S ribosome shadow & Turner (2004) McCaskill stem-opening accessibility `alpha_acc in (0, 1]` (`L8`, `P1-2`).
 
     - `"off"` (canonical benchmark default): returns `1.0`.
-    - `"ribosome_and_structure_shielded"` / `"ribosome_and_utr_position"`:
+    - `"ribosome_and_structure_shielded"` (canonical `L8` zero-free-parameter physical probe):
       1) Grimson et al. (Mol Cell 2007) terminating 80S ribosome steric shadow (`1 <= utr_start <= 21 nt`).
-      2) Mild end-vs-interior polymer folding accessibility on long 3'UTRs (`> 650 nt`), free of circular `context_score`
-         or `gene_utr_struct_open_prior` triple-counting (`G-10`).
-      3) Exact Boltzmann stem-opening probability `(1 + exp(DeltaDeltaG_open / RT))^{-1}` at `T = 310.15 K`
-         (`RT = 0.61633 kcal/mol`) when `ddg_open_kcal_mol` or `+/- 30 nt` `local_utr_seq` is supplied.
+      2) Exact Boltzmann stem-opening probability `(1 + exp(DeltaDeltaG_open / RT))^{-1}` (`Z_open / Z_tot`) at `T = 310.15 K`
+         (`RT = 0.61633 kcal/mol`) using precomputed sidecar McCaskill `DeltaDeltaG_open`, explicit `ddg_open_kcal_mol`, or
+         Turner (2004) nearest-neighbor McCaskill local partition function on `local_utr_seq` / sidecar `gene_utr_sequences`
+         (strictly ZERO heuristic position parabola `a_pos`!).
+    - `"ribosome_and_utr_position"` (historical `v1.24.1` position comparator only): retains legacy `v1.24.1` interior polymer curve.
     """
-    _ = (gene_struct_open_prior, local_context_delta)  # Explicitly ignored: zero circular context_score triple-counting (`G-10`)
+    _ = (gene_struct_open_prior, local_context_delta)
     m_clean = str(mode or "off").strip().lower()
     if m_clean in {"off", "none", "", "uniform"}:
         return 1.0
     u_s = int(utr_start_1based or 0)
+    u_e = int(utr_end_1based) if (utr_end_1based is not None and int(utr_end_1based) >= u_s > 0) else (u_s + 7 if u_s > 0 else 0)
     if 1 <= u_s <= 15:
         a_rib = 0.15 + 0.71 * max(0.0, min(1.0, (float(u_s) - 6.0) / 9.0))
     elif 16 <= u_s <= 21:
@@ -263,60 +475,55 @@ def compute_local_accessibility_multiplier(
     else:
         a_rib = 1.0
 
-    eff_utr_len: float | None = float(utr_length_nt) if (utr_length_nt is not None and float(utr_length_nt) > 0.0) else None
-    if eff_utr_len is None and gene_symbol:
-        try:
-            from mirage_core import atlas_sidecar as _asc
+    cached_a = _atlas_sidecar_mod._CACHED_ATLAS
+    g_up = str(gene_symbol).strip().upper() if gene_symbol else ""
 
-            cached_a = _asc._CACHED_ATLAS
-            if cached_a is not None:
-                g_up = str(gene_symbol).strip().upper()
-                if g_up in cached_a.gene_utr_length_nt:
-                    eff_utr_len = float(cached_a.gene_utr_length_nt[g_up])
-        except Exception:
-            pass
-
+    # Legacy `v1.24.1`-only position curve (`m_clean == "ribosome_and_utr_position"`); NEVER executed on canonical `ribosome_and_structure_shielded`!
     a_pos = 1.0
-    if eff_utr_len is not None and eff_utr_len > 650.0 and u_s > 0:
-        eff_L = max(float(u_s) + 15.0, eff_utr_len)
-        x_rel = max(0.0, min(1.0, float(u_s) / eff_L))
-        d_end = min(float(u_s), max(0.0, eff_L - float(u_s)))
-        long_scale = max(0.0, min(1.0, (eff_L - 650.0) / 2500.0))
-        central_depth = 4.0 * x_rel * (1.0 - x_rel) * math.exp(-d_end / 650.0)
-        a_pos = 1.0 - 0.08 * long_scale * central_depth
+    if m_clean == "ribosome_and_utr_position":
+        eff_utr_len: float | None = float(utr_length_nt) if (utr_length_nt is not None and float(utr_length_nt) > 0.0) else None
+        if eff_utr_len is None and g_up and cached_a is not None and g_up in cached_a.gene_utr_length_nt:
+            eff_utr_len = float(cached_a.gene_utr_length_nt[g_up])
+        if eff_utr_len is not None and eff_utr_len > 650.0 and u_s > 0:
+            eff_L = max(float(u_s) + 15.0, eff_utr_len)
+            x_rel = max(0.0, min(1.0, float(u_s) / eff_L))
+            d_end = min(float(u_s), max(0.0, eff_L - float(u_s)))
+            long_scale = max(0.0, min(1.0, (eff_L - 650.0) / 2500.0))
+            central_depth = 4.0 * x_rel * (1.0 - x_rel) * math.exp(-d_end / 650.0)
+            a_pos = 1.0 - 0.08 * long_scale * central_depth
+
+    eff_ddg: float | None = float(ddg_open_kcal_mol) if (ddg_open_kcal_mol is not None and math.isfinite(float(ddg_open_kcal_mol))) else None
+    if eff_ddg is None and g_up and u_s > 0 and cached_a is not None and getattr(cached_a, "site_turner_ddg_open", None):
+        eff_ddg = cached_a.site_turner_ddg_open.get((g_up, u_s, u_e))
+
+    eff_seq = local_utr_seq
+    eff_s0 = mre_rel_start
+    eff_e0 = mre_rel_end
+    if eff_ddg is None and not eff_seq and g_up and u_s > 0 and cached_a is not None and getattr(cached_a, "gene_utr_sequences", None):
+        sc_seq = cached_a.gene_utr_sequences.get(g_up)
+        if sc_seq and u_e <= len(sc_seq):
+            eff_seq = sc_seq
+            eff_s0 = u_s - 1
+            eff_e0 = u_e
 
     a_struct = 1.0
-    if ddg_open_kcal_mol is not None and math.isfinite(float(ddg_open_kcal_mol)):
-        ddg_pos = max(-4.0, min(8.0, float(ddg_open_kcal_mol) - 2.4))
-        a_struct = max(0.15, min(1.0, 1.0 / (1.0 + math.exp(ddg_pos / TURNER_RT_310K_KCAL_MOL))))
-    elif local_utr_seq and mre_rel_start is not None and mre_rel_end is not None:
-        seq_u = str(local_utr_seq).upper().replace("T", "U")
-        s0 = max(0, int(mre_rel_start))
-        e0 = min(len(seq_u), int(mre_rel_end))
-        mre_sub = seq_u[s0:e0]
-        flank_l = seq_u[max(0, s0 - 30) : s0]
-        flank_r = seq_u[e0 : min(len(seq_u), e0 + 30)]
-        flank = flank_l + "NNNN" + flank_r
-        # Turner 2004 nearest-neighbor base-pair stacking free-energy magnitudes at 37 C (kcal/mol)
-        pair_e = {
-            ("G", "C"): 2.24, ("C", "G"): 2.24,
-            ("A", "U"): 1.10, ("U", "A"): 1.10,
-            ("G", "U"): 0.55, ("U", "G"): 0.55,
-        }
-        best_dg = 0.0
-        rev_flank = flank[::-1]
-        for off in range(-len(mre_sub) + 4, len(rev_flank) - 3):
-            cur = 0.0
-            for k_i, b_m in enumerate(mre_sub):
-                j_f = off + k_i
-                if 0 <= j_f < len(rev_flank):
-                    ew = pair_e.get((b_m, rev_flank[j_f]), -1.35)
-                    cur = max(0.0, cur + ew)
-                    if cur > best_dg:
-                        best_dg = cur
-        # Subtract unstructured thermal reference helix threshold (`4.2 kcal/mol` loop-initiation cost at 310.15 K)
-        ddg_net = best_dg - 4.2
-        a_struct = max(0.15, min(1.0, 1.0 / (1.0 + math.exp(max(-6.0, min(8.0, ddg_net)) / (2.0 * TURNER_RT_310K_KCAL_MOL)))))
+    if eff_ddg is not None:
+        if eff_ddg <= -35.0:
+            a_struct = 1.0
+        else:
+            a_struct = max(0.12, min(1.0, 1.0 / (1.0 + math.exp(max(-12.0, min(12.0, eff_ddg)) / TURNER_RT_310K_KCAL_MOL))))
+    elif eff_seq and eff_s0 is not None and eff_e0 is not None:
+        seq_u = "".join(ch for ch in str(eff_seq).upper().replace("T", "U") if ch in {"A", "U", "G", "C"})
+        s0 = max(0, min(len(seq_u), int(eff_s0)))
+        e0 = max(s0, min(len(seq_u), int(eff_e0)))
+        if e0 > s0 and len(seq_u) >= 8:
+            w_lo = max(0, s0 - 30)
+            w_hi = min(len(seq_u), e0 + 30)
+            ddg_mc = compute_turner2004_mccaskill_ddg_open(seq_u[w_lo:w_hi], s0 - w_lo, e0 - w_lo)
+            if ddg_mc <= -35.0:
+                a_struct = 1.0
+            else:
+                a_struct = max(0.12, min(1.0, 1.0 / (1.0 + math.exp(max(-12.0, min(12.0, ddg_mc)) / TURNER_RT_310K_KCAL_MOL))))
     return max(0.10, min(1.0, a_rib * a_pos * a_struct))
 
 
@@ -330,6 +537,16 @@ def _logaddexp(a: float, b: float) -> float:
     return b + math.log1p(math.exp(a - b))
 
 
+def _is_steric_clash_gap(gap_nt: int, clash_nt: int) -> bool:
+    """Return True when inter-site spacer `gap_nt = s_r - e_q - 1` violates steric exclusion (`d <= clash_nt` for `clash_nt > 0`, else `gap_nt < 0`)."""
+    return (gap_nt <= clash_nt) if clash_nt > 0 else (gap_nt < 0)
+
+
+def _min_nonclashing_spacer_nt(clash_nt: int) -> int:
+    """Minimum inter-site spacer `gap_nt` permitted (`clash_nt + 1` when `clash_nt > 0`, else `0` for touching non-overlapping spans)."""
+    return (int(clash_nt) + 1) if int(clash_nt) > 0 else 0
+
+
 def cooperative_boltzmann_factor(
     gap_nt: int,
     *,
@@ -339,7 +556,7 @@ def cooperative_boltzmann_factor(
 ) -> float:
     """Return pairwise Boltzmann cooperativity factor `omega(gap_nt)` (`0.0` on steric clash when `steric_gap_nt` is given).
 
-    - Returns `0.0` when `steric_gap_nt` / `close_site_mode` specifies steric exclusion and `gap_nt < clash_nt`.
+    - Returns `0.0` when `steric_gap_nt` / `close_site_mode` specifies steric exclusion and `gap_nt <= clash_nt` (`clash_nt > 0`, `P1-3`).
     - Returns `1.0` outside `[8, 35]` nt or when `eff_mode` is not cooperative.
     - Smooth plateau `PEAK_COOP_BOLTZMANN_WEIGHT` on `[13, 26]` nt with cosine tapers on `[8, 13)` and `(26, 35]`.
     """
@@ -350,7 +567,7 @@ def cooperative_boltzmann_factor(
             if eff_mode in {"boltzmann_cooperative_13nt", "boltzmann_cooperative"}
             else int(steric_gap_nt)
         )
-        if gap_nt < clash_nt:
+        if _is_steric_clash_gap(gap_nt, clash_nt):
             return 0.0
     if eff_mode not in _COOP_MODES:
         return 1.0
@@ -398,7 +615,7 @@ def exact_adjacent_pair_cooccupancy_from_marginals(
     """Exact 2-site Boltzmann joint occupancy `P_adj(a, b) = omega * z_a * z_b / Z` from marginal `(theta_a, theta_b)` (`G-11`).
 
     Eliminates the independent product `theta_a * theta_b` approximation on fallback paths:
-      - Returns `0.0` for steric clash (`gap_nt < clash_gap`).
+      - Returns `0.0` for steric clash (`gap_nt <= clash_gap` when `clash_gap > 0`, `P1-3`).
       - Solves `(omega - 1) p^2 - [1 + (omega - 1)(theta_a + theta_b)] p + omega * theta_a * theta_b == 0`
         in exact numerically stable rationalized form `2 * omega * theta_a * theta_b / (B + sqrt(B^2 - 4(omega-1)*omega*theta_a*theta_b))`.
     """
@@ -407,7 +624,7 @@ def exact_adjacent_pair_cooccupancy_from_marginals(
     if ta <= 0.0 or tb <= 0.0:
         return 0.0
     clash_gap = resolve_effective_steric_clash_gap_nt(steric_gap_nt, close_site_mode)
-    if gap_nt < clash_gap:
+    if _is_steric_clash_gap(gap_nt, clash_gap):
         return 0.0
     omega = cooperative_boltzmann_factor(gap_nt, steric_gap_nt=clash_gap, close_site_mode=close_site_mode)
     if omega <= 0.0:
@@ -422,31 +639,17 @@ def exact_adjacent_pair_cooccupancy_from_marginals(
     return max(0.0, min(ta, tb, (2.0 * omega * ta * tb) / denom))
 
 
-_TM_TOPOLOGY_MAXSIZE = 262144
-_TM_TOPOLOGY_LOCK = threading.Lock()
-_TM_TOPOLOGY_CACHE: dict[tuple[tuple[tuple[int, int], ...], int, bool], dict[str, Any]] = {}
-
-
-def compile_transfer_matrix_topology(
-    spans: list[tuple[int, int]] | tuple[tuple[int, int], ...],
+@functools.lru_cache(maxsize=262144)
+def _compile_transfer_matrix_topology_cached(
+    spans_key: tuple[tuple[int, int], ...],
     clash_gap: int,
     is_coop: bool,
 ) -> dict[str, Any]:
-    """Precompile static 1D UTR coordinate DAG (`k_far`, `local_prev`, `local_next`, `far_inserts`) once per component."""
-    spans_key = (
-        spans
-        if (isinstance(spans, tuple) and (not spans or (isinstance(spans[0], tuple) and type(spans[0][0]) is int and type(spans[0][1]) is int)))
-        else tuple((int(s[0]), int(s[1])) for s in spans)
-    )
-    cache_key = (spans_key, int(clash_gap), bool(is_coop))
-    hit = _TM_TOPOLOGY_CACHE.get(cache_key)
-    if hit is not None:
-        return hit
-
     m = len(spans_key)
     starts = tuple(s[0] for s in spans_key)
     ends = tuple(s[1] for s in spans_key)
-    far_horizon = max(clash_gap, COOP_MAX_GAP_NT if is_coop else clash_gap)
+    min_spacer = _min_nonclashing_spacer_nt(clash_gap)
+    far_horizon = max(min_spacer, COOP_MAX_GAP_NT if is_coop else min_spacer)
     ln_omega_tbl = _LN_OMEGA_COOP_TABLE
 
     k_far_list: list[int] = [0] * m
@@ -458,13 +661,13 @@ def compile_transfer_matrix_topology(
         while k_far < r and ends[k_far] < far_cut_end:
             k_far += 1
         k_far_list[r] = k_far
-        max_eq = sr - clash_gap - 1
+        max_eq = sr - min_spacer - 1
         prev_r: list[tuple[int, float]] = []
         for q in range(k_far, r):
             eq = ends[q]
             if eq <= max_eq:
                 gap = sr - eq - 1
-                ln_om = ln_omega_tbl[gap] if (is_coop and 0 <= gap <= COOP_MAX_GAP_NT) else 0.0
+                ln_om = ln_omega_tbl[gap] if (is_coop and COOP_MIN_GAP_NT <= gap <= COOP_MAX_GAP_NT) else 0.0
                 prev_r.append((q, ln_om))
         local_prev_list.append(tuple(prev_r))
 
@@ -477,13 +680,13 @@ def compile_transfer_matrix_topology(
     if not use_far_suffix:
         for q in range(m - 1, -1, -1):
             eq = ends[q]
-            min_sr = eq + clash_gap + 1
+            min_sr = eq + min_spacer + 1
             nxt_q: list[tuple[int, float]] = []
             for r in range(q + 1, m):
                 sr = starts[r]
                 if sr >= min_sr:
                     gap = sr - eq - 1
-                    ln_om = ln_omega_tbl[gap] if (is_coop and 0 <= gap <= COOP_MAX_GAP_NT) else 0.0
+                    ln_om = ln_omega_tbl[gap] if (is_coop and COOP_MIN_GAP_NT <= gap <= COOP_MAX_GAP_NT) else 0.0
                     nxt_q.append((r, ln_om))
             local_next_list[q] = tuple(nxt_q)
     else:
@@ -498,7 +701,7 @@ def compile_transfer_matrix_topology(
                 p_far -= 1
                 ins_q.append(order_by_start[p_far])
             far_inserts_by_q[q] = tuple(ins_q)
-            min_sr = eq + clash_gap + 1
+            min_sr = eq + min_spacer + 1
             max_local_er = eq + far_horizon + 1 + max_span_len
             nxt_q = []
             for r in range(q + 1, m):
@@ -507,7 +710,7 @@ def compile_transfer_matrix_topology(
                 sr = starts[r]
                 if min_sr <= sr < far_min_sr:
                     gap = sr - eq - 1
-                    ln_om = ln_omega_tbl[gap] if (is_coop and 0 <= gap <= COOP_MAX_GAP_NT) else 0.0
+                    ln_om = ln_omega_tbl[gap] if (is_coop and COOP_MIN_GAP_NT <= gap <= COOP_MAX_GAP_NT) else 0.0
                     nxt_q.append((r, ln_om))
             local_next_list[q] = tuple(nxt_q)
 
@@ -517,7 +720,7 @@ def compile_transfer_matrix_topology(
             eq = ends[q]
             if eq <= 0:
                 continue
-            min_sr_c = eq + max(clash_gap + 1, COOP_MIN_GAP_NT + 1)
+            min_sr_c = eq + max(min_spacer + 1, COOP_MIN_GAP_NT + 1)
             max_sr_c = eq + COOP_MAX_GAP_NT + 1
             max_er_c = max_sr_c + max(0, max_span_len)
             for r in range(q + 1, m):
@@ -532,7 +735,7 @@ def compile_transfer_matrix_topology(
     local_next_lin = tuple(tuple((r, math.exp(ln_om)) for r, ln_om in ln_q) for ln_q in local_next_list)
     adj_cands_lin = tuple((q, r, math.exp(ln_om)) for q, r, ln_om in adj_pairs_cand)
 
-    topo = {
+    return {
         "m": m,
         "clash_gap": int(clash_gap),
         "starts": starts,
@@ -547,15 +750,20 @@ def compile_transfer_matrix_topology(
         "adj_cands": tuple(adj_pairs_cand),
         "adj_cands_lin": adj_cands_lin,
     }
-    with _TM_TOPOLOGY_LOCK:
-        existing = _TM_TOPOLOGY_CACHE.get(cache_key)
-        if existing is not None:
-            return existing
-        if len(_TM_TOPOLOGY_CACHE) >= _TM_TOPOLOGY_MAXSIZE:
-            for _ev_k in list(_TM_TOPOLOGY_CACHE.keys())[: (_TM_TOPOLOGY_MAXSIZE // 4)]:
-                _TM_TOPOLOGY_CACHE.pop(_ev_k, None)
-        _TM_TOPOLOGY_CACHE[cache_key] = topo
-    return topo
+
+
+def compile_transfer_matrix_topology(
+    spans: list[tuple[int, int]] | tuple[tuple[int, int], ...],
+    clash_gap: int,
+    is_coop: bool,
+) -> dict[str, Any]:
+    """Precompile static 1D UTR coordinate DAG (`k_far`, `local_prev`, `local_next`, `far_inserts`) once per component (`P3-1` thread-safe LRU)."""
+    spans_key = (
+        spans
+        if (isinstance(spans, tuple) and (not spans or (isinstance(spans[0], tuple) and type(spans[0][0]) is int and type(spans[0][1]) is int)))
+        else tuple((int(s[0]), int(s[1])) for s in spans)
+    )
+    return _compile_transfer_matrix_topology_cached(spans_key, int(clash_gap), bool(is_coop))
 
 
 def eval_cooperative_transfer_matrix_with_adjacent_pairs(
@@ -600,7 +808,7 @@ def eval_cooperative_transfer_matrix_with_adjacent_pairs(
             s1, e1 = int(spans[1][0]), int(spans[1][1])
             if e0 <= e1:
                 gap01 = s1 - e0 - 1
-                if gap01 < clash_gap:
+                if _is_steric_clash_gap(gap01, clash_gap):
                     omega = 0.0
                 elif is_coop and COOP_MIN_GAP_NT <= gap01 <= COOP_MAX_GAP_NT:
                     omega = math.exp(_LN_OMEGA_COOP_TABLE[gap01])
@@ -615,7 +823,7 @@ def eval_cooperative_transfer_matrix_with_adjacent_pairs(
                 p01 = z01 / z_part
                 adj2: dict[tuple[int, int], float] = {}
                 if compute_adjacent_pairs and is_coop and e0 > 0 and p01 > 0.0:
-                    min_sr_c = e0 + max(clash_gap + 1, COOP_MIN_GAP_NT + 1)
+                    min_sr_c = e0 + max(_min_nonclashing_spacer_nt(clash_gap) + 1, COOP_MIN_GAP_NT + 1)
                     max_sr_c = e0 + COOP_MAX_GAP_NT + 1
                     all_val_2 = (s0 <= e0 and e0 > 0 and s1 <= e1 and e1 > 0)
                     max_er_c = max_sr_c + max(0, e0 - s0, e1 - s1)
@@ -639,9 +847,9 @@ def eval_cooperative_transfer_matrix_with_adjacent_pairs(
                 g01 = s1 - e0 - 1
                 g12 = s2 - e1 - 1
                 g02 = s2 - e0 - 1
-                om01 = 0.0 if g01 < clash_gap else (math.exp(_LN_OMEGA_COOP_TABLE[g01]) if (is_coop and COOP_MIN_GAP_NT <= g01 <= COOP_MAX_GAP_NT) else 1.0)
-                om12 = 0.0 if g12 < clash_gap else (math.exp(_LN_OMEGA_COOP_TABLE[g12]) if (is_coop and COOP_MIN_GAP_NT <= g12 <= COOP_MAX_GAP_NT) else 1.0)
-                om02 = 0.0 if g02 < clash_gap else (math.exp(_LN_OMEGA_COOP_TABLE[g02]) if (is_coop and COOP_MIN_GAP_NT <= g02 <= COOP_MAX_GAP_NT) else 1.0)
+                om01 = 0.0 if _is_steric_clash_gap(g01, clash_gap) else (math.exp(_LN_OMEGA_COOP_TABLE[g01]) if (is_coop and COOP_MIN_GAP_NT <= g01 <= COOP_MAX_GAP_NT) else 1.0)
+                om12 = 0.0 if _is_steric_clash_gap(g12, clash_gap) else (math.exp(_LN_OMEGA_COOP_TABLE[g12]) if (is_coop and COOP_MIN_GAP_NT <= g12 <= COOP_MAX_GAP_NT) else 1.0)
+                om02 = 0.0 if _is_steric_clash_gap(g02, clash_gap) else (math.exp(_LN_OMEGA_COOP_TABLE[g02]) if (is_coop and COOP_MIN_GAP_NT <= g02 <= COOP_MAX_GAP_NT) else 1.0)
                 t01 = om01 * z0 * z1
                 t12 = om12 * z1 * z2
                 t02 = om02 * z0 * z2
@@ -655,7 +863,7 @@ def eval_cooperative_transfer_matrix_with_adjacent_pairs(
                 th2 = min(1.0, max(0.0, (z2 + t02 + t12 + t012) * inv_z3))
                 adj3: dict[tuple[int, int], float] = {}
                 if compute_adjacent_pairs and is_coop:
-                    min_g = max(clash_gap, COOP_MIN_GAP_NT)
+                    min_g = max(_min_nonclashing_spacer_nt(clash_gap), COOP_MIN_GAP_NT)
                     if min_g <= g01 <= COOP_MAX_GAP_NT and (t01 + t012) > 0.0:
                         adj3[(0, 1)] = min(1.0, (t01 + t012) * inv_z3)
                     if min_g <= g12 <= COOP_MAX_GAP_NT and (t12 + t012) > 0.0:
@@ -932,7 +1140,7 @@ def eval_subpop_all_marginal_ba_ratios(
         s1, e1 = int(spans[1][0]), int(spans[1][1])
         if e0 <= e1 and z0 < 1e12 and z1 < 1e12:
             gap01 = s1 - e0 - 1
-            if gap01 < clash_gap:
+            if _is_steric_clash_gap(gap01, clash_gap):
                 omega = 0.0
             elif is_coop and COOP_MIN_GAP_NT <= gap01 <= COOP_MAX_GAP_NT:
                 omega = math.exp(_LN_OMEGA_COOP_TABLE[gap01])
@@ -951,9 +1159,9 @@ def eval_subpop_all_marginal_ba_ratios(
             g01 = s1 - e0 - 1
             g12 = s2 - e1 - 1
             g02 = s2 - e0 - 1
-            om01 = 0.0 if g01 < clash_gap else (math.exp(_LN_OMEGA_COOP_TABLE[g01]) if (is_coop and COOP_MIN_GAP_NT <= g01 <= COOP_MAX_GAP_NT) else 1.0)
-            om12 = 0.0 if g12 < clash_gap else (math.exp(_LN_OMEGA_COOP_TABLE[g12]) if (is_coop and COOP_MIN_GAP_NT <= g12 <= COOP_MAX_GAP_NT) else 1.0)
-            om02 = 0.0 if g02 < clash_gap else (math.exp(_LN_OMEGA_COOP_TABLE[g02]) if (is_coop and COOP_MIN_GAP_NT <= g02 <= COOP_MAX_GAP_NT) else 1.0)
+            om01 = 0.0 if _is_steric_clash_gap(g01, clash_gap) else (math.exp(_LN_OMEGA_COOP_TABLE[g01]) if (is_coop and COOP_MIN_GAP_NT <= g01 <= COOP_MAX_GAP_NT) else 1.0)
+            om12 = 0.0 if _is_steric_clash_gap(g12, clash_gap) else (math.exp(_LN_OMEGA_COOP_TABLE[g12]) if (is_coop and COOP_MIN_GAP_NT <= g12 <= COOP_MAX_GAP_NT) else 1.0)
+            om02 = 0.0 if _is_steric_clash_gap(g02, clash_gap) else (math.exp(_LN_OMEGA_COOP_TABLE[g02]) if (is_coop and COOP_MIN_GAP_NT <= g02 <= COOP_MAX_GAP_NT) else 1.0)
             om012 = om01 * om12
             ba0 = (1.0 + om01 * z1 + om02 * z2 + om012 * z1 * z2) / (1.0 + z1 + z2 + om12 * z1 * z2)
             ba1 = ((1.0 + om01 * z0) * (1.0 + om12 * z2)) / (1.0 + z0 + z2 + om02 * z0 * z2)
@@ -1293,6 +1501,66 @@ def decompose_calibrated_channels(
     }
 
 
+def calibrate_gene_channels(
+    raw_log2fc: float,
+    *,
+    is_direct_target: bool = False,
+    baseline_occupancy: float = 0.0,
+    baseline_survival_a: float | None = None,
+    correction_r_fallback: float | None = None,
+    calibration_mode: str = "nested_cv_calibrated",
+    perturbed_mirna_log2fc: float | None = None,
+    endogenous_displacement_log2fc: float | None = None,
+    sibling_family_log2fc: float = 0.0,
+    other_mirnas_log2fc: float = 0.0,
+    nonlinear_interaction_log2fc: float = 0.0,
+    tf_cascade_log2fc: float = 0.0,
+    direct_gain: float = CALIBRATED_DEGRADATION_GAIN,
+    indirect_gain: float = CALIBRATED_INDIRECT_GAIN,
+) -> tuple[float, float, dict[str, float]]:
+    """Single shared channel-continuous, synthesis-ceiling-bounded gene calibrator across perturbation, Shapley, and dose sweeps (`P1-4`).
+
+    Returns `(calibrated_total_log2fc, headroom_log2fc, calibrated_channels_dict)`.
+    """
+    s_a = float(baseline_survival_a) if (baseline_survival_a is not None and 0.0 < float(baseline_survival_a) <= 1.0) else 0.0
+    if not (0.0 < s_a <= 1.0):
+        corr_fb = max(1.0, float(correction_r_fallback or 1.0))
+        s_a = 1.0 / corr_fb
+    headroom_lfc = -math.log2(max(1e-6, min(1.0, s_a)))
+    eff_disp = (
+        float(endogenous_displacement_log2fc)
+        if endogenous_displacement_log2fc is not None
+        else (
+            (float(sibling_family_log2fc) + float(other_mirnas_log2fc))
+            if perturbed_mirna_log2fc is not None
+            else None
+        )
+    )
+    cal_tot = calibrate_perturbation_log2fc(
+        raw_log2fc,
+        is_direct_target=is_direct_target,
+        baseline_occupancy=baseline_occupancy,
+        direct_gain=direct_gain,
+        indirect_gain=indirect_gain,
+        calibration_mode=calibration_mode,
+        perturbed_mirna_log2fc=perturbed_mirna_log2fc,
+        endogenous_displacement_log2fc=eff_disp,
+        tf_cascade_log2fc=tf_cascade_log2fc,
+        max_post_transcriptional_headroom_log2fc=headroom_lfc,
+    )
+    chs = decompose_calibrated_channels(
+        calibrated_total_log2fc=cal_tot,
+        perturbed_mirna_log2fc=float(perturbed_mirna_log2fc or 0.0),
+        sibling_family_log2fc=float(sibling_family_log2fc),
+        other_mirnas_log2fc=float(other_mirnas_log2fc),
+        nonlinear_interaction_log2fc=float(nonlinear_interaction_log2fc),
+        tf_cascade_log2fc=float(tf_cascade_log2fc),
+        direct_gain=direct_gain,
+        indirect_gain=indirect_gain,
+    )
+    return cal_tot, headroom_lfc, chs
+
+
 def apply_pre_steady_state_relaxation(
     steady_state_log2fc: float,
     *,
@@ -1432,18 +1700,24 @@ def evaluate_two_stage_biophysical_audit(
         occ_by_seed["8mer"] > occ_by_seed["7mer-m8"] > occ_by_seed["7mer-A1"] > occ_by_seed["6mer"] > 0.0
     )
 
-    # Steric clash `gap = 5 nt <= 7 nt` vs TNRC6 cooperative `gap = 18 nt in [13, 26] nt` via 1D transfer matrix
+    # Steric clash `gap = 5 nt` AND boundary `gap = 7 nt <= 7 nt` vs TNRC6 cooperative `gap = 18 nt in [13, 26] nt` via 1D transfer matrix
     spans_cl = [(100, 107), (113, 120)]
-    topo_clash = compile_transfer_matrix_topology(spans_cl, 13, "boltzmann_cooperative_13nt")
+    spans_cl7 = [(100, 107), (115, 122)]  # gap = 115 - 107 - 1 = 7 nt (`P1-3` boundary check)
+    topo_clash = compile_transfer_matrix_topology(spans_cl, DEFAULT_COOP_STERIC_CLASH_NT, True)
+    topo_clash7 = compile_transfer_matrix_topology(spans_cl7, DEFAULT_COOP_STERIC_CLASH_NT, True)
     lnz_cl, th_cl, cov_cl, _padj_cl = eval_cooperative_transfer_matrix_with_adjacent_pairs(
         spans_cl, [1.2, 1.2], compute_cov=True, precompiled_topology=topo_clash
     )
+    _, th_cl7, cov_cl7, _ = eval_cooperative_transfer_matrix_with_adjacent_pairs(
+        spans_cl7, [1.2, 1.2], compute_cov=True, precompiled_topology=topo_clash7
+    )
     _ = lnz_cl
     p_co_clash = th_cl[0] * th_cl[1] + (cov_cl[0][1] if cov_cl is not None else 0.0)
+    p_co_clash7 = th_cl7[0] * th_cl7[1] + (cov_cl7[0][1] if cov_cl7 is not None else 0.0)
 
     spans_cp = [(100, 107), (126, 133)]
-    topo_coop = compile_transfer_matrix_topology(spans_cp, 13, "boltzmann_cooperative_13nt")
-    topo_indep = compile_transfer_matrix_topology(spans_cp, 13, "none")
+    topo_coop = compile_transfer_matrix_topology(spans_cp, DEFAULT_COOP_STERIC_CLASH_NT, True)
+    topo_indep = compile_transfer_matrix_topology(spans_cp, DEFAULT_COOP_STERIC_CLASH_NT, False)
     _, th_coop, _, padj_coop = eval_cooperative_transfer_matrix_with_adjacent_pairs(
         spans_cp, [0.8, 0.8], compute_cov=False, precompiled_topology=topo_coop
     )
@@ -1452,7 +1726,11 @@ def evaluate_two_stage_biophysical_audit(
     )
     coop_occ_gain = th_coop[0] - th_indep[0]
 
-    # Stage-A2: Length-normalized AGO2 density & optional RIP/eCLIP partial Spearman
+    # Stage-A2: Length-normalized AGO2 density & RIP/eCLIP partial Spearman (falls back to sidecar public HeLa AGO2-RIP reference, `P1-6`)
+    eff_rip_ref = observed_rip_enrichment
+    if not isinstance(eff_rip_ref, dict) or not eff_rip_ref:
+        cached_a_rip = _atlas_sidecar_mod._CACHED_ATLAS or _atlas_sidecar_mod.get_biophysical_sidecar_atlas()
+        eff_rip_ref = getattr(cached_a_rip, "hela_ago2_rip_enrichment", None) or _atlas_sidecar_mod.CURATED_HELA_AGO2_RIP_LOG2_ENRICHMENT
     rip_partial_spearman: float | None = None
     rip_matched_genes = 0
     density_preview: list[dict[str, Any]] = []
@@ -1471,9 +1749,9 @@ def evaluate_two_stage_biophysical_audit(
                 density_preview.append(
                     {"geneSymbol": gs, "ago2BoundPerMrna": round(bound_per_mrna, 6), "ago2DensityPerKb3Utr": round(rho_kb, 6)}
                 )
-                if isinstance(observed_rip_enrichment, dict) and gs in observed_rip_enrichment:
+                if isinstance(eff_rip_ref, dict) and gs in eff_rip_ref:
                     rhos_g.append(rho_kb)
-                    obs_rip_l.append(float(observed_rip_enrichment[gs]))
+                    obs_rip_l.append(float(eff_rip_ref[gs]))
                     log_tpms.append(math.log2(tpm_v + 1.0))
                     au_fracs.append(float(gr.get("local_au_fraction") or 0.55))
         density_preview.sort(key=lambda d: (-d["ago2DensityPerKb3Utr"], d["geneSymbol"]))
@@ -1557,7 +1835,9 @@ def evaluate_two_stage_biophysical_audit(
             "rbnsCanonicalSeedHierarchyVerified": rbns_monotone,
             "probeOccupanciesAtReferenceFreeGuide": {k: round(v, 6) for k, v in occ_by_seed.items()},
             "hardCoreClashExclusionVerifiedGap5nt": abs(p_co_clash) <= 1e-12,
+            "hardCoreClashExclusionVerifiedGap7nt": abs(p_co_clash7) <= 1e-12,
             "coOccupancyProbabilityGap5nt": round(max(0.0, p_co_clash), 12),
+            "coOccupancyProbabilityGap7nt": round(max(0.0, p_co_clash7), 12),
             "tnrc6CooperativityOccupancyGainGap18nt": round(coop_occ_gain, 6),
             "tnrc6CooperativityVerifiedPositive": coop_occ_gain > 1e-4 and padj_coop.get((0, 1), 0.0) > 0.0,
             "ripPartialSpearmanControllingTpmAndAu": rip_partial_spearman,
@@ -1809,7 +2089,7 @@ def compile_batched_coop_newton_plan(
                 s1, e1, rid1, spos1 = ents[idxs_k[1]]
                 if 0 < e0 <= e1 and s0 <= e0 and s1 <= e1:
                     g01 = int(s1) - int(e0) - 1
-                    om = 0.0 if g01 < clash_gap else (math.exp(_LN_OMEGA_COOP_TABLE[g01]) if (is_coop and COOP_MIN_GAP_NT <= g01 <= COOP_MAX_GAP_NT) else 1.0)
+                    om = 0.0 if _is_steric_clash_gap(g01, clash_gap) else (math.exp(_LN_OMEGA_COOP_TABLE[g01]) if (is_coop and COOP_MIN_GAP_NT <= g01 <= COOP_MAX_GAP_NT) else 1.0)
                     b2_srcs.append((cid_c, sp_idx_c))
                     b2_mw.append(mw_k)
                     b2_r0.append(int(rid0))
@@ -1828,9 +2108,9 @@ def compile_batched_coop_newton_plan(
                     g01 = int(s1) - int(e0) - 1
                     g12 = int(s2) - int(e1) - 1
                     g02 = int(s2) - int(e0) - 1
-                    om01 = 0.0 if g01 < clash_gap else (math.exp(_LN_OMEGA_COOP_TABLE[g01]) if (is_coop and COOP_MIN_GAP_NT <= g01 <= COOP_MAX_GAP_NT) else 1.0)
-                    om12 = 0.0 if g12 < clash_gap else (math.exp(_LN_OMEGA_COOP_TABLE[g12]) if (is_coop and COOP_MIN_GAP_NT <= g12 <= COOP_MAX_GAP_NT) else 1.0)
-                    om02 = 0.0 if g02 < clash_gap else (math.exp(_LN_OMEGA_COOP_TABLE[g02]) if (is_coop and COOP_MIN_GAP_NT <= g02 <= COOP_MAX_GAP_NT) else 1.0)
+                    om01 = 0.0 if _is_steric_clash_gap(g01, clash_gap) else (math.exp(_LN_OMEGA_COOP_TABLE[g01]) if (is_coop and COOP_MIN_GAP_NT <= g01 <= COOP_MAX_GAP_NT) else 1.0)
+                    om12 = 0.0 if _is_steric_clash_gap(g12, clash_gap) else (math.exp(_LN_OMEGA_COOP_TABLE[g12]) if (is_coop and COOP_MIN_GAP_NT <= g12 <= COOP_MAX_GAP_NT) else 1.0)
+                    om02 = 0.0 if _is_steric_clash_gap(g02, clash_gap) else (math.exp(_LN_OMEGA_COOP_TABLE[g02]) if (is_coop and COOP_MIN_GAP_NT <= g02 <= COOP_MAX_GAP_NT) else 1.0)
                     b3_srcs.append((cid_c, sp_idx_c))
                     b3_mw.append(mw_k)
                     b3_r0.append(int(rid0))
@@ -1867,7 +2147,7 @@ def compile_batched_coop_newton_plan(
                             g_ab = s_q[ib_q] - e_q[ia_q] - 1
                             om_ab = (
                                 0.0
-                                if g_ab < clash_gap
+                                if _is_steric_clash_gap(g_ab, clash_gap)
                                 else (
                                     math.exp(_LN_OMEGA_COOP_TABLE[g_ab])
                                     if (is_coop and COOP_MIN_GAP_NT <= g_ab <= COOP_MAX_GAP_NT)

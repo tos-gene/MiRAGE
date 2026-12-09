@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 from collections import Counter
 import csv
+import functools
 import io
 import math
 from pathlib import Path
@@ -11,16 +12,64 @@ import re
 import sqlite3
 from typing import Any
 from mirage_core._runtime import engine_proxy as _ec
+from mirage_core.biophysics import TURNER_RT_310K_KCAL_MOL, compute_turner2004_mccaskill_ddg_open
 from mirage_core.mirna_token_resolver import is_sequencing_qc_artifact_token, resolve_human_mirna_token
 from mirage_core.types_and_constants import (
+    AGO2_5P_NT_AFFINITY,
     DEFAULT_ACTIVE_MIRNA_FRACTION,
     DEFAULT_AGO2_IP_REPLICATE_AGGREGATION_MODE,
     DEFAULT_CLOSE_SITE_INTERACTION_MODE,
     DEFAULT_CONTINUOUS_SURVIVAL_FORMULA,
 )
 
+VALID_POST_EXPOSURE_ASSAY_TYPES: frozenset[str] = frozenset(
+    {"ago2_ip_rip", "total_small_rna", "assumed_nominal"}
+)
+
+
+@functools.lru_cache(maxsize=4096)
+def _cached_guide_turner_single_strand_openness(seq_clean: str) -> float:
+    """Zero-free-parameter Turner (2004) / McCaskill 37 C mature guide unfolded accessibility `P_open(s)` (`P1-5`)."""
+    if len(seq_clean) < 16:
+        return 1.0
+    ddg = compute_turner2004_mccaskill_ddg_open(seq_clean, 0, len(seq_clean))
+    if ddg <= -35.0:
+        return 1.0
+    return max(0.025, min(1.0, 1.0 / (1.0 + math.exp(max(-12.0, min(12.0, ddg)) / TURNER_RT_310K_KCAL_MOL))))
+
+
+def _debiased_total_small_rna_to_ago2_weights(
+    conn: sqlite3.Connection,
+    raw_guide_counts: dict[str, float],
+) -> dict[str, float]:
+    """Map post-transfection TruSeq total small-RNA counts to effective loaded AGO2 weights (`P1-5`).
+
+    1) Corrects fixed-adapter T4 RNA ligase intramolecular hairpin exclusion via zero-parameter Turner (2004)
+       single-stranded openness `C_debiased = C_raw / P_open(s_m)` (`miR-1` `P_open=0.927` vs `miR-124` `P_open=0.0135`).
+    2) Applies standard MiRAGE `calibrate_mirna_weights_for_ago2` (`5'`-nt MID pocket affinity * `C_debiased^0.72`
+       saturable RISC chaperone loading).
+    """
+    pos_keys = [k for k, v in raw_guide_counts.items() if float(v) > 0.0]
+    if not pos_keys:
+        return {}
+    ph = ",".join("?" for _ in pos_keys)
+    seq_map: dict[str, str] = {}
+    for rk, rv in conn.execute(
+        f"SELECT canonical_name, sequence FROM mirna_catalog WHERE canonical_name IN ({ph})",
+        pos_keys,
+    ):
+        seq_map[str(rk)] = "".join(ch for ch in str(rv or "").upper().replace("T", "U") if ch in {"A", "U", "G", "C"})
+    debiased = {
+        k: float(v) / _cached_guide_turner_single_strand_openness(seq_map.get(k, ""))
+        for k, v in raw_guide_counts.items()
+        if float(v) > 0.0
+    }
+    return _ec.calibrate_mirna_weights_for_ago2(conn, debiased, "calibrated")
+
+
 __all__ = [
     'VALID_POST_AGO2_IP_DENOMINATOR_SCOPES',
+    'VALID_POST_EXPOSURE_ASSAY_TYPES',
     '_parse_ago2_ip_table_preserving_denominator',
     '_reclassify_and_rebuild_perturbation_tables',
     'compute_prediction_funnel_and_layers',
@@ -149,12 +198,25 @@ def enrich_perturbation_rows_and_recommendations(
     changed_1_5x: list[dict[str, Any]] = []
     changed_2_0x: list[dict[str, Any]] = []
     data_b_map: dict[str, float] = {}
+    has_cascade = bool(cascade_delta)
+    min_surviving_frac = max(0.02, 1.0 - repression_strength)
+    bnd_a_outer = bound_ago2_by_mirna_a or {}
+    bnd_b_outer = bound_ago2_by_mirna_b or {}
+    has_any_bnd = bool(bnd_a_outer or bnd_b_outer)
+    rep_a_outer = repression_by_gene_mirna_a or {}
+    rep_b_outer = repression_by_gene_mirna_b or {}
+    cf_a_outer = counterfactual_sites_a or {}
+    cf_b_outer = counterfactual_sites_b or {}
+    utr_iso_outer = utr_isoform_profiles or {}
+    bsub_outer = baseline_subpop_calibration_by_gene or {}
+    cmeta_outer = candidate_meta_by_gene or {}
+    human_tfs = _ec.HUMAN_TF_REGULATORS
+    eval_cf_fn = _ec.evaluate_gene_counterfactual_channels
 
     for row in data_b_rows:
         g = str(row["Gene_Symbol"])
         p_lfc = primary_fc.get(g, 0.0)
-        c_lfc = cascade_delta.get(g, 0.0)
-        has_cascade = bool(cascade_delta)
+        c_lfc = cascade_delta.get(g, 0.0) if has_cascade else 0.0
 
         if has_cascade:
             total_lfc = p_lfc + c_lfc
@@ -189,7 +251,6 @@ def enrich_perturbation_rows_and_recommendations(
         m_b = int(row["matched_molecules_dataB"])
         r_g = float(correction_r.get(g, 1.0))
         sat_pct = round(100.0 * m_a / v_count, 2) if v_count > 0 else 0.0
-        min_surviving_frac = max(0.02, 1.0 - repression_strength)
         current_surviving_frac = 1.0 / max(1.0, r_g)
         headroom_fold = max(1.0, current_surviving_frac / min_surviving_frac)
 
@@ -197,19 +258,22 @@ def enrich_perturbation_rows_and_recommendations(
         delta_bnd_pert = 0.0
         delta_bnd_sib = 0.0
         delta_bnd_other = 0.0
-        bnd_a_map = (bound_ago2_by_mirna_a or {}).get(g, {})
-        bnd_b_map = (bound_ago2_by_mirna_b or {}).get(g, {})
-        if bnd_a_map or bnd_b_map:
-            for m_key in set(bnd_a_map) | set(bnd_b_map):
-                db_m = float(bnd_b_map.get(m_key, 0.0)) - float(bnd_a_map.get(m_key, 0.0))
-                if abs(db_m) <= 1e-14:
-                    continue
-                if m_key in p_set:
-                    delta_bnd_pert += db_m
-                elif m_key in sib_set:
-                    delta_bnd_sib += db_m
-                else:
-                    delta_bnd_other += db_m
+        if has_any_bnd:
+            bnd_a_map = bnd_a_outer.get(g)
+            bnd_b_map = bnd_b_outer.get(g)
+            if bnd_a_map or bnd_b_map:
+                ba_d = bnd_a_map or {}
+                bb_d = bnd_b_map or {}
+                for m_key in (ba_d.keys() | bb_d.keys()):
+                    db_m = float(bb_d.get(m_key, 0.0)) - float(ba_d.get(m_key, 0.0))
+                    if abs(db_m) <= 1e-14:
+                        continue
+                    if m_key in p_set:
+                        delta_bnd_pert += db_m
+                    elif m_key in sib_set:
+                        delta_bnd_sib += db_m
+                    else:
+                        delta_bnd_other += db_m
 
         # Total-degradation proportional allocation (retained strictly as labeled diagnostic `delta_rep_*`)
         delta_f_pert = 0.0
@@ -220,13 +284,14 @@ def enrich_perturbation_rows_and_recommendations(
         other_lfc = 0.0
         nonlin_lfc = 0.0
         recon_err_lfc = 0.0
-        rep_a_map = (repression_by_gene_mirna_a or {}).get(g, {})
-        rep_b_map = (repression_by_gene_mirna_b or {}).get(g, {})
-        if has_channel_maps and (v_count > 0 or rep_a_map or rep_b_map):
+        rep_a_map = rep_a_outer.get(g)
+        rep_b_map = rep_b_outer.get(g)
+        if has_channel_maps and (rep_a_map or rep_b_map):
             denom_v = float(max(1, v_count))
-            all_m = set(rep_a_map) | set(rep_b_map)
-            for m_key in all_m:
-                diff_rep = float(rep_b_map.get(m_key, 0.0)) - float(rep_a_map.get(m_key, 0.0))
+            ra_d = rep_a_map or {}
+            rb_d = rep_b_map or {}
+            for m_key in (ra_d.keys() | rb_d.keys()):
+                diff_rep = float(rb_d.get(m_key, 0.0)) - float(ra_d.get(m_key, 0.0))
                 if m_key in p_set:
                     delta_f_pert += diff_rep
                 elif m_key in sib_set:
@@ -242,19 +307,20 @@ def enrich_perturbation_rows_and_recommendations(
         if abs(prop_other_lfc) <= 1e-13:
             prop_other_lfc = 0.0
 
+        is_direct = g in direct_target_genes
         if use_counterfactual_survival:
-            if fast_point_only and g not in direct_target_genes:
+            if fast_point_only and not is_direct:
                 pert_lfc, sib_lfc, other_lfc, nonlin_lfc, recon_err_lfc = 0.0, 0.0, p_lfc, 0.0, 0.0
             else:
-                pert_lfc, sib_lfc, other_lfc, nonlin_lfc, recon_err_lfc = _ec.evaluate_gene_counterfactual_channels(
-                    (counterfactual_sites_a or {}).get(g),
-                    (counterfactual_sites_b or {}).get(g),
+                pert_lfc, sib_lfc, other_lfc, nonlin_lfc, recon_err_lfc = eval_cf_fn(
+                    cf_a_outer.get(g),
+                    cf_b_outer.get(g),
                     p_lfc,
                     p_set,
                     sib_set,
-                    utr_isoform_profiles_gene=(utr_isoform_profiles or {}).get(g),
+                    utr_isoform_profiles_gene=utr_iso_outer.get(g),
                     mirna_families_by_guide=cf_fams_by_guide,
-                    baseline_subpop_calibration_gene=(baseline_subpop_calibration_by_gene or {}).get(g),
+                    baseline_subpop_calibration_gene=bsub_outer.get(g),
                     survival_formula=continuous_survival_formula,
                     overlap_mode=site_overlap_mode,
                     steric_gap_nt=steric_exclusion_gap_nt,
@@ -265,7 +331,7 @@ def enrich_perturbation_rows_and_recommendations(
         elif has_channel_maps and (v_count > 0 or rep_a_map or rep_b_map):
             # Discrete 1:1 additive molecule repression (`eff_rep_sum = sum_m rep_m` is linear in per-guide repression!)
             denom_v = float(max(1, v_count))
-            s_a_disc = max(0.01, 1.0 - min(0.99, math.fsum(rep_a_map.values()) / denom_v))
+            s_a_disc = max(0.01, 1.0 - min(0.99, (math.fsum(rep_a_map.values()) if rep_a_map else 0.0) / denom_v))
             s_baa_disc = max(0.01, min(1.0, s_a_disc - delta_f_pert))
             s_aba_disc = max(0.01, min(1.0, s_a_disc - delta_f_sib))
             s_aab_disc = max(0.01, min(1.0, s_a_disc - delta_f_other))
@@ -275,13 +341,12 @@ def enrich_perturbation_rows_and_recommendations(
             nonlin_lfc = p_lfc - (pert_lfc + sib_lfc + other_lfc)
             if abs(nonlin_lfc) <= 1e-13:
                 nonlin_lfc = 0.0
-        elif g in direct_target_genes:
+        elif is_direct:
             pert_lfc = p_lfc
         else:
             other_lfc = p_lfc
 
-        is_direct = g in direct_target_genes
-        role = "TF_Regulator" if g in _ec.HUMAN_TF_REGULATORS else "Effector"
+        role = "TF_Regulator" if g in human_tfs else "Effector"
         if row_dir == "unchanged":
             mech = "unchanged"
         elif abs(c_lfc) > abs(p_lfc) and abs(c_lfc) >= 0.02:
@@ -1751,6 +1816,11 @@ def parse_post_perturbation_ago2_ip(
         raise ValueError(
             f"postPerturbationAgo2Ip.denominatorScope must be one of {sorted(VALID_POST_AGO2_IP_DENOMINATOR_SCOPES)}."
         )
+    exposure_assay_type = str(raw_post_ip.get("exposureAssayType") or "ago2_ip_rip").strip().lower()
+    if exposure_assay_type not in VALID_POST_EXPOSURE_ASSAY_TYPES:
+        raise ValueError(
+            f"postPerturbationAgo2Ip.exposureAssayType must be one of {sorted(VALID_POST_EXPOSURE_ASSAY_TYPES)}."
+        )
 
     obs_cell_occ: float | None = None
     if raw_post_ip.get("observedCellularAgo2OccupancyFraction") not in (None, ""):
@@ -1779,6 +1849,8 @@ def parse_post_perturbation_ago2_ip(
     raw_csv = str(raw_post_ip.get("csvText") or "").strip()
     sample_col_b = str(raw_post_ip.get("sampleColumn") or "").strip() or None
     raw_obs_share = raw_post_ip.get("observedPerturbedLoadedShare")
+    raw_obs_small_rna_share = raw_post_ip.get("observedPerturbedRawSmallRnaShare")
+    raw_small_rna_pert_share_out: float | None = None
     raw_rep_tables = raw_post_ip.get("replicateGuideCounts")
     rep_agg_mode = parse_ago2_ip_replicate_aggregation_mode(raw_post_ip.get("replicateAggregationMode"))
 
@@ -1950,7 +2022,31 @@ def parse_post_perturbation_ago2_ip(
         unannotated_guide_reads = float(tbl_parsed["unannotatedReads"])
         unannotated_labels = sorted(unannot_map.keys())
 
-        if denom_scope == "annotated_mirna_guides" and unannotated_guide_reads > 0.0:
+        if exposure_assay_type == "total_small_rna":
+            raw_denom_sr = annotated_guide_reads if (denom_scope == "annotated_mirna_guides" and unannotated_guide_reads > 0.0) else total_sequenced_reads
+            raw_small_rna_pert_share_out = math.fsum(annot_map.get(m, 0.0) for m in perturbed_members) / max(1e-12, raw_denom_sr)
+            if raw_obs_small_rna_share not in (None, ""):
+                chk_sr = float(raw_obs_small_rna_share)
+                if abs(raw_small_rna_pert_share_out - chk_sr) > 1e-3:
+                    raise ValueError(
+                        f"postPerturbationAgo2Ip contradiction: count-derived raw small-RNA share ({raw_small_rna_pert_share_out:.6f}) "
+                        f"disagrees with observedPerturbedRawSmallRnaShare ({chk_sr:.6f})."
+                    )
+            cal_annot_sr = _debiased_total_small_rna_to_ago2_weights(conn, annot_map)
+            cal_annot_sum = math.fsum(v for v in cal_annot_sr.values() if v > 0.0)
+            if denom_scope == "annotated_mirna_guides" and unannotated_guide_reads > 0.0:
+                if cal_annot_sum <= 0.0:
+                    raise ValueError(
+                        "postPerturbationAgo2Ip with denominatorScope='annotated_mirna_guides' has 0 annotated guide reads."
+                    )
+                panel_pi = {cm: (val / cal_annot_sum) for cm, val in sorted(cal_annot_sr.items()) if val > 0.0}
+            else:
+                cal_unannot_sr = (0.85 * math.pow(unannotated_guide_reads, 0.72)) if unannotated_guide_reads > 0.0 else 0.0
+                cal_tot_sr = max(1e-12, cal_annot_sum + cal_unannot_sr)
+                panel_pi = {cm: (val / cal_tot_sr) for cm, val in sorted(cal_annot_sr.items()) if val > 0.0}
+                if cal_unannot_sr > 0.0:
+                    panel_pi[_ec.INERT_UNANNOTATED_AGO2_IP_ID] = cal_unannot_sr / cal_tot_sr
+        elif denom_scope == "annotated_mirna_guides" and unannotated_guide_reads > 0.0:
             if annotated_guide_reads <= 0.0:
                 raise ValueError(
                     "postPerturbationAgo2Ip with denominatorScope='annotated_mirna_guides' has 0 annotated guide reads."
@@ -2039,9 +2135,13 @@ def parse_post_perturbation_ago2_ip(
                     f"disagrees with observedPerturbedLoadedShare ({explicit_s_chk:.6f})."
                 )
         measurement_mode = (
-            "empirical_post_ago2_ip_guide_profile"
-            if (has_dict_counts or parsed_reps is not None)
-            else "empirical_post_ago2_ip_csv_profile"
+            "empirical_post_total_small_rna_calibrated_to_ago2"
+            if exposure_assay_type == "total_small_rna"
+            else (
+                "empirical_post_ago2_ip_guide_profile"
+                if (has_dict_counts or parsed_reps is not None)
+                else "empirical_post_ago2_ip_csv_profile"
+            )
         )
         if obs_panel_share is not None and rep_se_by_guide is not None:
             rep_se_by_guide = {mk: round(obs_panel_share * sv, 8) for mk, sv in rep_se_by_guide.items()}
@@ -2050,8 +2150,24 @@ def parse_post_perturbation_ago2_ip(
                 mk: [round(obs_panel_share * rv[0], 8), round(obs_panel_share * rv[1], 8)]
                 for mk, rv in rep_range_by_guide.items()
             }
-    elif raw_obs_share not in (None, ""):
-        obs_pert_share = float(raw_obs_share)
+    elif raw_obs_share not in (None, "") or (exposure_assay_type == "total_small_rna" and raw_obs_small_rna_share not in (None, "")):
+        if exposure_assay_type == "total_small_rna" and (raw_obs_small_rna_share not in (None, "") or raw_obs_share not in (None, "")):
+            raw_sr_v = float(raw_obs_small_rna_share if raw_obs_small_rna_share not in (None, "") else raw_obs_share)
+            if not math.isfinite(raw_sr_v) or not (0.0 <= raw_sr_v < 1.0):
+                raise ValueError("postPerturbationAgo2Ip raw small-RNA perturbed share must be in [0.0, 1.0).")
+            raw_small_rna_pert_share_out = raw_sr_v
+            row_sq = conn.execute("SELECT sequence FROM mirna_catalog WHERE canonical_name=?", (canonical,)).fetchone()
+            seq_c = "".join(ch for ch in str((row_sq[0] if row_sq else "") or "").upper().replace("T", "U") if ch in {"A", "U", "G", "C"})
+            p_open_c = _cached_guide_turner_single_strand_openness(seq_c)
+            lam_c = AGO2_5P_NT_AFFINITY.get(seq_c[:1] if seq_c else "U", 0.85)
+            # Map scalar raw total small-RNA share against de-biased endogenous baseline (`5'`-nt * `C_debiased^0.72`)
+            endo_cal_sum = max(1e-12, math.fsum(max(0.0, float(v)) for m, v in base_weights.items() if m not in pert_set and float(v) > 0.0))
+            eff_endo_raw_ref = math.pow(endo_cal_sum / 0.90, 1.0 / 0.72)
+            deb_pert_raw = eff_endo_raw_ref * (raw_sr_v / max(1e-6, 1.0 - raw_sr_v)) * (0.65 / p_open_c)
+            cal_pert_w = lam_c * math.pow(max(0.0, deb_pert_raw), 0.72) if deb_pert_raw > 0.0 else 0.0
+            obs_pert_share = cal_pert_w / (cal_pert_w + endo_cal_sum) if (cal_pert_w + endo_cal_sum) > 0.0 else 0.0
+        else:
+            obs_pert_share = float(raw_obs_share)
         if not math.isfinite(obs_pert_share) or not (0.0 <= obs_pert_share < 1.0):
             raise ValueError("postPerturbationAgo2Ip.observedPerturbedLoadedShare must be in [0.0, 1.0).")
         pert_base_sum = math.fsum(max(0.0, float(base_weights.get(m, 0.0))) for m in perturbed_members)
@@ -2079,7 +2195,11 @@ def parse_post_perturbation_ago2_ip(
             for m_o, w_o in unpert_base_map.items():
                 pi_b[m_o] = rem_other * (w_o / unpert_base_sum)
         outside_panel_loaded_share = float(pi_b.get(_ec.INERT_OUTSIDE_PANEL_AGO2_IP_ID, 0.0))
-        measurement_mode = "empirical_post_ago2_ip_perturbed_share"
+        measurement_mode = (
+            "empirical_post_total_small_rna_share_calibrated_to_ago2"
+            if exposure_assay_type == "total_small_rna"
+            else "empirical_post_ago2_ip_perturbed_share"
+        )
     else:
         raise ValueError(
             "postPerturbationAgo2Ip requires either guideCounts (or csvText) or observedPerturbedLoadedShare."
@@ -2104,6 +2224,7 @@ def parse_post_perturbation_ago2_ip(
         "perReplicateShareSeByGuide": rep_se_by_guide,
         "perReplicateShareRangeByGuide": rep_range_by_guide,
         "denominatorScope": denom_scope,
+        "exposureAssayType": exposure_assay_type,
         "measurementMode": measurement_mode,
         "baselineInputType": baseline_input_type,
         "baselineMatchedAgo2Ip": bool(baseline_input_type == "ago2_ip"),
@@ -2120,6 +2241,7 @@ def parse_post_perturbation_ago2_ip(
         "outsidePanelLoadedShare": round(outside_panel_loaded_share, 6) if outside_panel_loaded_share is not None else None,
         "unknownMassTargetBindingMode": "inert_ago2_slot_holder_with_sensitivity_bounds",
         "observedPerturbedLoadedShare": round(obs_pert_share, 6),
+        "rawSmallRnaPerturbedShare": round(raw_small_rna_pert_share_out, 6) if raw_small_rna_pert_share_out is not None else None,
         "observedPanelLoadedShare": round(obs_panel_share, 6) if obs_panel_share is not None else None,
         "outsidePanelMassUnknown": outside_panel_mass_unknown,
         "observedExogenousAddedShare": round(obs_exo_share, 6) if obs_exo_share is not None else None,

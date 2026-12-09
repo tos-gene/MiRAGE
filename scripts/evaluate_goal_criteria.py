@@ -377,9 +377,16 @@ def validate_external_evidence(
         or manifest.get("modelVersion") != A.MODEL_VERSION
         or manifest.get("codeProvenanceVersion") != A.CODE_PROVENANCE_VERSION
         or manifest.get("analysisStateSchemaVersion") != A.ANALYSIS_STATE_SCHEMA_VERSION
-        or not all(code_hashes.get(name) == B._sha256_file(REPO_ROOT / name) for name in (
-            "server/analysis.py", "scripts/run_benchmark_evaluation.py",
-        ))
+        or not isinstance(code_hashes, dict)
+        or not code_hashes
+        or not all(
+            name in code_hashes
+            for name in ("server/analysis.py", "scripts/run_benchmark_evaluation.py")
+        )
+        or not all(
+            (REPO_ROOT / rel_name).is_file() and recorded_sha == B._sha256_file(REPO_ROOT / rel_name)
+            for rel_name, recorded_sha in code_hashes.items()
+        )
     ):
         return False, "Evidence schema, engine source, or reference database does not match this build"
 
@@ -2603,7 +2610,7 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
             csp_clean = ('style=' not in idx_txt) and ('.style.' not in js_txt) and ('setAttribute("style"' not in js_txt) and ("setAttribute('style'" not in js_txt)
             _rec(
                 "R28-04_async_jobtype_routing_strict_csp_cleanliness_and_v1_23_2_sync",
-                ep_ok and csp_clean and A.MODEL_VERSION == "1.25.0" and A.ANALYSIS_STATE_SCHEMA_VERSION == 31,
+                ep_ok and csp_clean and A.MODEL_VERSION == "1.25.1" and A.ANALYSIS_STATE_SCHEMA_VERSION == 31,
                 {"async_endpoint_routing": ep_ok, "strict_csp_clean": csp_clean, "modelVersion": A.MODEL_VERSION, "schemaVersion": A.ANALYSIS_STATE_SCHEMA_VERSION},
             )
         except Exception as exc:
@@ -3296,16 +3303,17 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
                 {"serverAnalysisLines": an_lines32, "monkeypatchPropagated": mp_ok32},
             )
 
-            # R32-06: Canonical paper_benchmark_v1_25_0 preset, ABLATION_LADDER_V1_24, & Web UI Witness SVG / Sweet-Spot CSP
+            # R32-06: Canonical paper_benchmark_v1_25_1 preset, ABLATION_LADDER_V1_24, & Web UI Witness SVG / Sweet-Spot CSP
             js32 = (REPO_ROOT / "public" / "app.js").read_text(encoding="utf-8")
             idx32 = (REPO_ROOT / "public" / "index.html").read_text(encoding="utf-8")
             _rec(
                 "R32-06_v1_24_0_canonical_preset_ablation_ladder_and_witness_svg_ui",
                 bool(
-                    DEFAULT_CANONICAL_PRESET_ID == "paper_benchmark_v1_25_0"
+                    DEFAULT_CANONICAL_PRESET_ID == "paper_benchmark_v1_25_1"
                     and len(ABLATION_LADDER_V1_24) >= 10
                     and V1_24_0_CANONICAL_PRESET["stoichiometryMode"] == "fixed_canonical"
                     and V1_24_0_CANONICAL_PRESET["localAccessibilityMode"] == "off"
+                    and "paper_benchmark_v1_25_1" in idx32
                     and "paper_benchmark_v1_25_0" in idx32
                     and "paper_benchmark_v1_24_1" in idx32
                     and "buildConstructiveWitnessMiniBarSvg" in js32
@@ -3315,18 +3323,26 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
             )
 
             # R33-01..05: v1.25.0 Consensus ①–④ (Unsupervised bivariate S3, token resolver, 3-quantity derepression, acyclic DAG, IDT EXT-03 kit)
+            from mirage_core.atlas_sidecar import SIDECAR_FILENAME
             from mirage_core.biophysics import (
                 compute_fractional_derepression_eta,
+                compute_local_accessibility_multiplier,
                 compute_orthogonal_post_binding_efficacy,
+                evaluate_two_stage_biophysical_audit,
                 exact_adjacent_pair_cooccupancy_from_marginals,
             )
             from mirage_core.ext03_trial import build_ext03_wetlab_execution_kit
             from mirage_core.mirna_token_resolver import resolve_human_mirna_token
+            from mirage_core.presets import build_ablation_solve_plan
 
-            s3_prov33 = json.loads((REPO_ROOT / "data" / "sidecars" / "mirage_biophysical_atlas_v1_25_0.manifest.json").read_text(encoding="utf-8"))
+            s3_prov33 = json.loads((REPO_ROOT / "data" / "sidecars" / SIDECAR_FILENAME.replace(".npz", ".manifest.json")).read_text(encoding="utf-8"))
             s3_fit33 = s3_prov33["siteTypeBivariateKdAndUtrOrthogonalization"]
-            s3_val_short = compute_orthogonal_post_binding_efficacy(-0.45, "8mer", predicted_ln_kd=-4.5, utr_length_nt=300.0)
-            s3_val_long = compute_orthogonal_post_binding_efficacy(-0.45, "8mer", predicted_ln_kd=-4.5, utr_length_nt=6000.0)
+            s3_val_short = compute_orthogonal_post_binding_efficacy(
+                -0.45, "8mer", predicted_ln_kd=-4.5, utr_length_nt=300.0, s3_mode="bivariate_utr_flat_v1_25_0"
+            )
+            s3_val_long = compute_orthogonal_post_binding_efficacy(
+                -0.45, "8mer", predicted_ln_kd=-4.5, utr_length_nt=6000.0, s3_mode="bivariate_utr_flat_v1_25_0"
+            )
             padj_clash = exact_adjacent_pair_cooccupancy_from_marginals(0.6, 0.5, 3)
             padj_indep = exact_adjacent_pair_cooccupancy_from_marginals(0.6, 0.5, 50)
             _rec(
@@ -3401,7 +3417,10 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
                 kit33_ok = bool(
                     "CAL_REF_01" in s1_blank33
                     and "BLUP_U04" in s1_blank33
-                    and len(dna_idt33.strip().splitlines()) >= 5
+                    and "H840A_epegRNA_template" in dna_idt33
+                    and "HDR_120nt_ssODN" in dna_idt33
+                    and "None%" not in Path(wf33["benchProtocolMarkdown"]).read_text(encoding="utf-8")
+                    and len(dna_idt33.strip().splitlines()) >= 6
                     and len(rna_idt33.strip().splitlines()) >= 3
                     and isinstance(kit33.get("powerAudit"), dict)
                 )
@@ -3409,6 +3428,114 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
                 "R33-05_v1_25_0_ten_minute_idt_ext03_order_kit_and_mdes_power_audit",
                 kit33_ok,
                 {"powerAudit": kit33.get("powerAudit")},
+            )
+
+            # R34-01..04: v1.25.1 Third-Party Review Remediation Verification Gates (`P0`, `P1`, `P2`, `P3`)
+            s3_fit34 = s3_prov33["siteTypeKdOrthogonalWithPhysicalUtrDecayV1251"]
+            e34_short = compute_orthogonal_post_binding_efficacy(-0.45, "8mer", predicted_ln_kd=-4.5, utr_length_nt=300.0)
+            e34_long = compute_orthogonal_post_binding_efficacy(-0.45, "8mer", predicted_ln_kd=-4.5, utr_length_nt=6000.0)
+            ab_tags34 = {str(g["solveTag"]) for g in build_ablation_solve_plan()}
+            _rec(
+                "R34-01_v1_25_1_kd_orthogonal_physical_utr_decay_s3_and_immutable_historical_presets",
+                bool(
+                    s3_fit34["perturbationRnaSeqLabelsUsed"] == 0
+                    and abs(float(s3_fit34["pooledSpearmanEfficacyVsLnKd"])) < 0.005
+                    and float(s3_fit34["pooledSpearmanEfficacyVsLnUtr"]) < -0.30
+                    and e34_short > e34_long
+                    and {"ssot_legacy_v1_25_0_calibrated", "ssot_legacy_v1_24_x_calibrated", "ssot_legacy_v1_23_calibrated"} <= ab_tags34
+                ),
+                {
+                    "pooledSpearmanVsLnKd": s3_fit34["pooledSpearmanEfficacyVsLnKd"],
+                    "pooledSpearmanVsLnUtr": s3_fit34["pooledSpearmanEfficacyVsLnUtr"],
+                    "e300nt": round(e34_short, 6),
+                    "e6000nt": round(e34_long, 6),
+                },
+            )
+
+            ts_aud34 = evaluate_two_stage_biophysical_audit(contrast_records=[], gene_occupancy_rows=[])["stage1OccupancyAudit"]
+            poly_a34 = "A" * 400
+            l8_d34 = compute_local_accessibility_multiplier(40, utr_length_nt=400, mode="ribosome_and_structure_shielded", local_utr_seq=poly_a34, mre_rel_start=40, mre_rel_end=48)
+            l8_m34 = compute_local_accessibility_multiplier(200, utr_length_nt=400, mode="ribosome_and_structure_shielded", local_utr_seq=poly_a34, mre_rel_start=200, mre_rel_end=208)
+            l8_e34 = compute_local_accessibility_multiplier(380, utr_length_nt=400, mode="ribosome_and_structure_shielded", local_utr_seq=poly_a34, mre_rel_start=380, mre_rel_end=388)
+            _rec(
+                "R34-02_v1_25_1_unified_7nt_steric_clash_real_ensembl_3utrs_and_zero_parabola_turner_l8",
+                bool(
+                    ts_aud34.get("hardCoreClashExclusionVerifiedGap7nt") is True
+                    and float(ts_aud34.get("coOccupancyProbabilityGap7nt", 1.0)) == 0.0
+                    and exact_adjacent_pair_cooccupancy_from_marginals(0.6, 0.5, 7) == 0.0
+                    and len(atlas32.gene_utr_sequences) >= 75
+                    and len(atlas32.site_turner_ddg_open) >= 900
+                    and abs(l8_d34 - 1.0) <= 1e-12
+                    and abs(l8_m34 - 1.0) <= 1e-12
+                    and abs(l8_e34 - 1.0) <= 1e-12
+                ),
+                {
+                    "gap7ntCoOccupancy": ts_aud34.get("coOccupancyProbabilityGap7nt"),
+                    "ensembl3UtrCount": len(atlas32.gene_utr_sequences),
+                    "precomputedTurnerSiteCount": len(atlas32.site_turner_ddg_open),
+                },
+            )
+
+            tampered_doc34 = {
+                "reproducibility_manifest": {
+                    "referenceDbContentHash": A.compute_reference_db_content_hash(real_db_path),
+                    "externalEvidenceSchemaVersion": B.EXTERNAL_EVIDENCE_SCHEMA_VERSION,
+                    "modelVersion": A.MODEL_VERSION,
+                    "codeProvenanceVersion": A.CODE_PROVENANCE_VERSION,
+                    "analysisStateSchemaVersion": A.ANALYSIS_STATE_SCHEMA_VERSION,
+                    "codeFilesSha256": {
+                        "server/analysis.py": B._sha256_file(REPO_ROOT / "server/analysis.py"),
+                        "scripts/run_benchmark_evaluation.py": B._sha256_file(REPO_ROOT / "scripts/run_benchmark_evaluation.py"),
+                        "mirage_core/biophysics.py": "0" * 64,
+                    },
+                }
+            }
+            tamper_ok34, _ = validate_external_evidence(tampered_doc34, "libraries", A.compute_reference_db_content_hash(real_db_path))
+            from server import app as app_mod34
+
+            diff_web34 = app_mod34._run_diff_rewire_endpoint(real_db_path, {"perturbedMirna": "hsa-miR-155-5p"})
+            _rec(
+                "R34-03_v1_25_1_full_code_provenance_tamper_rejection_and_web_8vertex_shapley",
+                bool(
+                    tamper_ok34 is False
+                    and int(diff_web34.get("uniqueCubeVerticesSolved", 0)) == 8
+                    and float(diff_web34.get("maxAbsShapleyAdditivityResidual", 1.0)) <= 1e-12
+                ),
+                {
+                    "tamperedCoreModuleRejected": not tamper_ok34,
+                    "webDiffRewireVerticesSolved": diff_web34.get("uniqueCubeVerticesSolved"),
+                },
+            )
+
+            from mirage_core.ago2_ip_and_funnel import parse_post_perturbation_ago2_ip
+
+            exp_tot34 = parse_post_perturbation_ago2_ip(
+                conn_ro,
+                {
+                    "sampleId": "GSE196460_TEST",
+                    "replicateCount": 2,
+                    "denominatorScope": "all_sequenced_ago2_guides",
+                    "exposureAssayType": "total_small_rna",
+                    "guideCounts": {"hsa-miR-1-3p": 8083.0, "hsa-miR-124-3p.1": 347.0, "hsa-let-7a-5p": 1570.0},
+                },
+                raw_measured_flag=True,
+                baseline_input_type="ngs",
+                base_weights={"hsa-let-7a-5p": 1000.0},
+                perturbed_members=["hsa-miR-1-3p"],
+                canonical="hsa-miR-1-3p",
+            )
+            sh_tot34 = exp_tot34["composition_by_mirna"]
+            _rec(
+                "R34-04_v1_25_1_zero_parameter_turner_popen_post_tfx_small_rna_debiasing",
+                bool(
+                    exp_tot34["provenance"]["exposureAssayType"] == "total_small_rna"
+                    and 0.15 < float(sh_tot34.get("hsa-miR-1-3p", 0.0)) < 0.55
+                    and float(sh_tot34.get("hsa-miR-124-3p.1", 0.0)) > 0.10
+                ),
+                {
+                    "mir1DebiasedAgo2Share": round(float(sh_tot34.get("hsa-miR-1-3p", 0.0)), 5),
+                    "mir124DebiasedAgo2Share": round(float(sh_tot34.get("hsa-miR-124-3p.1", 0.0)), 5),
+                },
             )
         except Exception as exc_32:
             _rec("R32-01_v1_24_0_round32_gate_execution", False, {"error": repr(exc_32)})

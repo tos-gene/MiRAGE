@@ -534,6 +534,7 @@ def build_ext03_wetlab_execution_kit(
     *,
     db_path: Path,
     perturbed_mirna: str = "hsa-miR-155-5p",
+    target_gene: str | None = None,
     cell_line: str = "HeLa",
     mirna_profile: dict[str, float] | str | None = None,
     baseline_rna: dict[str, float] | str | None = None,
@@ -613,8 +614,26 @@ def build_ext03_wetlab_execution_kit(
         if not direct_cands:
             direct_cands = list(direct_rows_all)
         direct_cands.sort(key=lambda r: (float(r.get("calibrated_log2_fold_change") or 0.0), -float(r.get("dataA_tpm") or 0.0)))
-        top_direct_genes = [str(r["Gene_Symbol"]) for r in direct_cands[:5]] or ["PRIMARY_TARGET"]
-        flank_utr_seq = (getattr(sc_atlas, "gene_utr_sequences", None) or {}).get(top_direct_genes[0])
+        utr_seq_atlas = getattr(sc_atlas, "gene_utr_sequences", None) or {}
+        req_tgt = str(target_gene or "").strip().upper()
+        if req_tgt:
+            req_idx = next((idx for idx, rc in enumerate(direct_cands) if str(rc["Gene_Symbol"]).upper() == req_tgt), None)
+            if req_idx is not None:
+                if req_idx > 0:
+                    lead_req = direct_cands.pop(req_idx)
+                    direct_cands.insert(0, lead_req)
+            else:
+                alt_row = next((rc for rc in rows_b if str(rc.get("Gene_Symbol") or "").upper() == req_tgt), None)
+                if alt_row is not None:
+                    direct_cands.insert(0, alt_row)
+        elif direct_cands and utr_seq_atlas:
+            # Prefer a top-5 direct candidate carrying a seed-verified canonical Ensembl GRCh38 3'UTR sequence (`P0-3`)
+            seq_idx = next((idx for idx, rc in enumerate(direct_cands[:5]) if str(rc["Gene_Symbol"]).upper() in utr_seq_atlas), None)
+            if seq_idx is not None and seq_idx > 0:
+                lead_rc = direct_cands.pop(seq_idx)
+                direct_cands.insert(0, lead_rc)
+        top_direct_genes = [str(r["Gene_Symbol"]) for r in direct_cands[:5]] or ([req_tgt] if req_tgt else ["PRIMARY_TARGET"])
+        flank_utr_seq = utr_seq_atlas.get(top_direct_genes[0].upper())
         primary_card = eng.protocol_card(
             perturbed_mirna=str(pert_res.get("mirna") or perturbed_mirna),
             target_gene=top_direct_genes[0],
@@ -625,7 +644,7 @@ def build_ext03_wetlab_execution_kit(
     zb_sum = pert_res.get("zeroSiteBlindSpotSummary") or {}
     # Sort hijack sensors by physical eviction amplitude (`scoredEffectLog2FC`), NOT bare `eta` (`G-14`)!
     hijack_sensors = list(zb_sum.get("top20BlindSpotCandidates") or zb_sum.get("top20ByFractionalDerepressionEta") or [])[:5]
-    sweet_spot = dr_res.get("emergentSpecificitySweetSpot") or {}
+    sweet_spot = dr_res.get("emergentSpecificitySummary") or dr_res.get("emergentSpecificitySweetSpot") or {}
     curve = list(dr_res.get("curve") or [])
 
     with contextlib.closing(open_readonly_sqlite(db_resolved)) as conn:
@@ -833,7 +852,7 @@ def build_ext03_wetlab_execution_kit(
         }
 
     kit_obj: dict[str, Any] = {
-        "schema": "mirage_ext03_wetlab_execution_kit_v1_25_0",
+        "schema": "mirage_ext03_wetlab_execution_kit_v1_25_1",
         "modelVersion": MODEL_VERSION,
         "isTemplateDraft": True,
         "readyToFreeze": False,

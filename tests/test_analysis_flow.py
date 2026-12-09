@@ -120,8 +120,9 @@ class BrandingTests(unittest.TestCase):
         self.assertIn('id="vizBentoGrid"', html)
         self.assertIn('id="validationDesignerPanel"', html)
         self.assertIn('id="versionPill"', html)
-        self.assertIn("v1.25.0", html)
+        self.assertIn("v1.25.1", html)
         self.assertNotIn("v2.0.0", html)
+        self.assertIn('value="paper_benchmark_v1_25_1"', html)
         self.assertIn('value="paper_benchmark_v1_25_0"', html)
         self.assertIn('value="paper_benchmark_v1_24_1"', html)
         self.assertIn('value="paper_benchmark_v1_24_0"', html)
@@ -7776,7 +7777,7 @@ class Round11V180ScientificRegressionTests(unittest.TestCase):
                 },
                 root / "res_p20",
             )
-            self.assertEqual(res_p18["modelVersion"], "1.25.0")
+            self.assertEqual(res_p18["modelVersion"], "1.25.1")
             self.assertEqual(res_p18["analysisStateSchemaVersion"], 31)
             self.assertEqual(res_p18["summary"]["presetProfile"], "paper_benchmark_v1_20")
             # Backward-compatible historical preset aliases `paper_benchmark_v1_19`, `paper_benchmark_v1_18`, `paper_benchmark_v1_17`, & `paper_benchmark_v1_16` remain valid
@@ -7792,7 +7793,7 @@ class Round11V180ScientificRegressionTests(unittest.TestCase):
                 },
                 root / "res_p15_alias",
             )
-            self.assertEqual(res_p15_alias["modelVersion"], "1.25.0")
+            self.assertEqual(res_p15_alias["modelVersion"], "1.25.1")
             self.assertEqual(res_p15_alias["analysisStateSchemaVersion"], 31)
             self.assertEqual(res_p15_alias["summary"]["presetProfile"], "paper_benchmark_v1_19")
 
@@ -15985,7 +15986,7 @@ class Round23V1200ScientificRegressionTests(unittest.TestCase):
                     },
                 )
                 self.assertEqual(st_a, 200)
-                self.assertEqual(out_a["modelVersion"], "1.25.0")
+                self.assertEqual(out_a["modelVersion"], "1.25.1")
                 self.assertEqual(out_a["analysisStateSchemaVersion"], 31)
 
                 st_m, out_m = _invoke_post_json(
@@ -16255,8 +16256,8 @@ class TestRound24Loop2MediationDoseGuiBenchmark(unittest.TestCase):
     """Round 24 Loop 2 (provisional MiRAGE v1.22.0 -> v1.22.1, schema 23) regression suite covering virtual 5' isomiRs, FWL deconvolution, mediation, dose calibration, GUI & benchmark parity."""
 
     def test_r24_l2_01_v1_22_1_schema_and_virtual_5p_isomir_5nt_linear_bias(self) -> None:
-        self.assertEqual(analysis_mod.MODEL_VERSION, "1.25.0")
-        self.assertEqual(analysis_mod.CODE_PROVENANCE_VERSION, "MiRAGE-1.25.0")
+        self.assertEqual(analysis_mod.MODEL_VERSION, "1.25.1")
+        self.assertEqual(analysis_mod.CODE_PROVENANCE_VERSION, "MiRAGE-1.25.1")
         self.assertEqual(analysis_mod.ANALYSIS_STATE_SCHEMA_VERSION, 31)
         real_db = Path(__file__).resolve().parents[1] / "data" / "reference.sqlite"
         if not real_db.is_file():

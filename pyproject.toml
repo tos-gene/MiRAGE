@@ -5,7 +5,7 @@ backend-path = ["."]
 
 [project]
 name = "mirage-core"
-version = "1.25.0"
+version = "1.25.1"
 description = "MiRAGE: Closed-System Intracellular AGO2 Competition-Field Simulator, Reverse FWL Deconvolution, CVaR/NLME Dose Calibration & Causal Rescue Engine"
 readme = "README.md"
 requires-python = ">=3.10"

@@ -126,8 +126,26 @@ def atrial_input_audit(geo, *, atrial_small_rna_csv=None, db_path=None):
             "arms":arms}
 
 
+def _strip_host_env_metadata(obj):
+    if isinstance(obj, dict):
+        out_d = {}
+        for k, v in obj.items():
+            if k == "officialRMirbookingExecution" and isinstance(v, dict):
+                out_d[k] = {
+                    mk: _strip_host_env_metadata(mv)
+                    for mk, mv in v.items()
+                    if mk not in {"hostRscriptAvailable", "reason"}
+                }
+            else:
+                out_d[k] = _strip_host_env_metadata(v)
+        return out_d
+    if isinstance(obj, list):
+        return [_strip_host_env_metadata(x) for x in obj]
+    return obj
+
+
 def primary_result_digest(doc):
-    return R.digest({key: value for key, value in doc.items() if key != "independentReplay"})
+    return R.digest(_strip_host_env_metadata({key: value for key, value in doc.items() if key != "independentReplay"}))
 
 
 def render_study_table(doc, *, include_mirbooking=None):
@@ -232,7 +250,13 @@ def render_study_table(doc, *, include_mirbooking=None):
             ab_m = (c.get("paperPresetSensitivityV1_24_0") or {}).get("ablationByMode") or {}
             lc_m = (c.get("metrics") or {}).get("loading_competition_only") or {}
             l6_m = ab_m.get("L6_Plus_Nonconserved_Sponge_S1_Raw") or {}
-            l7_m = ab_m.get("continuous_langmuir_v1_25_0") or ab_m.get("continuous_langmuir_v1_24_1") or ab_m.get("continuous_langmuir_v1_24_0") or {}
+            l7_m = (
+                ab_m.get("continuous_langmuir_v1_25_1")
+                or ab_m.get("continuous_langmuir_v1_25_0")
+                or ab_m.get("continuous_langmuir_v1_24_1")
+                or ab_m.get("continuous_langmuir_v1_24_0")
+                or {}
+            )
             no_cds = ab_m.get("L7_minus_CDS") or {}
             no_s3 = ab_m.get("L7_minus_S3") or {}
             no_s1 = ab_m.get("L7_minus_S1") or {}

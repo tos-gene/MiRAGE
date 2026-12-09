@@ -1,10 +1,11 @@
-"""MiRAGE v1.25.0 Modular Scientific & Systems Core (`mirage_core`).
+"""MiRAGE v1.25.1 Modular Scientific & Systems Core (`mirage_core`).
 
 Provides clean modular access to:
 - `atlas_sidecar`: Zero-pickle (`allow_pickle=False`) dual-backend `.npz` biophysical sidecar atlas
   supplying row-stochastic human 3'UTR Markov non-conserved seed sponge capacities (`S1`),
-  cell-lineage cytoplasmic `pM` stoichiometry (`S2`), bivariate `(ln K_D, ln L_UTR_true)`-orthogonalized
-  post-binding decay efficacy (`S3`), provenance-tiered human mRNA basal half-lives (`S4`),
+  cell-lineage cytoplasmic `pM` stoichiometry (`S2`), `ln K_D`-orthogonalized post-binding decay efficacy
+  with physical 3'UTR distance decay (`S3`), provenance-tiered human mRNA basal half-lives (`S4`),
+  canonical Ensembl GRCh38 3'UTR sequences + precomputed Turner (2004) McCaskill opening energies (`L8`),
   and PMID/tier-annotated signed CollecTRI/DoRothEA/TRRUST TF->target regulons (`S5`) while keeping `reference.sqlite` immutable.
 - `biophysics`: Unified single-Hamiltonian 1D Boltzmann transfer-matrix partition function with
   7-nt inter-seed hard-core steric clash (`<= 15-nt` AGO2 footprint), smooth 8-35 nt TNRC6 cooperativity in `ln Z`,
@@ -22,8 +23,8 @@ Provides clean modular access to:
 """
 from __future__ import annotations
 
-MODEL_VERSION = "1.25.0"
-CODE_PROVENANCE_VERSION = "MiRAGE-1.25.0"
+MODEL_VERSION = "1.25.1"
+CODE_PROVENANCE_VERSION = "MiRAGE-1.25.1"
 ANALYSIS_STATE_SCHEMA_VERSION = 31
 
 __version__ = MODEL_VERSION

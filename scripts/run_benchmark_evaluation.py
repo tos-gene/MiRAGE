@@ -7527,9 +7527,11 @@ def evaluate_external_mock_validation_manifest(
                         ext_ablation_scores[cm_n] = {k_m: ev_cm.get(k_m) for k_m in keep_ext_keys}
                     if bool(ab_out["recordCanonicalOccupancy"]) or stag_e == "s_l6_l7":
                         ev_v124_cal = (
-                            m_scores_e.get("continuous_langmuir_v1_25_0")
+                            m_scores_e.get("continuous_langmuir_v1_25_1")
+                            or m_scores_e.get("continuous_langmuir_v1_25_0")
                             or m_scores_e.get("continuous_langmuir_v1_24_1")
-                            or m_scores_e["continuous_langmuir_v1_24_0"]
+                            or m_scores_e.get("continuous_langmuir_v1_24_0")
+                            or ev_cm
                         )
                         ev_v124_raw = evaluate_perturbation_metrics_v14(obs_e, p_raw_ev, dset_e, set(), fc_thr, is_calibrated_lfc=False)
                         m_scores_e["continuous_langmuir_v1_23_5"] = ev_v124_cal
@@ -7537,6 +7539,7 @@ def evaluate_external_mock_validation_manifest(
                         m_scores_e["continuous_langmuir_v1_24_0_raw"] = ev_v124_raw
                         m_scores_e["continuous_langmuir_v1_24_1_raw"] = ev_v124_raw
                         m_scores_e["continuous_langmuir_v1_25_0_raw"] = ev_v124_raw
+                        m_scores_e["continuous_langmuir_v1_25_1_raw"] = ev_v124_raw
                         for sens_d in (paper_preset_v1235_sensitivity, paper_preset_v1240_sensitivity):
                             sens_d["effectiveModelConfigHash"] = ab_out.get("effectiveModelConfigHash")
                             sens_d["nestedCvCalibratedMetrics"] = {k_m: ev_v124_cal.get(k_m) for k_m in keep_ext_keys}
@@ -7646,9 +7649,11 @@ def evaluate_external_mock_validation_manifest(
                     ext_ablation_scores[cm_n] = {k_m: ev_cm.get(k_m) for k_m in keep_ext_keys}
                 if bool(spec_e.get("recordCanonicalOccupancy")) or stag_e == "s_l6_l7":
                     ev_v124_cal = (
-                        m_scores_e.get("continuous_langmuir_v1_25_0")
+                        m_scores_e.get("continuous_langmuir_v1_25_1")
+                        or m_scores_e.get("continuous_langmuir_v1_25_0")
                         or m_scores_e.get("continuous_langmuir_v1_24_1")
-                        or m_scores_e["continuous_langmuir_v1_24_0"]
+                        or m_scores_e.get("continuous_langmuir_v1_24_0")
+                        or ev_cm
                     )
                     ev_v124_raw = evaluate_perturbation_metrics_v14(obs_e, p_raw_ev, dset_e, set(), fc_thr, is_calibrated_lfc=False)
                     m_scores_e["continuous_langmuir_v1_23_5"] = ev_v124_cal
@@ -7656,6 +7661,7 @@ def evaluate_external_mock_validation_manifest(
                     m_scores_e["continuous_langmuir_v1_24_0_raw"] = ev_v124_raw
                     m_scores_e["continuous_langmuir_v1_24_1_raw"] = ev_v124_raw
                     m_scores_e["continuous_langmuir_v1_25_0_raw"] = ev_v124_raw
+                    m_scores_e["continuous_langmuir_v1_25_1_raw"] = ev_v124_raw
                     for sens_d in (paper_preset_v1235_sensitivity, paper_preset_v1240_sensitivity):
                         sens_d["effectiveModelConfigHash"] = st_ab_e.get("effectiveModelConfigHash")
                         sens_d["nestedCvCalibratedMetrics"] = {k_m: ev_v124_cal.get(k_m) for k_m in keep_ext_keys}
@@ -19697,7 +19703,7 @@ def main(argv: list[str] | None = None) -> int:
         ("L3b: Coupled Equilibrium (Context Efficacy)", "continuous_langmuir", "Two-sided Langmuir + site-specific post-binding efficacy"),
         ("L3c: Coupled mRNA Steady-State Kinetics", "continuous_langmuir_coupled_steady_kinetic", "Simultaneous free-guide + mRNA turnover steady-state M_B = M_A * S_B / S_A"),
         ("L7: Canonical Full Model (v1.24.1)", "continuous_langmuir_v1_24_1_canonical", "13nt+8-35nt Boltzmann + unified S1+CDS sink + KD-orthogonal S3 + S4 + nested-CV calibrated"),
-        ("L8: +80S Shadow & 3'UTR Structure Accessibility", "continuous_langmuir_v1_24_1_l8_accessibility", "Canonical v1.24.1 + 1-21nt 80S termination shadow & U-shaped 3'UTR openness"),
+        ("L8: +80S Shadow & 3'UTR Structure Accessibility", "continuous_langmuir_v1_24_1_l8_accessibility", "Canonical v1.24.1 + 1-21nt 80S termination shadow & Turner/McCaskill ΔΔG_open 3'UTR accessibility"),
     ):
         ms8b = table_2x2_summary[c_mk8b]
         md_lines.append(

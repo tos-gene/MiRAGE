@@ -68,7 +68,9 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
         raise ValueError("jobId and mirna are required.")
     option_run_id = uuid.uuid4().hex[:10]
 
-    state = _ec.load_analysis_state(results_root, job_id)
+    in_mem_dr = payload.get("_inMemoryState")
+    state = in_mem_dr if isinstance(in_mem_dr, dict) else _ec.load_analysis_state(results_root, job_id)
+    skip_disk_dr = _ec.parse_bool_flag(payload.get("_skipDiskCsv"), default=False)
     with _ec._open_pinned_reference_snapshot(db_path) as (conn, _pinned_bundle, pinned_db_hash):
         _ec._check_state_with_pinned_conn(state, db_path, conn, pinned_db_hash)
 
@@ -151,6 +153,10 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
             base_mirna_weight_sum = float(recomp_dr["base_mirna_weight_sum"])
             raw_base_weights = dict(recomp_dr["raw_base_weights"])
             baseline_subpop_cal_dr = recomp_dr["baseline_subpop_cal_a"]
+            sim_a_dr_obj = recomp_dr.get("sim_a") or {}
+            survival_factor_a_dr = {str(k): float(v) for k, v in (sim_a_dr_obj.get("survival_factor") or {}).items()}
+            rep_by_gm_a_dr = sim_a_dr_obj.get("repression_by_gene_mirna") or {}
+            eq_a_dr = sim_a_dr_obj.get("per_guide_equilibrium") or {}
         else:
             correction_r = {str(k): float(v) for k, v in state["correctionR"].items()}
             data_a = {str(k): float(v) for k, v in (state.get("dataA") or {}).items()}
@@ -169,6 +175,9 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
                 if isinstance(state.get("baselineSubpopCalibrationDataA"), dict)
                 else None
             )
+            survival_factor_a_dr = {str(k): float(v) for k, v in (state.get("survivalFactorDataA") or {}).items()}
+            rep_by_gm_a_dr = state.get("repressionByGeneMirnaDataA") or {}
+            eq_a_dr = state.get("perGuideEquilibriumDataA") or {}
 
         raw_modality_dr = str(payload.get("modality") or "mimic").strip().lower()
         is_inhibitor_dr = raw_modality_dr in {"inhibitor", "antagomir", "lna", "knockdown"}
@@ -238,6 +247,16 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
             if baseline_tpm is not None
             else _ec.load_mrna_profile(conn, int(state["profileId"]), eff_nmrna_dr, seed=exec_seed_dr, include_molecule_stream=(not is_cont_dr))
         )
+        warm_f_free_dr: dict[str, float] | None = (
+            {
+                str(mk): float(vk.get("freeAgo2PerMrna", 0.0))
+                for mk, vk in eq_a_dr.items()
+                if isinstance(vk, dict) and float(vk.get("freeAgo2PerMrna", 0.0)) > 0.0
+            }
+            if isinstance(eq_a_dr, dict) and eq_a_dr
+            else None
+        )
+        pert_set_dr = set(perturbed_members)
 
         for occ in doses:
             _ec.check_cooperative_cancel()
@@ -301,7 +320,16 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
                 nonconserved_seed_sponge_fraction=float(ctx_dr.get("nonconserved_seed_sponge_fraction", 0.0)),
                 precomputed_mrna_profile_and_ranks=precomp_dr_mrna,
                 tissue_code=str(state.get("tissue") or "") or None,
+                local_accessibility_mode=str(eff_cfg_dr.get("localAccessibilityMode") or "off"),
+                initial_f_free_by_guide=warm_f_free_dr,
             )
+            eq_cur_dr = sim.get("per_guide_equilibrium")
+            if isinstance(eq_cur_dr, dict) and eq_cur_dr:
+                warm_f_free_dr = {
+                    str(mk): float(vk.get("freeAgo2PerMrna", 0.0))
+                    for mk, vk in eq_cur_dr.items()
+                    if isinstance(vk, dict) and float(vk.get("freeAgo2PerMrna", 0.0)) > 0.0
+                } or warm_f_free_dr
             rows_b, c15, c20, _ = _ec.apply_correction_for_data_b(
                 sim["expression_rows"],
                 correction_r,
@@ -383,8 +411,9 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
             mean_direct_derep_log2 = max(0.0, float(math.fsum(all_direct_lfcs) / n_direct_eval)) if n_direct_eval > 0 else 0.0
             mean_direct_derep_fold = math.pow(2.0, mean_direct_derep_log2)
             # Emergent CVaR Lagrangian Specificity Index `S_lambda(c) = |E_direct_CVaR25| - lambda * E_hijack_CVaR05`
-            # strictly free of circular `max(0, occ - 0.30)` hinge penalties (`Reviewer A`)!
+            # strictly free of circular `max(0, occ - 0.30)` hinge penalties (`Reviewer A`) and sharing `calibrate_gene_channels` (`P1-4`)!
             cal_mode_dr = str(ctx_dr.get("amplitude_calibration_mode") or "nested_cv_calibrated")
+            rep_by_gm_b_dr = sim.get("repression_by_gene_mirna") or {}
             direct_pot_vals: list[float] = []
             hijack_bur_vals: list[float] = []
             for r_cv in rows_b:
@@ -394,12 +423,39 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
                 raw_cv = r_cv["log2_fold_change"]
                 if not isinstance(raw_cv, (int, float)) or not math.isfinite(float(raw_cv)):
                     continue
-                cal_cv = _ec.calibrate_perturbation_log2fc(
-                    float(raw_cv),
-                    is_direct_target=(gs_cv in direct_targets),
+                raw_f_cv = float(raw_cv)
+                is_dir_cv = gs_cv in direct_targets
+                v_cnt_cv = max(1, int(r_cv.get("virtual_count") or 1))
+                base_occ_cv = max(0.0, min(1.0, float(r_cv.get("matched_molecules_dataA") or 0) / float(v_cnt_cv)))
+                pert_ch_cv: float | None = None
+                disp_ch_cv: float | None = None
+                if is_dir_cv and (rep_by_gm_a_dr or rep_by_gm_b_dr):
+                    ra_g = rep_by_gm_a_dr.get(gs_cv) or {}
+                    rb_g = rep_by_gm_b_dr.get(gs_cv) or {}
+                    if ra_g or rb_g:
+                        df_p = 0.0
+                        df_o = 0.0
+                        for mk_c in set(ra_g) | set(rb_g):
+                            ddf = float(rb_g.get(mk_c, 0.0)) - float(ra_g.get(mk_c, 0.0))
+                            if mk_c in pert_set_dr:
+                                df_p += ddf
+                            else:
+                                df_o += ddf
+                        tot_df = df_p + df_o
+                        if abs(tot_df) > 1e-12:
+                            pert_ch_cv = raw_f_cv * (df_p / tot_df)
+                            disp_ch_cv = raw_f_cv * (df_o / tot_df)
+                cal_cv, _hr_cv, _chs_cv = _ec.calibrate_gene_channels(
+                    raw_f_cv,
+                    is_direct_target=is_dir_cv,
+                    baseline_occupancy=base_occ_cv,
+                    baseline_survival_a=survival_factor_a_dr.get(gs_cv),
+                    correction_r_fallback=correction_r.get(gs_cv, 1.0),
                     calibration_mode=cal_mode_dr,
+                    perturbed_mirna_log2fc=pert_ch_cv,
+                    endogenous_displacement_log2fc=disp_ch_cv,
                 )
-                if gs_cv in direct_targets:
+                if is_dir_cv:
                     direct_pot_vals.append(max(0.0, cal_cv if is_inhibitor_dr else -cal_cv))
                 else:
                     hijack_bur_vals.append(max(0.0, -cal_cv if is_inhibitor_dr else cal_cv))
@@ -801,57 +857,59 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
             executed_effective_config_hash=eff_hash_dr,
             validation_maturity_tier=val_tier_dr,
             overridden_config_fields=overridden_fields_dr,
+            write_disk=(not skip_disk_dr),
         )
-    _ec.write_csv(
-        results_root / job_id / filename,
-        [
-            "occupancy",
-            "occupancyPct",
-            "doseUnitType",
-            "modelSupplySharePct",
-            "specifiedPoolSharePct",
-            "baselineEndogenousLoadedSharePct",
-            "realizedLoadedAgo2SharePct",
-            "realizedActiveAgo2Pct",
-            "realizedMatchedRiscPct",
-            "concentrationCalibrationStatus",
-            "rnaResponseCalibrationStatus",
-            "rnaTargetPanelSha256",
-            "inValidatedEmpiricalDomain",
-            "isExtrapolatedConcentration",
-            "experimentalConcentrationNm",
-            "cohortMeanConcentrationEstimateNm",
-            "oneSidedConcentrationLowerBoundNm",
-            "extrapolatedConcentrationEstimateNm",
-            "concentrationPredictionInterval95Nm",
-            "directTargetCount",
-            "medianAllDirectLog2FC",
-            "medianAllDirectFoldDrop",
-            "meanDirectFoldDrop",
-            "meanDirectLog2Drop",
-            "directTargetMeanFoldDrop",
-            "directTargetMeanLog2Drop",
-            "meanDirectFoldDerepression",
-            "meanDirectLog2Derepression",
-            "meanRepressedOnlyFoldDrop",
-            "repressedDirectTargetCount",
-            "repressedDirectTargetFractionPct",
-            "directDown1_5x",
-            "directDown1_5xPct",
-            "directDown2_0x",
-            "directUp1_5x",
-            "indirectAgo2HijackUp1_5x",
-            "medianNonTargetLog2FC",
-            "medianNonTargetAbsLog2FC",
-            "endogenousPoolRetainedPct",
-            "directPotencyCvarLog2FC",
-            "ago2HijackCvarLog2FC",
-            "specificitySweetSpotIndex",
-            "sweetSpotScore",
-            "effective_model_config_hash",
-        ],
-        curve_rows,
-    )
+    if not skip_disk_dr:
+        _ec.write_csv(
+            results_root / job_id / filename,
+            [
+                "occupancy",
+                "occupancyPct",
+                "doseUnitType",
+                "modelSupplySharePct",
+                "specifiedPoolSharePct",
+                "baselineEndogenousLoadedSharePct",
+                "realizedLoadedAgo2SharePct",
+                "realizedActiveAgo2Pct",
+                "realizedMatchedRiscPct",
+                "concentrationCalibrationStatus",
+                "rnaResponseCalibrationStatus",
+                "rnaTargetPanelSha256",
+                "inValidatedEmpiricalDomain",
+                "isExtrapolatedConcentration",
+                "experimentalConcentrationNm",
+                "cohortMeanConcentrationEstimateNm",
+                "oneSidedConcentrationLowerBoundNm",
+                "extrapolatedConcentrationEstimateNm",
+                "concentrationPredictionInterval95Nm",
+                "directTargetCount",
+                "medianAllDirectLog2FC",
+                "medianAllDirectFoldDrop",
+                "meanDirectFoldDrop",
+                "meanDirectLog2Drop",
+                "directTargetMeanFoldDrop",
+                "directTargetMeanLog2Drop",
+                "meanDirectFoldDerepression",
+                "meanDirectLog2Derepression",
+                "meanRepressedOnlyFoldDrop",
+                "repressedDirectTargetCount",
+                "repressedDirectTargetFractionPct",
+                "directDown1_5x",
+                "directDown1_5xPct",
+                "directDown2_0x",
+                "directUp1_5x",
+                "indirectAgo2HijackUp1_5x",
+                "medianNonTargetLog2FC",
+                "medianNonTargetAbsLog2FC",
+                "endogenousPoolRetainedPct",
+                "directPotencyCvarLog2FC",
+                "ago2HijackCvarLog2FC",
+                "specificitySweetSpotIndex",
+                "sweetSpotScore",
+                "effective_model_config_hash",
+            ],
+            curve_rows,
+        )
     return {
         "jobId": job_id,
         "optionRunId": option_run_id,
@@ -889,15 +947,18 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
         "recommendationStatus": recommendation_status,
         "recommendationReason": recommendation_reason,
         "recommendedSweetSpot": best_row,
-        "emergentSpecificitySummary": _ec.compute_emergent_specificity_sweet_spot(
-            curve_rows,
-            nlme_hill_params=fitted_dose_map,
-            donor_log_ec50_sd=(
-                float((dose_cal_audit.get("perDonorDoseSummary") or {}).get("betweenDonorLogEc50Sd") or 0.0)
-                if isinstance(dose_cal_audit.get("perDonorDoseSummary"), dict)
-                else None
-            ),
+        "emergentSpecificitySummary": (
+            _emergent_sw_dr := _ec.compute_emergent_specificity_sweet_spot(
+                curve_rows,
+                nlme_hill_params=fitted_dose_map,
+                donor_log_ec50_sd=(
+                    float((dose_cal_audit.get("perDonorDoseSummary") or {}).get("betweenDonorLogEc50Sd") or 0.0)
+                    if isinstance(dose_cal_audit.get("perDonorDoseSummary"), dict)
+                    else None
+                ),
+            )
         ),
+        "emergentSpecificitySweetSpot": _emergent_sw_dr,
         "provenance": provenance_obj,
         "curve": curve_rows,
         "doseCurve": curve_rows,

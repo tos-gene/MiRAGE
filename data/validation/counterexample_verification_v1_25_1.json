@@ -1,7 +1,7 @@
 {
   "schemaVersion": "mirage_counterexample_verification_v1",
-  "modelVersion": "1.25.0",
-  "codeProvenanceVersion": "MiRAGE-1.25.0",
+  "modelVersion": "1.25.1",
+  "codeProvenanceVersion": "MiRAGE-1.25.1",
   "analysisStateSchemaVersion": 31,
   "numpyAvailableInGenerator": true,
   "counterexampleCount": 27,

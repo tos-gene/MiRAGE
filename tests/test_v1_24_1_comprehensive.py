@@ -406,10 +406,10 @@ class TestMirageV1241All22Items(unittest.TestCase):
 
     def test_tier4_and_tier5_r17_to_r22_packaging_shim_dedup_provenance_and_ext03_kit(self) -> None:
         # R-17 & R-18 & G-05: Version sync, no duplicate tracked `mirage_core/_resources`, and non-shadowing `.pth` wheel `server` compatibility shim
-        self.assertEqual(MODEL_VERSION, "1.25.0")
-        self.assertEqual(CODE_PROVENANCE_VERSION, "MiRAGE-1.25.0")
+        self.assertEqual(MODEL_VERSION, "1.25.1")
+        self.assertEqual(CODE_PROVENANCE_VERSION, "MiRAGE-1.25.1")
         self.assertEqual(ANALYSIS_STATE_SCHEMA_VERSION, 31)
-        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_0")
+        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_1")
         with (REPO_ROOT / "pyproject.toml").open("rb") as fh_toml:
             pyproj = tomllib.load(fh_toml)
         self.assertEqual(pyproj["project"]["version"], MODEL_VERSION)
@@ -470,7 +470,7 @@ class TestMirageV1241All22Items(unittest.TestCase):
                     check=False,
                 )
                 self.assertEqual(proc_w.returncode, 0, msg=proc_w.stderr)
-                wheels = list(whl_dir.glob("mirage_core-1.25.0-*.whl"))
+                wheels = list(whl_dir.glob("mirage_core-1.25.1-*.whl"))
                 self.assertEqual(len(wheels), 1)
                 site_dir = rp / "site_pkg"
                 with zipfile.ZipFile(wheels[0], "r") as zf:
@@ -493,8 +493,8 @@ class TestMirageV1241All22Items(unittest.TestCase):
                     "from server import analysis as A\n"
                     "import mirage_core._server.analysis as _A_internal\n"
                     "assert A is _A_internal\n"
-                    "assert mirage_core.MODEL_VERSION == '1.25.0'\n"
-                    "assert A.MODEL_VERSION == '1.25.0'\n"
+                    "assert mirage_core.MODEL_VERSION == '1.25.1'\n"
+                    "assert A.MODEL_VERSION == '1.25.1'\n"
                     "print('WHEEL_SHIM_OK')\n"
                 )
                 proc_s = subprocess.run(

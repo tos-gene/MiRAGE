@@ -57,6 +57,9 @@ class EquilibriumWorkspace:
         self.results_root = results_root
         self._owns_tempdir = owns_tempdir
         self._tempdir_obj = tempdir_obj
+        self._in_memory_state: dict[str, Any] | None = (
+            baseline_result.pop("_inMemoryState", None) if isinstance(baseline_result, dict) else None
+        )
         self.baseline_result = baseline_result
         self.job_id = str(baseline_result["jobId"])
 
@@ -89,8 +92,12 @@ def solve_equilibrium(
 
     db_p = Path(db_path).expanduser().resolve()
     owns_tmp = results_root is None
-    tmp_obj = tempfile.TemporaryDirectory(prefix="mirage_pipe_") if owns_tmp else None
-    res_root = Path(tmp_obj.name) if tmp_obj is not None else Path(results_root).expanduser().resolve()  # type: ignore[arg-type]
+    tmp_obj = None
+    res_root = (
+        (Path(tempfile.gettempdir()) / "mirage_in_memory_ephemeral")
+        if owns_tmp
+        else Path(results_root).expanduser().resolve()  # type: ignore[arg-type]
+    )
 
     opts = resolve_preset_options(preset)
     opts["presetProfile"] = preset
@@ -104,20 +111,26 @@ def solve_equilibrium(
         if norm_it == "aqseq" and "ago2LoadingMode" in extra_options:
             opts["_explicitAgo2LoadingMode"] = True
 
-    mir_txt = mirna_profile if isinstance(mirna_profile, str) else _dict_to_two_col_csv(mirna_profile, "miRNA", "expression")
     payload: dict[str, Any] = {
         "tissue": tissue,
         "condition": condition,
-        "inputType": input_type,
+        "inputType": norm_it,
         "dataUseAcknowledged": True,
-        "pastedText": mir_txt,
         "options": opts,
         "_skipDiskCsv": True,
+        "_inMemoryOnlyState": bool(owns_tmp),
     }
-    if baseline_rna is not None:
-        payload["baselineRnaText"] = (
-            baseline_rna if isinstance(baseline_rna, str) else _dict_to_two_col_csv(baseline_rna, "Gene_Symbol", "TPM")
+    if isinstance(mirna_profile, dict) and norm_it != "ago2_ip":
+        payload["customMirnaCounts"] = mirna_profile
+    else:
+        payload["pastedText"] = (
+            mirna_profile if isinstance(mirna_profile, str) else _dict_to_two_col_csv(mirna_profile, "miRNA", "expression")
         )
+    if baseline_rna is not None:
+        if isinstance(baseline_rna, dict):
+            payload["customBaselineTpm"] = baseline_rna
+        else:
+            payload["baselineRnaText"] = str(baseline_rna)
     base_res = A.run_analysis(db_p, payload, res_root)
     return EquilibriumWorkspace(
         db_path=db_p,
@@ -152,6 +165,8 @@ def estimate_effects(
         "_skipDiskCsv": True,
         "_returnInMemoryRows": True,
     }
+    if workspace._in_memory_state is not None:
+        req["_inMemoryState"] = workspace._in_memory_state
     if extra_options:
         for k, v in extra_options.items():
             if k != "jobId":

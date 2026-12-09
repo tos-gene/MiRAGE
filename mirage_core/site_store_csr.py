@@ -744,9 +744,12 @@ def save_and_mmap_csr_site_bundle(
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(json.dumps(meta_doc, separators=(",", ":")))
         if sdir.exists():
-            shutil.rmtree(tmp_dir, ignore_errors=True)
-        else:
-            os.replace(tmp_dir, sdir)
+            race_loaded = try_load_csr_mmap_site_bundle(db_hash)
+            if race_loaded is not None:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+                return race_loaded
+            shutil.rmtree(sdir, ignore_errors=True)
+        os.replace(tmp_dir, sdir)
     except OSError:
         shutil.rmtree(tmp_dir, ignore_errors=True)
         return None

@@ -1,17 +1,16 @@
-# MiRAGE v1.25.0 — Cumulative Release Notes (`v1.16.0` → `v1.25.0`)
+# MiRAGE v1.25.1 — Cumulative Release Notes (`v1.16.0` → `v1.25.1`)
 
-**Tag**: `v1.25.0` | **State Schema**: `17` (`v1.16.0`) → `31` (`v1.25.0`) | **Provenance**: `MiRAGE-1.25.0` | **License**: MIT
+**Tag**: `v1.25.1` | **State Schema**: `17` (`v1.16.0`) → `31` (`v1.25.1`) | **Provenance**: `MiRAGE-1.25.1` | **License**: MIT
 
 ---
 
-## エグゼクティブ・サマリー（日本語要約：`v1.25.0` 100% 計算・公開GEO検証達成リリース）
+## エグゼクティブ・サマリー（日本語要約：`v1.25.1` 第3者厳格監査完全修復・100.0% 計算＆公開GEO検証達成リリース）
 
-**MiRAGE `v1.25.0`** は、新規のヒューリスティック数理・統計アルゴリズムを一切追加せず、**既存物理コアの教師なし純化（Zero-Overfitting Physics）**、**盲検ホールドアウト境界の厳格分離（`EXT-01` / `EXT-02` / `EXT-04`）**、**3物理量脱抑制コントラクトと3タブWeb UI**、および **循環参照ゼロの `_runtime.py` DAG・末尾優先 `.pth` 互換シム・決定的Wheelパッケージング** を完遂した公開完成版リリースです（`v2.0.0` は物理ウェット実験 `EXT-03` 完了まで保留）。
+**MiRAGE `v1.25.1`** は、機能拡張を一切行わず、第3者厳格監査（`P0`〜`P3`）で指摘された生物物理学的・統計学的・ソフトウェア工学的な全課題を完全修復し、**単一支配原理（閉鎖系細胞内有限AGO2化学ポテンシャル平衡＋1次元統計力学サイト協同性）から5大創発的非線形現象を統一演繹し検証実験へ直結する因果摂動コンパイラ**として完成させたリリースです（`v2.0.0` は物理ウェット実験 `EXT-03` 完了まで保留）。
 
-1. **教師なし二変量 `S3` 直交化と自由パラメータゼロの物理 `L8`（合意結論 ①）**: RefSeq 連結エクソン 3'UTR 実長（`18,984` 遺伝子、`HERC4 = 2,804 nt`）と静的 `target_guide_binding_site`（`120,676` 部位、摂動 RNA-seq ラベル使用数 `0`）に基づく二変量 OLS 残差化により、`S3` の $\ln L_{\text{UTR}}$・$\ln K_D$ 交絡を解消（`|Spearman| < 0.015`）。`L8` の経験的位置多項式を撤廃し、`310.15 K` における 80S 終止シャドウ（`1..21 nt`）× Turner 二次構造開裂ボルツマン因子へ置換しました。
-2. **盲検 `EXT-02` と実測曝露・AQ-seq・慢性 CRISPR KO `EXT-04` の厳格分離（合意結論 ①・④）**: `EXT-02` 主表（`GSE52530`・`GSE197483`）は事前固定プロトコル（`mimic_35pct` + 摂動前 Mock small-RNA のみ）を厳守し、摂動後実測 `AGO2-IP`（`GSE140214`）・摂動後 small-RNA（`GSE196460`：`miR-1 = 80.8%` vs `miR-124 = 3.1%`）・4N-UMI `AQ-seq`（`GSE310325` vs `GSE303781`）・慢性 `MIR125B1` CRISPR KO と厳密 $\binom{8}{4}=70$ 分割帰無較正を **`EXT-04`** として独立ロックしました。
-3. **3物理量脱抑制コントラクトと3タブ Web UI・1クリック細胞文脈パラドックス（合意結論 ②）**: 全チャートを `calibrated_log2_fold_change` に統一し、上昇ランキングを物理的追い出し量 `calibrated_ago2_eviction_log2fc` に一本化（ブレーキ解放率 $\eta$ は `baseline_repression_headroom_log2fc >= 0.25` かつ膝定数 `0.15` でゲート、直接抑制と追い出しの拮抗を `antagonistic_direct_vs_eviction_cancellation` で明示）。`POST /api/options/diff-rewire` による $2^3=8$ Shapley 細胞状態分解ショーケースと Reverse MiRAGE `D6` qPCR 識別カードを統合しました。
-4. **循環 import ゼロ・他パッケージ非汚染 `.pth` シム・10分 IDT 発注キット（合意結論 ③・④）**: `mirage_core/_runtime.py` により `# noqa: E402` を全廃し、`mirage_core_server_compat.pth`（`sys.meta_path` 末尾フォールバック）により既存の `from server import analysis` 互換性を保ちながらサードパーティ `server` パッケージとの衝突をゼロ化。`mirage design-ext03` から IDT 一括発注 TSV（`idt_dna_bulk_order.tsv` / `idt_rna_mimic_duplexes.tsv`）と検出力監査（`MDES_80%`）を即時出力します。
+1. **教師なし $\ln K_D$ 直交×物理3'UTR距離減衰 `S3` と真の Ensembl GRCh38 3'UTR・放物線ゼロの物理 `L8`（`P1-1`〜`P1-3`）**: `v1.25.0` の二変量 `S3` が物理的な 3'UTR 長減衰（McGeary 2019 / Agarwal 2015）まで消去して直接抑制精度を低下させていた問題を解決し、シード親和性 $\ln K_D$ との二重計上のみを厳密直交化（`|Spearman(eff, ln K_D)| = 0.00187`、摂動 RNA-seq 学習ラベル使用数 `0`）しつつ物理的距離減衰を保持することで、`EXT-01`（58ライブラリ・28急性摂動）の平均 `Down Hits@20` を `9.73` → **`10.19`**（LOLO 寄与 `+0.86`、`TargetScan` `9.91` および `v1.24.1` `10.08` を凌駕）へ、盲検外部ホールドアウト `EXT-02` `GSE52530` の上昇/下降 `Hits@20` 差を `+0.00` / `+0.50` へ同時改善。サイドカー `mirage_biophysical_atlas_v1_25_1.npz`（`240,701 bytes`, `allow_pickle=False`）にシード完全検証済み Ensembl GRCh38 正規 3'UTR 配列 `79` 遺伝子と Turner (2004) / McCaskill `310.15 K` 局所開裂自由エネルギー `967` 部位を収録し、`L8` から経験的放物線項を完全撤廃、7-nt 立体排除（`co-occupancy = 0.0`）を全モジュールで統一しました。
+2. **自由パラメータゼロの Turner $P_{\mathrm{open}}$ 摂動後 small-RNA ライゲーション補正と43ファイル完全プロヴェナンス監査（`P0-1`, `P1-5`）**: 固定アダプター TruSeq 摂動後 total small-RNA（`GSE196460`）における分子内ヘアピン排除バイアス（`miR-1` $P_{\mathrm{open}} = 0.9270$ vs `miR-124` $P_{\mathrm{open}} = 0.0135$）を自由パラメータゼロの Turner / McCaskill 一本鎖開放確率と `5'`-nt MID 飽和装填式で補正し、`EXT-04` `HEK293T_miR-124` の較正傾きを `3.9491` → **`1.2081`**（`Down Hits@20 = 11.00`）、`HEK293T_miR-1` を `0.2966` → **`0.5246`** へ改善。また `evaluate_goal_criteria.py` のプロヴェナンス検査を `codeFilesSha256` 収録 **全43ファイル** の SHA-256 ライブ一致検証へ昇格しました。
+3. **完全な `EXT-03` `epegRNA`/`ssODN` 発注キット・Web 8頂点 Shapley 分解・サブミリ秒 `.npz` TF キャッシュ＆完全インメモリ 0-ULP 実行（`P0-2`〜`P0-4`, `P2-1`〜`P2-4`, `P3-2`）**: `mirage design-ext03` が `H840A_epegRNA_template` と `HDR_120nt_ssODN` を欠落なく出力し、`mirage benchmark --quick` 全6柱 `[PASS]` 表示・`POST /api/options/diff-rewire` 全8頂点 Shapley 計算・`Origin: null` CSRF `403` 遮断を徹底。さらに TF 共発現 `.npz` スパースキャッシュ（`2,052 ms` → `0.91 ms`）、自己修復 `CSR mmap`（Step-1 HeLa 平衡 `888 ms`）、および一時ディレクトリ生成ゼロの完全インメモリ `0.0-ULP` 実行を達成しました。
 
 ---
 
@@ -45,7 +44,7 @@
 7. **Sequence-Grounded Wet-Lab Protocol Compiler & 10-Minute IDT `EXT-03` Order Kit (`protocol_card.py`, `ext03_trial.py`)**
    - Synthesizes universal zero-collision orthogonal Arm-4 rescue pairs (`0` seed collisions across `1,900+` human 7mer seeds), strand-exact `+`/`-` SpCas9 `H840A` Prime Editing (`epegRNA` + `ssODN`) and `psiCHECK-2` (`PmeI`) constructs, survival-space critical distal APA $\psi^*$ / $\Delta C_t^* = -\log_2\psi^*$ witness RT-qPCR primers, and paste-ready IDT bulk order files (`idt_dna_bulk_order.tsv`, `idt_rna_mimic_duplexes.tsv`, 3-stage `stage1_pilot_blank.tsv`, and `MDES_80%` power audit via `mirage design-ext03`).
 
-8. **Acyclic 30-Module `mirage_core` DAG, Tail-`sys.meta_path` `.pth` Shim, Deterministic PEP 517 Wheel, & Read-Only `site-packages` Safety**
+8. **Acyclic 32-Module `mirage_core` DAG, Tail-`sys.meta_path` `.pth` Shim, Deterministic PEP 517 Wheel, & Read-Only `site-packages` Safety**
    - Eliminates circular imports (`0` `# noqa: E402`) via `mirage_core/_runtime.py`, installs `mirage_core_server_compat.pth` as a tail-priority `sys.meta_path` fallback finder (preserving `from server import analysis` without shadowing third-party `server` packages), builds `SOURCE_DATE_EPOCH` bit-deterministic wheels/sdists, and runs cleanly from `chmod -R a-w` read-only `site-packages` with `BoundedThreadingHTTPServer` and `Host`/`Origin`/`Sec-Fetch-Site` DNS-rebinding/CSRF protection.
 
 9. **Dual-Process Cryptographic Public-GEO Locks (`EXT-01`, `EXT-02`, `EXT-04`) & Dual-Denominator Readiness Gate**
@@ -57,6 +56,7 @@
 
 | Version | Date | Schema | Key Scientific, Statistical & Engineering Milestones |
 |---|---|---:|---|
+| **`v1.25.1`** | 2026-12-09 | **`31`** | Third-party strict audit full remediation (`P0`–`P3`): $\ln K_D$-orthogonal physical-UTR-decay `S3` (`EXT-01` `Down Hits@20 = 10.19`, LOLO `+0.86`; `EXT-02` `GSE52530` `+0.00` up / `+0.50` down), `79` Ensembl GRCh38 3'UTRs + `967` Turner/McCaskill `310.15 K` MRE $\Delta\Delta G_{\mathrm{open}}$ + `0`-parabola `L8`, unified 7-nt clash (`0.0`), zero-parameter Turner $P_{\mathrm{open}}$ post-tfx small-RNA de-biasing (`HEK293T_miR-124` slope `3.95 -> 1.21`), 43-file `codeFilesSha256` live provenance gate, complete `epegRNA`/`ssODN` `EXT-03` kit, Web 8-vertex Shapley, `Origin: null` CSRF block, `0.91 ms` `.npz` TF cache, zero-tempdir `0.0-ULP` in-memory execution |
 | **`v1.25.0`** | 2026-12-08 | **`31`** | Unsupervised bivariate `S3` (spliced RefSeq 3'UTR lengths, `0` RNA-seq labels), zero-parameter physical `L8`, exact `P_adj`, cell-line `L9`, 3-quantity derepression contract & 3-tab Web UI + `POST /api/options/diff-rewire` 5th showcase, acyclic `_runtime.py` DAG (`0` `E402`), tail-`sys.meta_path` `.pth` shim, deterministic wheel, read-only `site-packages` & DNS/CSRF guards, `EXT-01` LOPO/LOCO/Zero-Site + blind `EXT-02` + `EXT-04` (`AGO2-IP`, `GSE196460` post-tfx, `AQ-seq`, `MIR125B1` KO + 70-allocation null), 10-min IDT `EXT-03` order kit, 100.0% computational & public-GEO readiness gate |
 | **`v1.24.1`** | 2026-12-07 | **`31`** | Unified `mirna_token_resolver.py` (`>99.99%` `GSE140214` biological reads), native `inputType="aqseq"` (`5nt_linear`), `S1+CDS` decoy buffering, expanded `>=250`-TF `S5` regulon, zero-copy CSR slice & batched transfer-matrix kernels, zero-tempdir `compare_cell_states`, one-way `server -> mirage_core` shim, `152` deduplicated SLAM-seq half-lives |
 | **`v1.24.0`** | 2026-12-06 | **`31`** | Two-Stage Occupancy/FWL Post-Binding Audit, dynamic `.npz` `site_type_orth_ols`, 12-layer (`L0`–`L8` + LOLO) ablation ledger, single-pass $O(\text{nnz})$ `AnnData` + $2^3$ Shapley `diff-rewire`, emergent CVaR specificity + Gauss–Hermite NLME expectation, survival-space APA $\Delta C_t^*$ RT-qPCR primers, turnkey `preregister-ext03`/`evaluate-ext03` CLI, 6-module extraction |
@@ -84,6 +84,6 @@
 
 ---
 
-## 4. Citation (`v1.25.0`)
+## 4. Citation (`v1.25.1`)
 
-Hara, Toshifumi. (2026). *MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator* (Version 1.25.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.21832889
+Hara, Toshifumi. (2026). *MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator* (Version 1.25.1) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.21832889

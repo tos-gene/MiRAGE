@@ -314,7 +314,7 @@ def quantify(
 
     input_shas = {path.name: file_sha(path) for path in (mrna_tar, mirna_tar, gtf, gff)}
     cache_key_obj: dict[str, Any] = {
-        "cacheSchema": "geo_hek293t_quant_v1_25_0",
+        "cacheSchema": "geo_hek293t_quant_v1_25_1",
         "inputs": input_shas,
         "fastqMode": use_fq_mode,
     }

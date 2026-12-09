@@ -144,11 +144,11 @@ class TestMirageV1240Comprehensive(unittest.TestCase):
     """Full verification of MiRAGE v1.24.0 scientific originality, statistical rigor, and modular architecture."""
 
     def test_01_version_schema_preset_and_sidecar_v1_24_0(self) -> None:
-        self.assertEqual(MODEL_VERSION, "1.25.0")
-        self.assertEqual(CODE_PROVENANCE_VERSION, "MiRAGE-1.25.0")
+        self.assertEqual(MODEL_VERSION, "1.25.1")
+        self.assertEqual(CODE_PROVENANCE_VERSION, "MiRAGE-1.25.1")
         self.assertEqual(ANALYSIS_STATE_SCHEMA_VERSION, 31)
-        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_0")
-        p_opts = resolve_preset_options("paper_benchmark_v1_25_0")
+        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_1")
+        p_opts = resolve_preset_options("paper_benchmark_v1_25_1")
         self.assertEqual(p_opts["stoichiometryMode"], "fixed_canonical")
         self.assertEqual(p_opts["localAccessibilityMode"], "off")
         self.assertEqual(float(p_opts["nonconservedSeedSpongeFraction"]), 0.25)
@@ -156,7 +156,7 @@ class TestMirageV1240Comprehensive(unittest.TestCase):
 
         sc_p = default_sidecar_npz_path()
         self.assertTrue(sc_p.is_file())
-        self.assertEqual(sc_p.name, "mirage_biophysical_atlas_v1_25_0.npz")
+        self.assertEqual(sc_p.name, "mirage_biophysical_atlas_v1_25_1.npz")
         raw_arrays = load_npz_arrays_dual_backend(sc_p)
         self.assertIn("site_type_orth_names", raw_arrays)
         self.assertIn("site_type_orth_slope", raw_arrays)
@@ -652,7 +652,7 @@ class TestMirageV1240Comprehensive(unittest.TestCase):
                 self.assertTrue(q_doc["allPillarsPassed"])
             else:
                 self.assertIn(rc_q, (0, 1, 2))
-            self.assertEqual(q_doc["modelVersion"], "1.25.0")
+            self.assertEqual(q_doc["modelVersion"], "1.25.1")
             self.assertGreaterEqual(len(q_doc["pillars"]), 5)
             p5 = next(p for p in q_doc["pillars"] if p["showcaseId"] == "biophysical_stage1_invariants_and_arm4_orthogonality")
             self.assertTrue(p5["passed"])

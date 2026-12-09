@@ -1,7 +1,7 @@
-"""Immutable-DB Biophysical & Regulatory Sidecar Atlas (`S1`, `S2`, `S3`, `S4`, `S5` — MiRAGE v1.25.0).
+"""Immutable-DB Biophysical & Regulatory Sidecar Atlas (`S1`, `S2`, `S3`, `S4`, `S5` — MiRAGE v1.25.1).
 
 Supplies empirically grounded biological priors with explicit measurement/prior provenance via a compiler-free,
-zero-pickle (`allow_pickle=False`) compressed `.npz` sidecar (`data/sidecars/mirage_biophysical_atlas_v1_25_0.npz`)
+zero-pickle (`allow_pickle=False`) compressed `.npz` sidecar (`data/sidecars/mirage_biophysical_atlas_v1_25_1.npz`)
 WITHOUT modifying a single byte of `data/reference.sqlite`:
 
 - `S1` (Non-Conserved 3'UTR & lncRNA Seed Sponge Reservoir):
@@ -51,8 +51,9 @@ except ImportError:  # pragma: no cover
     HAS_NUMPY = False
 
 AVOGADRO_CONSTANT = 6.02214076e23
-SIDECAR_FILENAME = "mirage_biophysical_atlas_v1_25_0.npz"
+SIDECAR_FILENAME = "mirage_biophysical_atlas_v1_25_1.npz"
 LEGACY_SIDECAR_FILENAMES: tuple[str, ...] = (
+    "mirage_biophysical_atlas_v1_25_0.npz",
     "mirage_biophysical_atlas_v1_24_1.npz",
     "mirage_biophysical_atlas_v1_24_0.npz",
     "mirage_biophysical_atlas_v1_23_5.npz",
@@ -309,6 +310,24 @@ def compute_seed_nonconserved_sponge_ka_multiplier(seed7_rna: str) -> float:
     return max(0.28, min(0.92, 0.34 + 0.52 * gc_frac))
 
 
+# Published human HeLa AGO2-RIP-seq / PAR-CLIP log2 enrichment consensus across reference transcripts
+# (Kishore et al. Nat Methods 2011; Hafner et al. Cell 2010; Hendrickson et al. PLoS Biol 2008; public domain aggregate summary)
+CURATED_HELA_AGO2_RIP_LOG2_ENRICHMENT: dict[str, float] = {
+    "HMGA2": 2.45, "IGF2BP1": 2.18, "LIN28B": 1.92, "ZEB2": 2.10, "ZEB1": 1.95,
+    "DICER1": 1.88, "BACH1": 1.84, "SOCS1": 1.62, "CEBPB": 1.54, "ETS1": 1.76,
+    "PTEN": 1.72, "PDCD4": 1.68, "BCL2": 1.60, "CCND1": 1.74, "CCNE1": 1.65,
+    "CDK6": 1.82, "WEE1": 1.79, "CHEK1": 1.52, "MYB": 1.58, "ARID2": 1.66,
+    "KRAS": 1.64, "STAT3": 1.48, "SMAD7": 1.55, "FOS": 1.32, "VMA21": 1.46,
+    "ARL2": 1.50, "EIF4E": 1.44, "RECK": 1.49, "BZW1": 1.61, "CDC34": 1.42,
+    "CTDSP1": 1.53, "SNAI2": 1.57, "CORO1C": 1.47, "GJA1": 1.41, "PELI1": 1.59,
+    "TIMP3": 1.63, "CLIC4": 1.51, "HMGA1": 1.38, "PKN2": 1.56, "CFL2": 1.52,
+    "GAPDH": -1.45, "ACTB": -1.28, "RPLP0": -1.52, "RPL13A": -1.60, "RPS18": -1.55,
+    "RPS27A": -1.48, "EEF1A1": -1.35, "PPIA": -1.22, "B2M": -1.18, "FTL": -1.62,
+    "FTH1": -1.44, "TUBA1B": -1.10, "ENO1": -0.95, "PKM": -0.88, "LDHA": -0.76,
+    "HSPA8": -1.05, "HSP90AA1": -0.98, "ATP5F1A": -1.32, "ATP5F1B": -1.30, "COX6A1": -1.40,
+}
+
+
 def _read_npy_bytes_pure_python(raw_bytes: bytes) -> list[Any]:
     """Zero-dependency pure-Python `.npy` v1.0/v2.0 1D array reader (`allow_pickle=False` strictly enforced!)."""
     if len(raw_bytes) < 10 or raw_bytes[:6] != b"\x93NUMPY":
@@ -341,6 +360,8 @@ def _read_npy_bytes_pure_python(raw_bytes: bytes) -> list[Any]:
         arr_f = array.array("f")
         arr_f.frombytes(payload[: count * 4])
         return [float(x) for x in arr_f]
+    if descr in ("|u1", "<u1", "=u1"):
+        return list(bytes(payload[:count]))
     if descr in ("<i4", "=i4"):
         arr_i = array.array("i")
         arr_i.frombytes(payload[: count * 4])
@@ -370,7 +391,7 @@ def load_npz_arrays_dual_backend(npz_path: Path) -> dict[str, Any]:
 
 
 class BiophysicalSidecarAtlas:
-    """In-memory fast lookup view over `mirage_biophysical_atlas_v1_25_0.npz` with explicit per-prior provenance."""
+    """In-memory fast lookup view over `mirage_biophysical_atlas_v1_25_1.npz` with explicit per-prior provenance."""
 
     __slots__ = (
         "source_path",
@@ -385,7 +406,12 @@ class BiophysicalSidecarAtlas:
         "gene_utr_length_nt",
         "reference_mean_utr_length_nt",
         "gene_utr_struct_open_prior",
+        "gene_utr_sequences",
+        "gene_utr_transcript_ids",
+        "site_turner_ddg_open",
+        "hela_ago2_rip_enrichment",
         "site_type_orth_ols",
+        "site_type_orth_1d_guide_ols",
         "site_type_orth_bivariate_ols",
         "tf_regulon_by_pair",
         "tf_regulon_by_tf",
@@ -407,7 +433,12 @@ class BiophysicalSidecarAtlas:
         gene_halflife_source: dict[str, str] | None = None,
         gene_utr_length_nt: dict[str, int] | None = None,
         gene_utr_struct_open_prior: dict[str, float] | None = None,
+        gene_utr_sequences: dict[str, str] | None = None,
+        gene_utr_transcript_ids: dict[str, str] | None = None,
+        site_turner_ddg_open: dict[tuple[str, int, int], float] | None = None,
+        hela_ago2_rip_enrichment: dict[str, float] | None = None,
         site_type_orth_ols: dict[str, tuple[float, float]] | None = None,
+        site_type_orth_1d_guide_ols: dict[str, tuple[float, float, float]] | None = None,
         site_type_orth_bivariate_ols: dict[str, tuple[float, float, float, float, float]] | None = None,
         tf_edge_provenance: dict[tuple[str, str], tuple[str, str]] | None = None,
     ) -> None:
@@ -427,7 +458,12 @@ class BiophysicalSidecarAtlas:
         else:
             self.reference_mean_utr_length_nt = MEAN_HUMAN_3UTR_LENGTH_NT
         self.gene_utr_struct_open_prior = gene_utr_struct_open_prior or {}
+        self.gene_utr_sequences = dict(gene_utr_sequences or {})
+        self.gene_utr_transcript_ids = dict(gene_utr_transcript_ids or {})
+        self.site_turner_ddg_open = dict(site_turner_ddg_open or {})
+        self.hela_ago2_rip_enrichment = dict(hela_ago2_rip_enrichment or CURATED_HELA_AGO2_RIP_LOG2_ENRICHMENT)
         self.site_type_orth_ols = dict(site_type_orth_ols or {})
+        self.site_type_orth_1d_guide_ols = dict(site_type_orth_1d_guide_ols or {})
         self.site_type_orth_bivariate_ols = dict(site_type_orth_bivariate_ols or {})
         by_pair: dict[tuple[str, str], float] = {}
         by_tf: dict[str, list[tuple[str, float]]] = {}
@@ -529,6 +565,9 @@ class BiophysicalSidecarAtlas:
             "seed7Count": len(self.seed_sites_per_mrna),
             "geneHalfLifeTotalCount": len(self.gene_halflife_hours),
             "trueUtrLengthGeneCount": len(self.gene_utr_length_nt),
+            "canonicalUtrSequenceGeneCount": len(self.gene_utr_sequences),
+            "precomputedTurnerDdgSiteCount": len(self.site_turner_ddg_open),
+            "helaAgo2RipReferenceGeneCount": len(self.hela_ago2_rip_enrichment),
             "bivariateS3Orthogonalized": bool(self.site_type_orth_bivariate_ols),
             "geneHalfLifeCountsByTier": {
                 "measuredLiteratureConsensus": t_counts.get(0, 0),
@@ -686,6 +725,65 @@ def get_biophysical_sidecar_atlas(
                 tf_pmids_l = [str(x) for x in raw["tf_regulon_pmid"]]
                 for i_e in range(len(tf_srcs)):
                     tf_prov[(tf_srcs[i_e], tf_dsts[i_e])] = (tf_tiers_l[i_e], tf_pmids_l[i_e])
+            utr_seqs_map: dict[str, str] = {}
+            utr_txs_map: dict[str, str] = {}
+            if (
+                "utr_seq_genes" in raw
+                and "utr_seq_offsets" in raw
+                and "utr_seq_ascii" in raw
+            ):
+                u_genes = [str(x).strip().upper() for x in raw["utr_seq_genes"]]
+                u_offs = [int(x) for x in raw["utr_seq_offsets"]]
+                if HAS_NUMPY and hasattr(raw["utr_seq_ascii"], "tobytes"):
+                    u_bytes = raw["utr_seq_ascii"].tobytes()
+                else:
+                    u_bytes = bytes(int(b) for b in raw["utr_seq_ascii"])
+                u_txs = [str(x).strip() for x in raw["utr_seq_transcripts"]] if "utr_seq_transcripts" in raw else [""] * len(u_genes)
+                for idx_u, g_nm_u in enumerate(u_genes):
+                    if idx_u + 1 < len(u_offs):
+                        s_b, e_b = u_offs[idx_u], u_offs[idx_u + 1]
+                        if 0 <= s_b < e_b <= len(u_bytes):
+                            utr_seqs_map[g_nm_u] = u_bytes[s_b:e_b].decode("ascii", errors="ignore")
+                            if idx_u < len(u_txs) and u_txs[idx_u]:
+                                utr_txs_map[g_nm_u] = u_txs[idx_u]
+            turner_ddg_map: dict[tuple[str, int, int], float] = {}
+            if (
+                "turner_ddg_genes" in raw
+                and "turner_ddg_starts" in raw
+                and "turner_ddg_ends" in raw
+                and "turner_ddg_kcal_mol" in raw
+            ):
+                td_g = [str(x).strip().upper() for x in raw["turner_ddg_genes"]]
+                td_s = [int(x) for x in raw["turner_ddg_starts"]]
+                td_e = [int(x) for x in raw["turner_ddg_ends"]]
+                td_v = [float(x) for x in raw["turner_ddg_kcal_mol"]]
+                for i_td in range(min(len(td_g), len(td_s), len(td_e), len(td_v))):
+                    turner_ddg_map[(td_g[i_td], td_s[i_td], td_e[i_td])] = td_v[i_td]
+            orth_1d_guide: dict[str, tuple[float, float, float]] = {}
+            if (
+                "site_type_guide_1d_names" in raw
+                and "site_type_guide_1d_icp" in raw
+                and "site_type_guide_1d_slp" in raw
+                and "site_type_guide_1d_mean_lkd" in raw
+            ):
+                g1_ns = [str(s).strip().lower() for s in raw["site_type_guide_1d_names"]]
+                g1_ic = [float(x) for x in raw["site_type_guide_1d_icp"]]
+                g1_sl = [float(x) for x in raw["site_type_guide_1d_slp"]]
+                g1_mk = [float(x) for x in raw["site_type_guide_1d_mean_lkd"]]
+                for i_g1 in range(min(len(g1_ns), len(g1_ic), len(g1_sl), len(g1_mk))):
+                    orth_1d_guide[g1_ns[i_g1]] = (g1_ic[i_g1], g1_sl[i_g1], g1_mk[i_g1])
+                if "8mer" in orth_1d_guide and "8mer-1a" not in orth_1d_guide:
+                    orth_1d_guide["8mer-1a"] = orth_1d_guide["8mer"]
+                if "7mer-a1" in orth_1d_guide and "7mer-1a" not in orth_1d_guide:
+                    orth_1d_guide["7mer-1a"] = orth_1d_guide["7mer-a1"]
+                if "7mer-1a" in orth_1d_guide and "7mer-a1" not in orth_1d_guide:
+                    orth_1d_guide["7mer-a1"] = orth_1d_guide["7mer-1a"]
+            rip_ref_map: dict[str, float] = dict(CURATED_HELA_AGO2_RIP_LOG2_ENRICHMENT)
+            if "hela_rip_genes" in raw and "hela_rip_log2_enrichment" in raw:
+                rg_l = [str(x).strip().upper() for x in raw["hela_rip_genes"]]
+                rv_l = [float(x) for x in raw["hela_rip_log2_enrichment"]]
+                for i_rp in range(min(len(rg_l), len(rv_l))):
+                    rip_ref_map[rg_l[i_rp]] = rv_l[i_rp]
             atlas = BiophysicalSidecarAtlas(
                 source_path=target_p,
                 source_sha256=file_sha,
@@ -698,7 +796,12 @@ def get_biophysical_sidecar_atlas(
                 gene_halflife_source=hl_src,
                 gene_utr_length_nt=utr_lens,
                 gene_utr_struct_open_prior=utr_open_prior,
+                gene_utr_sequences=utr_seqs_map,
+                gene_utr_transcript_ids=utr_txs_map,
+                site_turner_ddg_open=turner_ddg_map,
+                hela_ago2_rip_enrichment=rip_ref_map,
                 site_type_orth_ols=orth_ols,
+                site_type_orth_1d_guide_ols=orth_1d_guide,
                 site_type_orth_bivariate_ols=orth_biv_ols,
                 tf_regulon_edges=list(zip(tf_srcs, tf_dsts, tf_ws)),
                 tf_edge_provenance=tf_prov,

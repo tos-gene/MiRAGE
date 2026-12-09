@@ -24,7 +24,7 @@ from typing import Any
 
 from mirage_core import MODEL_VERSION
 from mirage_core.atlas_sidecar import resolve_effective_stoichiometry_ratio
-from mirage_core.biophysics import calibrate_perturbation_log2fc, decompose_calibrated_channels
+from mirage_core.biophysics import calibrate_gene_channels
 from mirage_core.io_sqlite import open_readonly_sqlite
 from mirage_core.presets import DEFAULT_CANONICAL_PRESET_ID, resolve_preset_options
 
@@ -113,7 +113,8 @@ def _eval_counterfactual_corner_in_memory(
     tissue: str,
     preset_opts: dict[str, Any],
     tf_cascade_mode: str,
-) -> dict[str, dict[str, float]]:
+    initial_f_free_a: dict[str, float] | None = None,
+) -> tuple[dict[str, dict[str, float]], dict[str, float]]:
     """Solve one vertex of the `2^3` counterfactual equilibrium cube completely in memory on a single SQLite connection (`R-14`: 0 tempdirs, 0 disk writes)."""
     from mirage_core import engine_core as A
 
@@ -174,6 +175,7 @@ def _eval_counterfactual_corner_in_memory(
         conn,
         mirna_weights=cal_mirna_weights,
         is_baseline_state=True,
+        initial_f_free_by_guide=initial_f_free_a,
         **common_kw,
     )
     _, corr_r, data_a_map, _ = A.compute_correction_and_data_a(sim_a["expression_rows"])
@@ -272,24 +274,19 @@ def _eval_counterfactual_corner_in_memory(
             continue
         raw_lfc = float(r["log2_fold_change"]) if isinstance(r.get("log2_fold_change"), (int, float)) else 0.0
         sa_v = max(1e-6, min(1.0, surv_a_map.get(gs, 1.0)))
-        hr_lfc = -math.log2(sa_v)
         is_dir = gs in direct_genes
         pert_ch = float(r.get("perturbed_mirna_log2fc") or 0.0)
         disp_ch = float(r.get("endogenous_displacement_log2fc") or 0.0)
         tf_ch = float(r.get("tf_cascade_log2fc") or 0.0)
-        y_cal = calibrate_perturbation_log2fc(
+        y_cal, _hr_lfc, cal_chs = calibrate_gene_channels(
             raw_lfc,
             is_direct_target=is_dir,
             baseline_occupancy=float(r.get("baseline_saturation_pct") or 0.0) / 100.0,
+            baseline_survival_a=sa_v,
+            correction_r_fallback=float(r.get("correction_R") or 1.0),
             calibration_mode=amp_cal_mode,
             perturbed_mirna_log2fc=pert_ch,
             endogenous_displacement_log2fc=disp_ch,
-            tf_cascade_log2fc=tf_ch,
-            max_post_transcriptional_headroom_log2fc=hr_lfc,
-        )
-        cal_chs = decompose_calibrated_channels(
-            calibrated_total_log2fc=y_cal,
-            perturbed_mirna_log2fc=pert_ch,
             sibling_family_log2fc=float(r.get("sibling_family_log2fc") or 0.0),
             other_mirnas_log2fc=float(r.get("other_mirnas_log2fc") or 0.0),
             nonlinear_interaction_log2fc=float(r.get("nonlinear_interaction_log2fc") or 0.0),
@@ -302,7 +299,7 @@ def _eval_counterfactual_corner_in_memory(
             + float(cal_chs["calibrated_nonlinear_interaction_log2fc"])
         )
         out[gs] = {"total": y_cal, "direct": d_ch, "competition": c_ch, "tpm": tpm_a}
-    return out
+    return out, ff_a
 
 
 def compare_cell_states(
@@ -389,6 +386,7 @@ def compare_cell_states(
     max_mrna_p = int(p_opts.get("maxMrnaMolecules", 250_000))
     loading_mode_p = str(p_opts.get("ago2LoadingMode") or "calibrated")
     cube_cache: dict[tuple[bool, bool, bool], dict[str, dict[str, float]]] = {}
+    cube_ff_cache: dict[tuple[bool, bool, bool], dict[str, float]] = {}
     corners: dict[int, dict[str, dict[str, float]]] = {}
 
     with contextlib.closing(open_readonly_sqlite(db_p)) as conn:
@@ -409,7 +407,14 @@ def compare_cell_states(
             b_r = bool(mask & 4) and not same_r
             ck = (b_m, b_t, b_r)
             if ck not in cube_cache:
-                cube_cache[ck] = _eval_counterfactual_corner_in_memory(
+                # Homotopy warm-start along adjacent cube edges (`P2-4`)
+                warm_ff_ck = (
+                    cube_ff_cache.get((b_m, b_t, False))
+                    or cube_ff_cache.get((b_m, False, b_r))
+                    or cube_ff_cache.get((False, b_t, b_r))
+                    or cube_ff_cache.get((False, False, False))
+                )
+                c_out, c_ff = _eval_counterfactual_corner_in_memory(
                     conn,
                     db_p,
                     profile_id=(pid_b if b_t else pid_a),
@@ -423,7 +428,11 @@ def compare_cell_states(
                     tissue=(eff_tis_b if b_t else eff_tis_a),
                     preset_opts=p_opts,
                     tf_cascade_mode=tf_cascade_mode,
+                    initial_f_free_a=warm_ff_ck,
                 )
+                cube_cache[ck] = c_out
+                if c_ff:
+                    cube_ff_cache[ck] = c_ff
             corners[mask] = cube_cache[ck]
 
     # Exact 3-player Shapley weights: `|S|!(2 - |S|)! / 6`: `|S|=0 -> 1/3`, `|S|=1 -> 1/6`, `|S|=2 -> 1/3`

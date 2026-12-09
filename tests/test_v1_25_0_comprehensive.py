@@ -150,7 +150,7 @@ class TestV1250Comprehensive(unittest.TestCase):
                 sn1 = backend.build_sdist(str(sdir1))
                 sn2 = backend.build_sdist(str(sdir2))
             self.assertEqual(wn1, wn2)
-            self.assertIn("1.25.0", wn1)
+            self.assertIn("1.25.1", wn1)
             sha_w1 = hashlib.sha256((wdir1 / wn1).read_bytes()).hexdigest()
             sha_w2 = hashlib.sha256((wdir2 / wn2).read_bytes()).hexdigest()
             self.assertEqual(sha_w1, sha_w2, "Wheel builds under SOURCE_DATE_EPOCH must be bit-for-bit identical")
@@ -207,8 +207,8 @@ class TestV1250Comprehensive(unittest.TestCase):
                     f"site.addsitedir({str(site_pkg)!r})\n"
                     "from server import analysis, app\n"
                     "from mirage_core import MirageEngine, MODEL_VERSION\n"
-                    "assert MODEL_VERSION == '1.25.0'\n"
-                    "assert analysis.MODEL_VERSION == '1.25.0'\n"
+                    "assert MODEL_VERSION == '1.25.1'\n"
+                    "assert analysis.MODEL_VERSION == '1.25.1'\n"
                     "assert 'site-packages' not in str(app.DEFAULT_RESULTS_DIR)\n"
                     f"with MirageEngine({str(demo_db)!r}, results_root={str(work_cwd / 'res')!r}) as eng:\n"
                     "    out = eng.predict_perturbation(\n"
@@ -267,17 +267,19 @@ class TestV1250Comprehensive(unittest.TestCase):
         )
         from mirage_core.presets import DEFAULT_CANONICAL_PRESET_ID, PRESET_REGISTRY
 
-        self.assertEqual(SIDECAR_FILENAME, "mirage_biophysical_atlas_v1_25_0.npz")
-        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_0")
+        self.assertEqual(SIDECAR_FILENAME, "mirage_biophysical_atlas_v1_25_1.npz")
+        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_1")
+        self.assertEqual(PRESET_REGISTRY["paper_benchmark_v1_25_1"]["stericExclusionGapNt"], 7)
         self.assertEqual(PRESET_REGISTRY["paper_benchmark_v1_25_0"]["stericExclusionGapNt"], 7)
+        self.assertIn("paper_benchmark_v1_25_1_lineage_stoich", PRESET_REGISTRY)
         self.assertIn("paper_benchmark_v1_25_0_lineage_stoich", PRESET_REGISTRY)
 
         sc_dir = REPO_ROOT / "data" / "sidecars"
         npz_files = [p.name for p in sc_dir.glob("*.npz")]
-        self.assertEqual(npz_files, ["mirage_biophysical_atlas_v1_25_0.npz"])
+        self.assertEqual(npz_files, ["mirage_biophysical_atlas_v1_25_1.npz"])
         self.assertLess((sc_dir / SIDECAR_FILENAME).stat().st_size, 250_000)
 
-        prov = json.loads((sc_dir / "mirage_biophysical_atlas_v1_25_0.manifest.json").read_text(encoding="utf-8"))
+        prov = json.loads((sc_dir / "mirage_biophysical_atlas_v1_25_1.manifest.json").read_text(encoding="utf-8"))
         s3_fit = prov["siteTypeBivariateKdAndUtrOrthogonalization"]
         self.assertEqual(s3_fit["perturbationRnaSeqLabelsUsed"], 0)
         self.assertLess(abs(float(s3_fit["pooledSpearmanEfficacyVsLnUtr"])), 0.02)
@@ -285,9 +287,16 @@ class TestV1250Comprehensive(unittest.TestCase):
 
         atlas = get_biophysical_sidecar_atlas()
         self.assertGreaterEqual(int(atlas.gene_utr_length_nt.get("HERC4", 0)), 2500)
+        e_short_250 = compute_orthogonal_post_binding_efficacy(
+            -0.45, "8mer", predicted_ln_kd=-4.5, utr_length_nt=300.0, s3_mode="bivariate_utr_flat_v1_25_0"
+        )
+        e_long_250 = compute_orthogonal_post_binding_efficacy(
+            -0.45, "8mer", predicted_ln_kd=-4.5, utr_length_nt=6000.0, s3_mode="bivariate_utr_flat_v1_25_0"
+        )
+        self.assertGreater(e_long_250, e_short_250)
         e_short = compute_orthogonal_post_binding_efficacy(-0.45, "8mer", predicted_ln_kd=-4.5, utr_length_nt=300.0)
         e_long = compute_orthogonal_post_binding_efficacy(-0.45, "8mer", predicted_ln_kd=-4.5, utr_length_nt=6000.0)
-        self.assertGreater(e_long, e_short)
+        self.assertGreater(e_short, e_long)
 
         # Zero-parameter physical L8 (`80S termination shadow 1..21 nt` x `Turner stem-opening Boltzmann factor at 310.15 K`)
         a_core = compute_local_accessibility_multiplier(4, mode="ribosome_and_structure_shielded")
@@ -501,7 +510,7 @@ class TestV1250Comprehensive(unittest.TestCase):
                 rc_doc = cli_main(["doctor", "--db", str(db), "--json"])
             self.assertEqual(rc_doc, 0)
             doc_json = json.loads(buf_doc.getvalue())
-            self.assertEqual(doc_json["modelVersion"], "1.25.0")
+            self.assertEqual(doc_json["modelVersion"], "1.25.1")
 
             buf_demo = io.StringIO()
             with contextlib.redirect_stdout(buf_demo):

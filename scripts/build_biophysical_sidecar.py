@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""Build the immutable-DB biophysical & regulatory sidecar `.npz` (`mirage_biophysical_atlas_v1_25_0.npz`).
+"""Build the immutable-DB biophysical & regulatory sidecar `.npz` (`mirage_biophysical_atlas_v1_25_1.npz`).
 
 Reads `data/reference.sqlite` strictly in read-only mode (`?mode=ro`, `PRAGMA query_only = ON`) without modifying
 a single byte of the SQLite database, and compiles:
   1. `S1`: Row-stochastic 7mer seed cytoplasmic 3'UTR Markov sponge density & non-conserved affinity multipliers.
-  2. `S3` (`G-08` & `G-09`): Zero-leakage unsupervised bivariate OLS orthogonalization
-     (`context_score ~ 1 + predicted_ln_kd + ln(L_UTR_true)`) across all 225,953 guide-specific sites in
-     `target_guide_binding_site` using true spliced canonical RefSeq 3'UTR lengths from `hg38_refFlat.txt.gz`
-     (zero perturbation RNA-seq labels used!), alongside marginal 1D `(intercept, slope)` parameters.
-  3. `S4`: Provenance-tiered human mRNA basal half-lives (`t_{1/2,g}`, SD, tier, source) + true 3'UTR lengths,
-     strictly free of MRE-count double-counting and circular `context_score` open-prior triple-counting (`G-10`).
+  2. `S3` (`P1-1`): Zero-leakage unsupervised within-site-type `ln K_D` 1D OLS + physical 3'UTR distance-decay
+     parameters alongside bivariate local-context OLS across all 225,953 guide-specific sites (`0` RNA-seq labels).
+  3. `S4`: Provenance-tiered human mRNA basal half-lives (`t_{1/2,g}`, SD, tier, source) + true RefSeq spliced 3'UTR lengths.
   4. `S5`: PMID/tier-annotated curated signed human TF -> Target direct regulatory network.
+  5. `L8` & `EXT-03` (`P0-3`, `P1-2`, `P1-6`): Public-domain Ensembl GRCh38 canonical human 3'UTR sequences,
+     precomputed Turner (2004) 310.15 K McCaskill local stem-opening `DeltaDeltaG_open` (`kcal/mol`), and public HeLa AGO2-RIP reference.
 
 Outputs zero-pickle (`allow_pickle=False`) compressed NumPy arrays + SHA-256 provenance manifest under `data/sidecars/`
 and optionally mirrors the packaged resource copy under `mirage_core/_resources/sidecars/` for self-contained wheel builds.
@@ -22,6 +21,7 @@ import gzip
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import shutil
 import sqlite3
@@ -34,6 +34,7 @@ if str(REPO_ROOT) not in sys.path:
 import numpy as np  # noqa: E402
 
 from mirage_core.atlas_sidecar import (  # noqa: E402
+    CURATED_HELA_AGO2_RIP_LOG2_ENRICHMENT,
     CURATED_HUMAN_MRNA_HALFLIFE_HOURS,
     CURATED_SIGNED_TF_REGULON_EDGES,
     SIDECAR_FILENAME,
@@ -42,7 +43,12 @@ from mirage_core.atlas_sidecar import (  # noqa: E402
     get_utr_dinucleotide_markov_model,
     resolve_tf_edge_provenance,
 )
-from mirage_core.biophysics import _spearman_corr_1d  # noqa: E402
+from mirage_core.biophysics import (  # noqa: E402
+    S3_PHYSICAL_UTR_DECAY_EXPONENT,
+    S3_PHYSICAL_UTR_REFERENCE_NT,
+    _spearman_corr_1d,
+    compute_turner2004_mccaskill_ddg_open,
+)
 from server import analysis as A  # noqa: E402
 
 
@@ -55,11 +61,23 @@ def _sha256_file(path: Path) -> str:
 
 
 def _default_refflat_candidates() -> list[Path]:
-    return [
-        REPO_ROOT / "data" / "downloads" / "hg38_refFlat.txt.gz",
-        REPO_ROOT.parent / "data" / "downloads" / "hg38_refFlat.txt.gz",
-        Path("/private/tmp/MiRAGE-v1234-review.XcVTgzgm/inputs/hg38_refFlat.txt.gz"),
-    ]
+    cands: list[Path] = []
+    env_rf = os.environ.get("MIRAGE_HG38_REFFLAT", "").strip()
+    if env_rf:
+        cands.append(Path(env_rf).expanduser())
+    cands.append(REPO_ROOT / "data" / "downloads" / "hg38_refFlat.txt.gz")
+    cands.append(REPO_ROOT.parent / "data" / "downloads" / "hg38_refFlat.txt.gz")
+    return cands
+
+
+def _default_ensembl_3utr_candidates() -> list[Path]:
+    cands: list[Path] = []
+    env_utr = os.environ.get("MIRAGE_ENSEMBL_3UTR_JSON", "").strip()
+    if env_utr:
+        cands.append(Path(env_utr).expanduser())
+    cands.append(REPO_ROOT / "data" / "downloads" / "ensembl_canonical_3utrs_grch38.json")
+    cands.append(REPO_ROOT.parent / "data" / "downloads" / "ensembl_canonical_3utrs_grch38.json")
+    return cands
 
 
 def _load_refflat_true_3utr_lengths(refflat_path: Path | None) -> tuple[dict[str, int], str | None, Path | None]:
@@ -153,6 +171,9 @@ def build_sidecar(
             gene_set.add(str(g_sym).upper())
         for (g_sym,) in conn.execute("SELECT DISTINCT gene_symbol FROM target_prediction"):
             gene_set.add(str(g_sym).upper())
+        phys_sites_all = conn.execute(
+            "SELECT DISTINCT gene_symbol, transcript_id, utr_start, utr_end FROM target_physical_site WHERE utr_start > 0 AND utr_end >= utr_start"
+        ).fetchall()
     finally:
         conn.close()
 
@@ -200,8 +221,12 @@ def build_sidecar(
     biv_b2: list[float] = []
     biv_mean_lkd: list[float] = []
     biv_mean_lnutr: list[float] = []
+    guide_1d_icp: list[float] = []
+    guide_1d_slp: list[float] = []
+    guide_1d_mean_lkd: list[float] = []
     biv_diagnostics: dict[str, dict[str, object]] = {}
     pooled_effs: list[float] = []
+    pooled_v1251_effs: list[float] = []
     pooled_lnutrs: list[float] = []
     pooled_lnkds: list[float] = []
 
@@ -217,19 +242,29 @@ def build_sidecar(
             beta2, *_ = np.linalg.lstsq(X2, y_cs, rcond=None)
             r2_2d = 1.0 - float(np.sum((y_cs - X2 @ beta2) ** 2)) / max(1e-18, ss_tot)
             b0_v, b1_v, b2_v = float(beta2[0]), float(beta2[1]), float(beta2[2])
+            g1_icp_v, g1_slp_v = float(beta1[0]), float(beta1[1])
         else:
             b0_v, b1_v, b2_v = float(y_cs.mean()), 0.0, 0.0
+            g1_icp_v, g1_slp_v = float(y_cs.mean()), 0.0
             r2_1d = r2_2d = 0.0
         biv_b0.append(b0_v)
         biv_b1.append(b1_v)
         biv_b2.append(b2_v)
         biv_mean_lkd.append(float(x_kd.mean()))
         biv_mean_lnutr.append(float(x_lu.mean()))
+        guide_1d_icp.append(g1_icp_v)
+        guide_1d_slp.append(g1_slp_v)
+        guide_1d_mean_lkd.append(float(x_kd.mean()))
         exp_cs = b0_v + b1_v * x_kd + b2_v * x_lu
         eff_arr = np.clip(0.55 + 0.95 * np.clip(exp_cs - y_cs, -0.22, 0.45), 0.24, 1.35)
+        exp_cs_1d = g1_icp_v + g1_slp_v * x_kd
+        phi_1d = np.clip(0.55 + 0.95 * np.clip(exp_cs_1d - y_cs, -0.22, 0.45), 0.24, 1.35)
+        psi_dist = np.clip((S3_PHYSICAL_UTR_REFERENCE_NT / np.maximum(200.0, np.exp(x_lu))) ** S3_PHYSICAL_UTR_DECAY_EXPONENT, 0.85, 1.15)
+        eff_v1251_arr = np.clip(phi_1d * psi_dist, 0.18, 1.35)
         sp_lu = _spearman_corr_1d(eff_arr.tolist(), x_lu.tolist())
         sp_kd = _spearman_corr_1d(eff_arr.tolist(), x_kd.tolist())
         pooled_effs.extend(eff_arr.tolist())
+        pooled_v1251_effs.extend(eff_v1251_arr.tolist())
         pooled_lnutrs.extend(x_lu.tolist())
         pooled_lnkds.extend(x_kd.tolist())
         biv_diagnostics[sk] = {
@@ -294,7 +329,71 @@ def build_sidecar(
         tf_tiers.append(t_lbl)
         tf_pmids.append(pmid_s)
 
+    # 5) Public-domain Ensembl GRCh38 canonical human 3'UTR sequences & precomputed Turner (2004) McCaskill DeltaDeltaG_open (`P0-3`, `P1-2`)
+    utr_json_cand = next((p for p in _default_ensembl_3utr_candidates() if p.is_file()), None)
+    utr_seq_genes: list[str] = []
+    utr_seq_txs: list[str] = []
+    utr_seq_offsets: list[int] = [0]
+    utr_seq_chunks: list[bytes] = []
+    utr_by_gene_tx: dict[str, tuple[str, str]] = {}
+    if utr_json_cand is not None:
+        raw_utrs = json.loads(utr_json_cand.read_text(encoding="utf-8"))
+        # Cap per-transcript slice so compressed sidecar remains compact (< 250 KB total) while covering primary MREs & APA primers
+        max_end_for_tx: dict[str, int] = {}
+        for g_ps, tx_ps, _us_ps, ue_ps in phys_sites_all:
+            gu_ps = str(g_ps).upper()
+            rec_u = raw_utrs.get(gu_ps)
+            if isinstance(rec_u, dict) and str(tx_ps).split(".", 1)[0] == str(rec_u.get("ensemblTranscriptId", "")):
+                if int(ue_ps) <= 1800:
+                    max_end_for_tx[gu_ps] = max(max_end_for_tx.get(gu_ps, 0), int(ue_ps))
+        for g_k in sorted(raw_utrs):
+            rec_u = raw_utrs[g_k]
+            if not isinstance(rec_u, dict):
+                continue
+            seq_d = "".join(ch for ch in str(rec_u.get("utr3SequenceDna") or "").upper() if ch in "ACGT")
+            if len(seq_d) < 40:
+                continue
+            tx_base_u = str(rec_u.get("ensemblTranscriptId") or "")
+            keep_l = min(len(seq_d), max(950, min(1950, max_end_for_tx.get(g_k, 800) + 140)))
+            seq_slice = seq_d[:keep_l]
+            b_sl = seq_slice.encode("ascii")
+            utr_seq_genes.append(g_k)
+            utr_seq_txs.append(tx_base_u)
+            utr_seq_chunks.append(b_sl)
+            utr_seq_offsets.append(utr_seq_offsets[-1] + len(b_sl))
+            utr_by_gene_tx[g_k] = (tx_base_u, seq_slice)
+
+    utr_ascii_arr = np.frombuffer(b"".join(utr_seq_chunks), dtype=np.uint8)
+    turner_ddg_genes: list[str] = []
+    turner_ddg_starts: list[int] = []
+    turner_ddg_ends: list[int] = []
+    turner_ddg_vals: list[float] = []
+    seen_ddg_keys: set[tuple[str, int, int]] = set()
+    for g_ps, tx_ps, us_ps, ue_ps in sorted(phys_sites_all):
+        gu_ps = str(g_ps).upper()
+        if gu_ps not in utr_by_gene_tx:
+            continue
+        tx_b_u, seq_d_u = utr_by_gene_tx[gu_ps]
+        if tx_b_u and str(tx_ps).split(".", 1)[0] != tx_b_u:
+            continue
+        us_i, ue_i = int(us_ps), int(ue_ps)
+        if us_i >= 1 and ue_i <= len(seq_d_u) and (gu_ps, us_i, ue_i) not in seen_ddg_keys:
+            seen_ddg_keys.add((gu_ps, us_i, ue_i))
+            seq_rna_u = seq_d_u.replace("T", "U")
+            w_lo = max(0, (us_i - 1) - 30)
+            w_hi = min(len(seq_rna_u), ue_i + 30)
+            ddg_v = compute_turner2004_mccaskill_ddg_open(seq_rna_u[w_lo:w_hi], (us_i - 1) - w_lo, ue_i - w_lo)
+            turner_ddg_genes.append(gu_ps)
+            turner_ddg_starts.append(us_i)
+            turner_ddg_ends.append(ue_i)
+            turner_ddg_vals.append(round(max(-40.0, min(20.0, float(ddg_v))), 4))
+
+    rip_genes_sorted = sorted(CURATED_HELA_AGO2_RIP_LOG2_ENRICHMENT)
+    rip_vals_sorted = [float(CURATED_HELA_AGO2_RIP_LOG2_ENRICHMENT[g]) for g in rip_genes_sorted]
+
     out_dir.mkdir(parents=True, exist_ok=True)
+    for stale_f in out_dir.glob("mirage_biophysical_atlas_v1_25_0.*"):
+        stale_f.unlink(missing_ok=True)
     npz_path = out_dir / SIDECAR_FILENAME
     np.savez_compressed(
         npz_path,
@@ -306,6 +405,10 @@ def build_sidecar(
         site_type_orth_intercept=np.asarray(st_intercepts, dtype=np.float64),
         site_type_orth_mean_cs=np.asarray(st_mean_cs, dtype=np.float64),
         site_type_orth_mean_lkd=np.asarray(st_mean_lkd, dtype=np.float64),
+        site_type_guide_1d_names=np.asarray(biv_names, dtype="<U16"),
+        site_type_guide_1d_icp=np.asarray(guide_1d_icp, dtype=np.float64),
+        site_type_guide_1d_slp=np.asarray(guide_1d_slp, dtype=np.float64),
+        site_type_guide_1d_mean_lkd=np.asarray(guide_1d_mean_lkd, dtype=np.float64),
         site_type_orth_biv_names=np.asarray(biv_names, dtype="<U16"),
         site_type_orth_biv_b0=np.asarray(biv_b0, dtype=np.float64),
         site_type_orth_biv_b1_lnkd=np.asarray(biv_b1, dtype=np.float64),
@@ -318,6 +421,16 @@ def build_sidecar(
         gene_halflife_tier=np.asarray(hl_tiers, dtype=np.int32),
         gene_halflife_source=np.asarray(hl_sources, dtype="<U44"),
         gene_utr_length_nt=np.asarray(gene_utr_lens, dtype=np.int32),
+        utr_seq_genes=np.asarray(utr_seq_genes, dtype="<U24"),
+        utr_seq_transcripts=np.asarray(utr_seq_txs, dtype="<U20"),
+        utr_seq_offsets=np.asarray(utr_seq_offsets, dtype=np.int32),
+        utr_seq_ascii=utr_ascii_arr,
+        turner_ddg_genes=np.asarray(turner_ddg_genes, dtype="<U24"),
+        turner_ddg_starts=np.asarray(turner_ddg_starts, dtype=np.int32),
+        turner_ddg_ends=np.asarray(turner_ddg_ends, dtype=np.int32),
+        turner_ddg_kcal_mol=np.asarray(turner_ddg_vals, dtype=np.float32),
+        hela_rip_genes=np.asarray(rip_genes_sorted, dtype="<U24"),
+        hela_rip_log2_enrichment=np.asarray(rip_vals_sorted, dtype=np.float32),
         tf_regulon_src=np.asarray([k[0] for k, _ in sorted_edges], dtype="<U24"),
         tf_regulon_dst=np.asarray([k[1] for k, _ in sorted_edges], dtype="<U32"),
         tf_regulon_signed_weight=np.asarray([v for _, v in sorted_edges], dtype=np.float32),
@@ -356,6 +469,15 @@ def build_sidecar(
             }
             for i in range(len(st_names))
         },
+        "siteTypeKdOrthogonalWithPhysicalUtrDecayV1251": {
+            "referenceUtrLengthNt": S3_PHYSICAL_UTR_REFERENCE_NT,
+            "physicalUtrDecayExponent": S3_PHYSICAL_UTR_DECAY_EXPONENT,
+            "pooledGuideSiteCount": len(pooled_v1251_effs),
+            "pooledSpearmanEfficacyVsLnKd": round(_spearman_corr_1d(pooled_v1251_effs, pooled_lnkds), 6) if pooled_v1251_effs else 0.0,
+            "pooledSpearmanEfficacyVsLnUtr": round(_spearman_corr_1d(pooled_v1251_effs, pooled_lnutrs), 6) if pooled_v1251_effs else 0.0,
+            "pooledMeanEfficacy": round(float(np.mean(pooled_v1251_effs)), 6) if pooled_v1251_effs else 0.55,
+            "perturbationRnaSeqLabelsUsed": 0,
+        },
         "siteTypeBivariateKdAndUtrOrthogonalization": {
             "perSiteType": biv_diagnostics,
             "pooledGuideSiteCount": len(pooled_effs),
@@ -370,6 +492,9 @@ def build_sidecar(
             "geneHalfLifeMeasuredLiteratureCount": tier_counts[0],
             "geneHalfLifeFunctionalClassPriorCount": tier_counts[1],
             "geneHalfLifeMedianFallbackCount": tier_counts[2],
+            "canonicalEnsembl3UtrSequenceCount": len(utr_seq_genes),
+            "precomputedTurnerMcCaskillSiteCount": len(turner_ddg_vals),
+            "helaAgo2RipReferenceGeneCount": len(rip_genes_sorted),
             "curatedSignedTfEdgeCount": len(sorted_edges),
             "curatedDistinctTfCount": len({k[0] for k, _ in sorted_edges}),
         },

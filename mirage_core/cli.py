@@ -34,7 +34,7 @@ def _format_quick_benchmark_scorecard(rep_obj: dict[str, Any]) -> str:
         )
     lines.append(" [Phenomenon 2: Indirect AGO2-Hijacking Derepression & 5'-isomiR Seed Rewiring]")
     for pid, label in (
-        ("showcase_ago2_hijacking_derepression", "Zero-Site HMGA2 AGO2-Hijack Derepression"),
+        ("showcase_indirect_derepression", "Zero-Site HMGA2 AGO2-Hijack Derepression"),
         ("showcase_5p_isomir_rewiring", "Precursor-Conserving 5'-isomiR Switch"),
     ):
         p = p_by_id.get(pid)
@@ -42,8 +42,8 @@ def _format_quick_benchmark_scorecard(rep_obj: dict[str, Any]) -> str:
             lines.append(f"   [{'PASS' if p['passed'] else 'FAIL'}] {label} ({p['elapsedMs']:.0f} ms): {p['metrics']}")
     lines.append(" [Phenomenon 3: Closed Causal Loop (FWL Reverse -> CVaR Dose -> 0-Collision Arm-4 Rescue)]")
     for pid, label in (
-        ("showcase_collinear_shadow_rejection", "FWL Reverse Deconvolution & Shadow Rejection"),
-        ("showcase_dose_sweet_spot_window", "Emergent CVaR Specificity Sweet-Spot Window"),
+        ("showcase_reverse_driver_vs_shadow", "FWL Reverse Deconvolution & Shadow Rejection"),
+        ("showcase_saturation_and_apa_flip", "Emergent CVaR Specificity Sweet-Spot Window"),
         ("biophysical_stage1_invariants_and_arm4_orthogonality", "1D Boltzmann Steric/TNRC6 & 0-Collision Arm-4"),
     ):
         p = p_by_id.get(pid)
@@ -194,6 +194,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_des_ext.add_argument("--db", type=Path, default=None)
     p_des_ext.add_argument("--mirna", default="hsa-miR-155-5p", help="Perturbed human miRNA ID")
+    p_des_ext.add_argument("--gene", "--target-gene", dest="target_gene", default=None, help="Optional primary direct target gene symbol (e.g. SOCS1)")
     p_des_ext.add_argument("--cell-line", default="HeLa", help="Cell system (HeLa, HEK293T, HepG2, HCT116)")
     p_des_ext.add_argument("--mirna-csv", type=Path, default=None, help="Optional baseline miRNA CSV/TSV")
     p_des_ext.add_argument("--baseline-rna", type=Path, default=None, help="Optional baseline RNA TPM CSV/TSV")
@@ -275,21 +276,28 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "doctor":
         import math
         import time
-        from mirage_core import engine_core as _A
-        from mirage_core.atlas_sidecar import SIDECAR_FILENAME, get_biophysical_sidecar_atlas
+        from mirage_core.atlas_sidecar import HAS_NUMPY as _HAS_NP_SC, SIDECAR_FILENAME, get_biophysical_sidecar_atlas
         from mirage_core.biophysics import eval_cooperative_transfer_matrix
+        from mirage_core.io_sqlite import compute_clean_sqlite_file_sha256, lookup_persistent_refdb_hash_by_file_sha256
 
         t0_d = time.perf_counter()
         db_p = args.db or _default_db_path()
         atlas = get_biophysical_sidecar_atlas()
-        has_np = bool(_A.HAS_NUMPY)
+        has_np = bool(_HAS_NP_SC)
         # Verify 1D Boltzmann transfer-matrix invariant
         ln_z_tm, marg_tm, _ = eval_cooperative_transfer_matrix(
             [(10, 17), (32, 39)], [1.2, 0.8], steric_gap_nt=7, close_site_mode="boltzmann_cooperative_13nt"
         )
         z_tm = math.exp(ln_z_tm)
         tm_ok = z_tm > 3.2 and len(marg_tm) == 2 and all(0.0 < x < 1.0 for x in marg_tm)
-        db_hash = _A.compute_reference_db_content_hash(db_p) if db_p.is_file() else None
+        db_hash: str | None = None
+        if db_p.is_file():
+            raw_db_sha = compute_clean_sqlite_file_sha256(str(db_p))
+            db_hash = lookup_persistent_refdb_hash_by_file_sha256(raw_db_sha)
+            if db_hash is None:
+                from mirage_core import engine_core as _A
+
+                db_hash = _A.compute_reference_db_content_hash(db_p)
         manifest_ok = bool(getattr(atlas, "manifest_verified", True))
         doc_obj = {
             "status": "healthy" if (manifest_ok and tm_ok) else "degraded",
@@ -297,7 +305,7 @@ def main(argv: list[str] | None = None) -> int:
             "hasNumpy": has_np,
             "sidecarFilename": SIDECAR_FILENAME,
             "sidecarManifestVerified": manifest_ok,
-            "sidecarSha256": getattr(atlas, "npz_sha256", getattr(atlas, "sidecar_sha256", None)),
+            "sidecarSha256": getattr(atlas, "source_sha256", getattr(atlas, "npz_sha256", getattr(atlas, "sidecar_sha256", None))),
             "dbPath": str(db_p),
             "dbExists": db_p.is_file(),
             "referenceDbContentHash": db_hash,
@@ -555,6 +563,7 @@ def main(argv: list[str] | None = None) -> int:
         kit = build_ext03_wetlab_execution_kit(
             db_path=db_p,
             perturbed_mirna=args.mirna,
+            target_gene=args.target_gene,
             cell_line=args.cell_line,
             mirna_profile=args.mirna_csv.read_text(encoding="utf-8") if args.mirna_csv else None,
             baseline_rna=args.baseline_rna.read_text(encoding="utf-8") if args.baseline_rna else None,
@@ -629,37 +638,76 @@ def main(argv: list[str] | None = None) -> int:
         pillars: list[dict[str, Any]] = []
         has_db_mrna_profiles = False
         sample_mir_a: dict[str, float] = {}
+        sample_mir_b: dict[str, float] = {}
+        p_mir = ""
         if db_p.is_file():
             with contextlib.closing(sqlite3.connect(f"file:{db_p}?mode=ro", uri=True)) as _c_chk:
                 _row_cnt = _c_chk.execute("SELECT COUNT(*) FROM mrna_expression").fetchone()
                 has_db_mrna_profiles = bool(_row_cnt and int(_row_cnt[0]) > 0)
-                _m_rows = _c_chk.execute("SELECT canonical_name FROM mirna_catalog WHERE canonical_name GLOB 'hsa-*' LIMIT 6").fetchall()
-                sample_mir_a = {str(r[0]): float(1000 - 120 * idx) for idx, r in enumerate(_m_rows)}
+                _pref = ("hsa-miR-155-5p", "hsa-let-7a-5p", "hsa-let-7b-5p", "hsa-miR-21-5p", "hsa-miR-92a-3p", "hsa-miR-16-5p")
+                _ph = ",".join("?" for _ in _pref)
+                _found = {
+                    str(r[0])
+                    for r in _c_chk.execute(f"SELECT canonical_name FROM mirna_catalog WHERE canonical_name IN ({_ph})", _pref).fetchall()
+                }
+                if "hsa-miR-155-5p" in _found and "hsa-let-7a-5p" in _found:
+                    p_mir = "hsa-miR-155-5p"
+                    sample_mir_a = {k: v for k, v in (("hsa-let-7a-5p", 42000.0), ("hsa-let-7b-5p", 14000.0), ("hsa-miR-21-5p", 26000.0), ("hsa-miR-16-5p", 8000.0), ("hsa-miR-155-5p", 40.0)) if k in _found}
+                    sample_mir_b = {k: v for k, v in (("hsa-miR-92a-3p", 38000.0), ("hsa-miR-16-5p", 22000.0), ("hsa-miR-21-5p", 12000.0), ("hsa-let-7a-5p", 1800.0), ("hsa-miR-155-5p", 40.0)) if k in _found}
+                else:
+                    _m_rows = _c_chk.execute(
+                        """
+                        SELECT DISTINCT fm.canonical_name
+                        FROM targetscan_family_member fm
+                        JOIN target_prediction tp ON tp.targetscan_family = fm.targetscan_family
+                        ORDER BY fm.canonical_name ASC
+                        LIMIT 6
+                        """
+                    ).fetchall()
+                    if not _m_rows:
+                        _m_rows = _c_chk.execute("SELECT canonical_name FROM mirna_catalog LIMIT 6").fetchall()
+                    sample_mir_a = {str(r[0]): float(25000 - 3500 * idx) for idx, r in enumerate(_m_rows)}
+                    sample_mir_b = {k: (v * 0.12 if idx == 0 else v * 2.8) for idx, (k, v) in enumerate(sample_mir_a.items())}
+                    p_mir = next(iter(sample_mir_a), "")
 
-        # Pillar 0 (6th Pillar `G-24`): Exact 2^3=8 Shapley Cell-Context Paradox Rewiring in memory
+        # Pillar 0 (6th Pillar `G-24`, `P0-4`): Exact 2^3=8 Shapley Cell-Context Paradox Rewiring in memory
         t_ctx = time.perf_counter()
-        if sample_mir_a:
-            p_mir = next(iter(sample_mir_a))
-            mir_b_map = {k: (v * 0.25 if idx == 0 else v * 2.2) for idx, (k, v) in enumerate(sample_mir_a.items())}
+        if sample_mir_a and p_mir:
             sh_res = compare_cell_states(
                 db_p,
-                state_a_name="Low_Sponge_State",
-                state_b_name="High_Sponge_State",
-                rna_state_a={"HMGA2": 40.0, "SOCS1": 120.0, "DEMO_GENE_01": 120.0, "GAPDH": 999720.0},
-                rna_state_b={"HMGA2": 1800.0, "SOCS1": 120.0, "DEMO_GENE_01": 1500.0, "GAPDH": 996580.0},
+                state_a_name="Low_Sponge_High_AGO2",
+                state_b_name="High_Sponge_Low_AGO2",
+                rna_state_a={
+                    "AGO2": 180.0, "AGO1": 95.0, "TNRC6A": 75.0,
+                    "HMGA2": 45.0, "IGF2BP1": 40.0, "SOCS1": 140.0, "CEBPB": 160.0, "BACH1": 95.0,
+                    "DEMO_GENE_01": 120.0, "DEMO_GENE_02": 90.0, "GAPDH": 998960.0,
+                },
+                rna_state_b={
+                    "AGO2": 38.0, "AGO1": 22.0, "TNRC6A": 18.0,
+                    "HMGA2": 2200.0, "IGF2BP1": 1800.0, "SOCS1": 140.0, "CEBPB": 160.0, "BACH1": 95.0,
+                    "DEMO_GENE_01": 2400.0, "DEMO_GENE_02": 1800.0, "GAPDH": 991327.0,
+                },
                 mirna_state_a=sample_mir_a,
-                mirna_state_b=mir_b_map,
+                mirna_state_b=sample_mir_b,
                 perturbed_mirna=p_mir,
                 effect="mimic_35pct",
                 tissue="liver",
                 condition="normal",
+                tissue_a="HeLa",
+                tissue_b="HEK293T",
             )
-            sh_resid = float(sh_res.get("maxAbsShapleyIdentityResidual") or 0.0)
-            ctx_ok = sh_resid <= 1e-11
-            ctx_det = {"maxAbsShapleyResidual": sh_resid, "rewiredGeneCount": len(sh_res.get("topRewiredGenes") or [])}
+            sh_resid = float(sh_res["maxAbsShapleyAdditivityResidual"])
+            rewired_cnt = int(sh_res["significantRewiredGeneCount"])
+            verts_cnt = int(sh_res["uniqueCubeVerticesSolved"])
+            ctx_ok = sh_resid <= 1e-11 and rewired_cnt >= 1 and verts_cnt == 8
+            ctx_det = {
+                "maxAbsShapleyResidual": sh_resid,
+                "rewiredGeneCount": rewired_cnt,
+                "uniqueCubeVerticesSolved": verts_cnt,
+            }
         else:
             ctx_ok = False
-            ctx_det = {"maxAbsShapleyResidual": None, "rewiredGeneCount": 0}
+            ctx_det = {"maxAbsShapleyResidual": None, "rewiredGeneCount": 0, "uniqueCubeVerticesSolved": 0}
         pillars.append(
             {
                 "showcaseId": "cell_context_paradox_shapley_rewiring",
@@ -719,6 +767,7 @@ def main(argv: list[str] | None = None) -> int:
             s1_ok = bool(
                 bio_aud["stage1OccupancyAudit"]["rbnsCanonicalSeedHierarchyVerified"]
                 and bio_aud["stage1OccupancyAudit"]["hardCoreClashExclusionVerifiedGap5nt"]
+                and bio_aud["stage1OccupancyAudit"]["hardCoreClashExclusionVerifiedGap7nt"]
                 and bio_aud["stage1OccupancyAudit"]["tnrc6CooperativityVerifiedPositive"]
                 and arm4["orthogonalityVerified"]
             )
@@ -729,7 +778,7 @@ def main(argv: list[str] | None = None) -> int:
                     "elapsedMs": 0.5,
                     "metrics": {
                         "rbnsHierarchy": bio_aud["stage1OccupancyAudit"]["rbnsCanonicalSeedHierarchyVerified"],
-                        "clashZero": bio_aud["stage1OccupancyAudit"]["hardCoreClashExclusionVerifiedGap5nt"],
+                        "clash7ntZero": bio_aud["stage1OccupancyAudit"]["hardCoreClashExclusionVerifiedGap7nt"],
                         "arm4SeedCollisions": arm4["endogenousHumanSeedCollisions"],
                     },
                 }

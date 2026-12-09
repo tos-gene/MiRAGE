@@ -1,8 +1,8 @@
 {
   "sidecarFormatVersion": 4,
-  "sidecarFile": "mirage_biophysical_atlas_v1_25_0.npz",
-  "sidecarSha256": "8eb1f8f1347b43cff083476c14ac2762df431b03f03db4dec23605a3a45305f0",
-  "sidecarBytes": 198921,
+  "sidecarFile": "mirage_biophysical_atlas_v1_25_1.npz",
+  "sidecarSha256": "e68087454f420ca3bb54fb0cf0df7afa96352c255d65fa159de3027c6799efb5",
+  "sidecarBytes": 240701,
   "allowPickle": false,
   "referenceDbContentHash": "sha256:39c7fc2661f1d31f9c32994beac611d7644768e95ddfce7849f0845314f76a51",
   "referenceDbFileSha256VerifiedUnchanged": "b8c7e6a49cbd2df2c6bacb4fd688c731c60d9184e3aa8bdcc0a2e234e0fb3318",
@@ -50,6 +50,15 @@
       "meanContextScore": -0.242087,
       "meanPredictedLnKd": -4.446774
     }
+  },
+  "siteTypeKdOrthogonalWithPhysicalUtrDecayV1251": {
+    "referenceUtrLengthNt": 2507.4,
+    "physicalUtrDecayExponent": 0.03,
+    "pooledGuideSiteCount": 225953,
+    "pooledSpearmanEfficacyVsLnKd": -0.00187,
+    "pooledSpearmanEfficacyVsLnUtr": -0.434829,
+    "pooledMeanEfficacy": 0.548671,
+    "perturbationRnaSeqLabelsUsed": 0
   },
   "siteTypeBivariateKdAndUtrOrthogonalization": {
     "perSiteType": {
@@ -99,6 +108,9 @@
     "geneHalfLifeMeasuredLiteratureCount": 166,
     "geneHalfLifeFunctionalClassPriorCount": 1564,
     "geneHalfLifeMedianFallbackCount": 19376,
+    "canonicalEnsembl3UtrSequenceCount": 79,
+    "precomputedTurnerMcCaskillSiteCount": 967,
+    "helaAgo2RipReferenceGeneCount": 60,
     "curatedSignedTfEdgeCount": 1688,
     "curatedDistinctTfCount": 261
   },

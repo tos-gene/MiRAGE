@@ -1,7 +1,7 @@
 {
   "computationalAndPublicGeoReadinessPct": 100.0,
-  "computationalAndPublicGeoPassedItems": 346,
-  "computationalAndPublicGeoTotalItems": 346,
+  "computationalAndPublicGeoPassedItems": 354,
+  "computationalAndPublicGeoTotalItems": 354,
   "prospectiveWetlabTrialGate": {
     "id": "EXT-03",
     "passed": 0,
@@ -10,19 +10,19 @@
     "turnkeyKitCommand": "mirage design-ext03 --mirna hsa-miR-155-5p --gene SOCS1 --out-dir ./ext03_kit"
   },
   "scientificReadinessPct": 95,
-  "modelVersion": "1.25.0",
+  "modelVersion": "1.25.1",
   "analysisStateSchemaVersion": 31,
-  "elapsedSeconds": 36.06,
-  "passedItems": 346,
-  "totalItems": 347,
-  "achievementPct": 99.71,
-  "softwareAndDbPassedItems": 343,
-  "softwareAndDbTotalItems": 343,
+  "elapsedSeconds": 35.54,
+  "passedItems": 354,
+  "totalItems": 355,
+  "achievementPct": 99.72,
+  "softwareAndDbPassedItems": 351,
+  "softwareAndDbTotalItems": 351,
   "softwareAndDbAchievementPct": 100.0,
   "breakdown": {
     "unitTests": {
-      "passed": 250,
-      "total": 250,
+      "passed": 254,
+      "total": 254,
       "skipped": 0,
       "failedIds": []
     },
@@ -31,8 +31,8 @@
       "total": 28
     },
     "round24ScientificAndParityGate": {
-      "passed": 65,
-      "total": 65,
+      "passed": 69,
+      "total": 69,
       "failedIds": []
     },
     "publicGeoExternalEmpiricalDatasets": {
@@ -490,7 +490,7 @@
       "detail": {
         "cli_rc": 0,
         "showcases_ok": true,
-        "hmga2_sc1_lfc": 0.6218,
+        "hmga2_sc1_lfc": 0.62,
         "db_mtime_unchanged": true
       }
     },
@@ -549,7 +549,7 @@
       "detail": {
         "async_endpoint_routing": true,
         "strict_csp_clean": true,
-        "modelVersion": "1.25.0",
+        "modelVersion": "1.25.1",
         "schemaVersion": 31
       }
     },
@@ -717,7 +717,7 @@
       "category": "round24_scientific_gate",
       "passed": true,
       "detail": {
-        "defaultCanonicalPresetId": "paper_benchmark_v1_25_0",
+        "defaultCanonicalPresetId": "paper_benchmark_v1_25_1",
         "ablationLadderCount": 12
       }
     },
@@ -769,12 +769,51 @@
           "biologicalReplicates": 4,
           "pairedIndirectSdAssumedLog2FC": 0.1,
           "quadrant2HijackMdes80PctLog2FC": 0.2012,
-          "leadHijackSensorPredictedLog2FC": 0.3088,
+          "leadHijackSensorPredictedLog2FC": 0.3555,
           "hijackPoweredAt80Pct": true,
           "stage2BinomialMinPassDonors": 3,
           "stage2AssumedPerDonorHitProb": 0.85,
           "stage2GateG4BinomialPower": 0.8905
         }
+      }
+    },
+    {
+      "id": "R34-01_v1_25_1_kd_orthogonal_physical_utr_decay_s3_and_immutable_historical_presets",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "pooledSpearmanVsLnKd": -0.00187,
+        "pooledSpearmanVsLnUtr": -0.434829,
+        "e300nt": 0.789124,
+        "e6000nt": 0.721297
+      }
+    },
+    {
+      "id": "R34-02_v1_25_1_unified_7nt_steric_clash_real_ensembl_3utrs_and_zero_parabola_turner_l8",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "gap7ntCoOccupancy": 0.0,
+        "ensembl3UtrCount": 79,
+        "precomputedTurnerSiteCount": 967
+      }
+    },
+    {
+      "id": "R34-03_v1_25_1_full_code_provenance_tamper_rejection_and_web_8vertex_shapley",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "tamperedCoreModuleRejected": true,
+        "webDiffRewireVerticesSolved": 8
+      }
+    },
+    {
+      "id": "R34-04_v1_25_1_zero_parameter_turner_popen_post_tfx_small_rna_debiasing",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "mir1DebiasedAgo2Share": 0.37162,
+        "mir124DebiasedAgo2Share": 0.51936
       }
     },
     {
