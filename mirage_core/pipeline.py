@@ -17,6 +17,7 @@ import csv
 import io
 import json
 import math
+import os
 from pathlib import Path
 import tempfile
 from typing import Any
@@ -77,8 +78,8 @@ class EquilibriumWorkspace:
 
 def solve_equilibrium(
     db_path: str | Path,
-    mirna_profile: dict[str, float] | str,
-    baseline_rna: dict[str, float] | str | None = None,
+    mirna_profile: dict[str, float] | str | os.PathLike[str],
+    baseline_rna: dict[str, float] | str | os.PathLike[str] | None = None,
     *,
     tissue: str = "liver",
     condition: str = "normal",
@@ -120,18 +121,44 @@ def solve_equilibrium(
         "_skipDiskCsv": True,
         "_inMemoryOnlyState": bool(owns_tmp),
     }
-    if isinstance(mirna_profile, dict) and norm_it != "ago2_ip":
+    transient_mir_path: Path | None = None
+    transient_mir_label: str | None = None
+    if isinstance(mirna_profile, (Path, os.PathLike)):
+        p_mir = Path(mirna_profile).expanduser().resolve()
+        if not p_mir.is_file():
+            raise FileNotFoundError(f"miRNA input file not found: {p_mir}")
+        transient_mir_path = p_mir
+        transient_mir_label = p_mir.name
+        payload["fileName"] = p_mir.name
+    elif isinstance(mirna_profile, dict) and norm_it != "ago2_ip":
         payload["customMirnaCounts"] = mirna_profile
     else:
         payload["pastedText"] = (
             mirna_profile if isinstance(mirna_profile, str) else _dict_to_two_col_csv(mirna_profile, "miRNA", "expression")
         )
+    transient_rna_path: Path | None = None
+    transient_rna_label: str | None = None
     if baseline_rna is not None:
-        if isinstance(baseline_rna, dict):
+        if isinstance(baseline_rna, (Path, os.PathLike)):
+            p_rna = Path(baseline_rna).expanduser().resolve()
+            if not p_rna.is_file():
+                raise FileNotFoundError(f"Baseline Control RNA-seq file not found: {p_rna}")
+            transient_rna_path = p_rna
+            transient_rna_label = p_rna.name
+            payload["baselineRnaFileName"] = p_rna.name
+        elif isinstance(baseline_rna, dict):
             payload["customBaselineTpm"] = baseline_rna
         else:
             payload["baselineRnaText"] = str(baseline_rna)
-    base_res = A.run_analysis(db_p, payload, res_root)
+    base_res = A.run_analysis(
+        db_p,
+        payload,
+        res_root,
+        transient_input_path=transient_mir_path,
+        transient_source_label=transient_mir_label,
+        transient_baseline_path=transient_rna_path,
+        transient_baseline_label=transient_rna_label,
+    )
     return EquilibriumWorkspace(
         db_path=db_p,
         results_root=res_root,
@@ -147,7 +174,8 @@ def estimate_effects(
     mirna: str,
     effect: str = "mimic_35pct",
     assay_duration_hours: float | None = None,
-    tf_cascade_mode: str = "off",
+    tf_cascade_mode: str = "auto",
+    perturb_family: bool = False,
     point_prediction_only: bool = True,
     evaluate_dose_stability: bool = False,
     extra_options: dict[str, Any] | None = None,
@@ -160,6 +188,7 @@ def estimate_effects(
         "mirna": mirna,
         "effect": effect,
         "tfCascadeMode": tf_cascade_mode,
+        "perturbFamily": bool(perturb_family),
         "pointPredictionOnly": bool(point_prediction_only),
         "evaluateDoseStability": bool(evaluate_dose_stability),
         "_skipDiskCsv": True,

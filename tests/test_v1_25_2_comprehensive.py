@@ -185,9 +185,10 @@ class TestV1252Comprehensive(unittest.TestCase):
         from mirage_core.presets import DEFAULT_CANONICAL_PRESET_ID, build_ablation_solve_plan
         from server import analysis as A
 
-        self.assertEqual(MODEL_VERSION, "1.25.2")
-        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_2")
+        self.assertEqual(MODEL_VERSION, "1.25.4")
+        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_4")
         tags = {str(g["solveTag"]) for g in build_ablation_solve_plan()}
+        self.assertIn("ssot_legacy_v1_25_2_calibrated", tags)
         self.assertIn("ssot_legacy_v1_25_1_calibrated", tags)
 
         # Boundary-proximal sites on long 3'UTRs retain substantially higher efficacy than deep-interior sites

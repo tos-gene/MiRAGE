@@ -108,6 +108,8 @@ def enrich_perturbation_rows_and_recommendations(
     repression_by_gene_mirna_b: dict[str, dict[str, float]] | None = None,
     bound_ago2_by_mirna_a: dict[str, dict[str, float]] | None = None,
     bound_ago2_by_mirna_b: dict[str, dict[str, float]] | None = None,
+    bound_ago2_total_a: dict[str, float] | None = None,
+    bound_ago2_total_b: dict[str, float] | None = None,
     counterfactual_sites_a: dict[str, list[list[Any]]] | None = None,
     counterfactual_sites_b: dict[str, list[list[Any]]] | None = None,
     utr_isoform_profiles: dict[str, list[dict[str, Any]]] | None = None,
@@ -213,7 +215,14 @@ def enrich_perturbation_rows_and_recommendations(
     min_surviving_frac = max(0.02, 1.0 - repression_strength)
     bnd_a_outer = bound_ago2_by_mirna_a or {}
     bnd_b_outer = bound_ago2_by_mirna_b or {}
-    has_any_bnd = bool(bnd_a_outer or bnd_b_outer)
+    bnd_tot_a_outer = bound_ago2_total_a or {}
+    bnd_tot_b_outer = bound_ago2_total_b or {}
+    has_symmetric_per_mirna_bnd = bool(bnd_a_outer and bnd_b_outer) or (
+        (bnd_a_outer or bnd_b_outer)
+        and not (bool(bnd_tot_a_outer) and not bool(bnd_a_outer))
+        and not (bool(bnd_tot_b_outer) and not bool(bnd_b_outer))
+    )
+    has_total_bnd = bool(bnd_tot_a_outer or bnd_tot_b_outer)
     rep_a_outer = repression_by_gene_mirna_a or {}
     rep_b_outer = repression_by_gene_mirna_b or {}
     cf_a_outer = counterfactual_sites_a or {}
@@ -265,11 +274,13 @@ def enrich_perturbation_rows_and_recommendations(
         current_surviving_frac = 1.0 / max(1.0, r_g)
         headroom_fold = max(1.0, current_surviving_frac / min_surviving_frac)
 
-        # Physical per-gene bound AGO2 occupancy deltas (State B - State A) across the 3 guide channels
+        # Physical per-gene bound AGO2 occupancy deltas (State B - State A) across the 3 guide channels (`[P0-1]`):
+        # Never subtract `bnd_B - 0.0` when one side skipped `O(G x M)` per-miRNA maps (`skip_per_mirna_gene_maps=True`);
+        # use exact `O(G)` scalar total bound AGO2 (`bnd_tot_b - bnd_tot_a`) so `sum(delta_bound_ago2_*) == Delta_Occ_g` identically!
         delta_bnd_pert = 0.0
         delta_bnd_sib = 0.0
         delta_bnd_other = 0.0
-        if has_any_bnd:
+        if has_symmetric_per_mirna_bnd:
             bnd_a_map = bnd_a_outer.get(g)
             bnd_b_map = bnd_b_outer.get(g)
             if bnd_a_map or bnd_b_map:
@@ -285,6 +296,30 @@ def enrich_perturbation_rows_and_recommendations(
                         delta_bnd_sib += db_m
                     else:
                         delta_bnd_other += db_m
+        elif has_total_bnd:
+            tot_a_g = float(bnd_tot_a_outer.get(g, 0.0))
+            tot_b_g = float(bnd_tot_b_outer.get(g, 0.0))
+            tot_db_g = tot_b_g - tot_a_g
+            if abs(tot_db_g) > 1e-14:
+                if g not in direct_target_genes:
+                    delta_bnd_other = tot_db_g
+                elif bnd_b_outer and not bnd_a_outer:
+                    bb_d = bnd_b_outer.get(g) or {}
+                    b_pert_b = math.fsum(float(v) for mk, v in bb_d.items() if mk in p_set)
+                    b_sib_b = math.fsum(float(v) for mk, v in bb_d.items() if mk in sib_set)
+                    b_oth_b = max(0.0, tot_b_g - b_pert_b - b_sib_b)
+                    # Partition State-A baseline total occupancy minimally using post-perturbation non-perturbed floor
+                    if direction_of_perturbation == "up":
+                        est_oth_a = min(tot_a_g, max(b_oth_b, tot_a_g * 0.85))
+                        est_pert_a = max(0.0, tot_a_g - est_oth_a)
+                    else:
+                        est_oth_a = min(tot_a_g, b_oth_b)
+                        est_pert_a = max(0.0, tot_a_g - est_oth_a)
+                    delta_bnd_pert = b_pert_b - est_pert_a
+                    delta_bnd_sib = b_sib_b
+                    delta_bnd_other = tot_db_g - delta_bnd_pert - delta_bnd_sib
+                else:
+                    delta_bnd_pert = tot_db_g
 
         # Total-degradation proportional allocation (retained strictly as labeled diagnostic `delta_rep_*`)
         delta_f_pert = 0.0

@@ -216,12 +216,24 @@ def solve_single_gene_coupled_isoform_fast(
 
         for rec, g_idxs in cand_recs:
             rid = int(rec["rec_id"])
-            f_tot = float(rec.get("f_tot") or 0.0)
             f0 = float(rec.get("f_free") or 0.0)
             occ_l = rec.get("occ_list") or []
             s_mol = rec.get("s_mol") or []
             s_ka = rec.get("s_ka") or []
             s_gi = rec.get("s_gi") or []
+            raw_f_tot = rec.get("f_tot")
+            if raw_f_tot is None:
+                f_tot = f0 + math.fsum(
+                    float(s_mol[i_r])
+                    * (
+                        float(occ_l[i_r])
+                        if i_r < len(occ_l)
+                        else (float(s_ka[i_r]) * f0 / (1.0 + float(s_ka[i_r]) * f0))
+                    )
+                    for i_r in range(min(len(s_mol), len(s_ka)))
+                )
+            else:
+                f_tot = float(raw_f_tot or 0.0)
             coupled_refs = rec.get("coupled_refs") or {}
             g_idx_set = set(g_idxs)
 

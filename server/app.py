@@ -1,12 +1,23 @@
 from __future__ import annotations
 
+import os
+
+for _blas_env_key in (
+    "VECLIB_MAXIMUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "OMP_NUM_THREADS",
+    "BLIS_NUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+):
+    os.environ.setdefault(_blas_env_key, "1")
+
 import argparse
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import contextlib
 import hashlib
 import json
 import mimetypes
-import os
 import shutil
 import sqlite3
 import sys
@@ -297,6 +308,8 @@ def _dispatch_sync_endpoint(
     *,
     transient_baseline_path: Path | None = None,
     transient_baseline_label: str | None = None,
+    transient_observed_path: Path | None = None,
+    transient_observed_label: str | None = None,
     acquire_semaphore: bool = False,
     cancel_flag_path: Path | None = None,
 ) -> dict[str, Any]:
@@ -323,7 +336,13 @@ def _dispatch_sync_endpoint(
         if endpoint == "/api/options/dose-response":
             return run_option_mimic_dose_response(db_p, payload, res_p)
         if endpoint == "/api/options/reverse-mirage":
-            return run_option_reverse_mirage(db_p, payload, res_p)
+            return run_option_reverse_mirage(
+                db_p,
+                payload,
+                res_p,
+                transient_observed_path=transient_observed_path,
+                transient_observed_label=transient_observed_label,
+            )
         if endpoint == "/api/options/isomir":
             return run_option_isomir(db_p, payload, res_p)
         if endpoint == "/api/options/stoichiometry-sensitivity":
@@ -340,6 +359,8 @@ def _dispatch_sync_endpoint(
             set_current_process_cancel_flag_path(None)
         if transient_baseline_path is not None:
             transient_baseline_path.unlink(missing_ok=True)
+        if transient_observed_path is not None:
+            transient_observed_path.unlink(missing_ok=True)
         if sem_acquired:
             ANALYSIS_SEMAPHORE.release()
 
@@ -499,6 +520,8 @@ def _run_diff_rewire_endpoint(db_p: Path, payload: dict[str, Any]) -> dict[str, 
         condition=condition,
         tissue_a=tissue_a,
         tissue_b=tissue_b,
+        preset=str(payload.get("presetProfile") or DEFAULT_CANONICAL_PRESET_ID).strip(),
+        tf_cascade_mode=str(payload.get("tfCascadeMode") or "auto").strip(),
     )
     svg_str = render_cell_state_rewiring_svg(res)
     return {**res, "status": "completed", "option": "diff_rewire", "shapleySvg": svg_str}
@@ -575,12 +598,14 @@ class MiRAGEHandler(BaseHTTPRequestHandler):
         super().setup()
 
     def _allowed_hostnames(self) -> set[str]:
-        allowed = {"127.0.0.1", "localhost", "::1", "[::1]", "0.0.0.0", "testserver"}
+        allowed = {"127.0.0.1", "localhost", "::1", "[::1]", "testserver"}
         srv_addr = getattr(self.server, "server_address", None)
         if isinstance(srv_addr, tuple) and srv_addr:
-            allowed.add(str(srv_addr[0]).strip().lower())
+            bound_host = str(srv_addr[0]).strip().lower()
+            if bound_host and bound_host not in {"0.0.0.0", "::", "[::]", ""}:
+                allowed.add(bound_host)
         srv_name = str(getattr(self.server, "server_name", "") or "").strip().lower()
-        if srv_name:
+        if srv_name and srv_name not in {"0.0.0.0", "::", "[::]"}:
             allowed.add(srv_name)
         extra_env = os.environ.get("MIRAGE_ALLOWED_HOSTS", "")
         for tok in extra_env.split(","):
@@ -675,6 +700,20 @@ class MiRAGEHandler(BaseHTTPRequestHandler):
         if not self._verify_request_host_and_origin(is_mutating=True):
             return
         parsed = urlparse(self.path)
+        raw_ct = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        if parsed.path in {"/api/stage-baseline-rna", "/api/analyze-upload"}:
+            if raw_ct and raw_ct != "application/octet-stream":
+                self.respond_json(
+                    {"error": "Binary upload Content-Type must be application/octet-stream."},
+                    status=HTTPStatus.BAD_REQUEST,
+                )
+                return
+        elif raw_ct != "application/json":
+            self.respond_json(
+                {"error": "Request Content-Type must be application/json."},
+                status=HTTPStatus.BAD_REQUEST,
+            )
+            return
         cleanup_stale_result_dirs()
         if parsed.path == "/api/jobs/submit":
             self.submit_async_job()
@@ -780,12 +819,13 @@ class MiRAGEHandler(BaseHTTPRequestHandler):
                 elif parsed.path == "/api/options/reverse-mirage":
                     staged_obs, staged_obs_label = self.pop_staged_baseline(payload.get("observedRnaToken"))
                     try:
-                        if staged_obs is not None:
-                            raw_b = staged_obs.read_bytes()
-                            payload = dict(payload)
-                            payload["observedRnaBase64"] = __import__("base64").b64encode(raw_b).decode("ascii")
-                            payload["observedRnaFileName"] = staged_obs_label or "observed_rnaseq.csv"
-                        result = run_option_reverse_mirage(db_path(), payload, results_dir())
+                        result = run_option_reverse_mirage(
+                            db_path(),
+                            payload,
+                            results_dir(),
+                            transient_observed_path=staged_obs,
+                            transient_observed_label=staged_obs_label,
+                        )
                     finally:
                         if staged_obs is not None:
                             staged_obs.unlink(missing_ok=True)
@@ -831,22 +871,19 @@ class MiRAGEHandler(BaseHTTPRequestHandler):
 
         staged_baseline_path: Path | None = None
         staged_baseline_label: str | None = None
+        staged_observed_path: Path | None = None
+        staged_observed_label: str | None = None
         try:
             payload = dict(payload)
             if endpoint == "/api/analyze" and payload.get("baselineRnaToken"):
                 staged_baseline_path, staged_baseline_label = self.pop_staged_baseline(payload.get("baselineRnaToken"))
             elif endpoint == "/api/options/reverse-mirage" and payload.get("observedRnaToken"):
-                staged_obs, staged_obs_label = self.pop_staged_baseline(payload.get("observedRnaToken"))
-                if staged_obs is not None:
-                    try:
-                        raw_b = staged_obs.read_bytes()
-                        payload["observedRnaBase64"] = __import__("base64").b64encode(raw_b).decode("ascii")
-                        payload["observedRnaFileName"] = staged_obs_label or "observed_rnaseq.csv"
-                    finally:
-                        staged_obs.unlink(missing_ok=True)
+                staged_observed_path, staged_observed_label = self.pop_staged_baseline(payload.get("observedRnaToken"))
         except ValueError as exc:
             if staged_baseline_path is not None:
                 staged_baseline_path.unlink(missing_ok=True)
+            if staged_observed_path is not None:
+                staged_observed_path.unlink(missing_ok=True)
             self.respond_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
             return
 
@@ -875,6 +912,8 @@ class MiRAGEHandler(BaseHTTPRequestHandler):
             if cancel_ev.is_set():
                 if staged_baseline_path is not None:
                     staged_baseline_path.unlink(missing_ok=True)
+                if staged_observed_path is not None:
+                    staged_observed_path.unlink(missing_ok=True)
                 job_rec["cancelledBeforeStart"] = True
                 raise JobCancelledError("Cancelled before execution.")
             # Acquire parent-side `ANALYSIS_SEMAPHORE` uniformly for BOTH thread and process executors!
@@ -884,6 +923,8 @@ class MiRAGEHandler(BaseHTTPRequestHandler):
                 if cancel_ev.is_set():
                     if staged_baseline_path is not None:
                         staged_baseline_path.unlink(missing_ok=True)
+                    if staged_observed_path is not None:
+                        staged_observed_path.unlink(missing_ok=True)
                     job_rec["cancelledBeforeStart"] = True
                     raise JobCancelledError("Cancelled while queued.")
                 if ANALYSIS_SEMAPHORE.acquire(timeout=0.10):
@@ -892,11 +933,15 @@ class MiRAGEHandler(BaseHTTPRequestHandler):
             if not sem_ok:
                 if staged_baseline_path is not None:
                     staged_baseline_path.unlink(missing_ok=True)
+                if staged_observed_path is not None:
+                    staged_observed_path.unlink(missing_ok=True)
                 raise ValueError("Server worker queue timed out while waiting for a slot.")
             try:
                 if cancel_ev.is_set():
                     if staged_baseline_path is not None:
                         staged_baseline_path.unlink(missing_ok=True)
+                    if staged_observed_path is not None:
+                        staged_observed_path.unlink(missing_ok=True)
                     job_rec["cancelledBeforeStart"] = True
                     raise JobCancelledError("Cancelled before worker start.")
                 job_rec["started"] = True
@@ -910,6 +955,8 @@ class MiRAGEHandler(BaseHTTPRequestHandler):
                         res_p,
                         transient_baseline_path=staged_baseline_path,
                         transient_baseline_label=staged_baseline_label,
+                        transient_observed_path=staged_observed_path,
+                        transient_observed_label=staged_observed_label,
                         acquire_semaphore=False,
                         cancel_flag_path=cancel_flag_path,
                     )
@@ -924,6 +971,8 @@ class MiRAGEHandler(BaseHTTPRequestHandler):
                             res_p,
                             transient_baseline_path=staged_baseline_path,
                             transient_baseline_label=staged_baseline_label,
+                            transient_observed_path=staged_observed_path,
+                            transient_observed_label=staged_observed_label,
                             acquire_semaphore=False,
                             cancel_flag_path=cancel_flag_path,
                         )

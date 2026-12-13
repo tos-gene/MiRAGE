@@ -264,15 +264,44 @@ def _looks_like_log1p_matrix(mat: Any, uns_dict: dict[str, Any] | None = None) -
         if is_csc:
             sample_vals: list[float] = []
             row_sums_l = [0.0] * sub_r
-            for cj in range(n_c):
-                p0, p1 = int(indptr[cj]), int(indptr[cj + 1])
-                for p in range(p0, p1):
-                    ri = int(indices[p])
-                    if 0 <= ri < sub_r:
-                        vv = float(data_arr[p])
-                        if vv > 0.0:
-                            sample_vals.append(vv)
-                            row_sums_l[ri] += vv
+            if _np is not None:
+                indptr_np_chk = _np.asarray(indptr)
+                indices_np_chk = _np.asarray(indices)
+                data_np_chk = _np.asarray(data_arr, dtype=_np.float64)
+                for cj in range(n_c):
+                    p0, p1 = int(indptr_np_chk[cj]), int(indptr_np_chk[cj + 1])
+                    if p1 <= p0:
+                        continue
+                    col_idx_s = indices_np_chk[p0:p1]
+                    # CSC row indices are sorted within each column in standard SciPy/AnnData CSC; binary-search `sub_r` (`O(n_c log(nnz/n_c))`)
+                    if col_idx_s.size == 1 or int(col_idx_s[0]) <= int(col_idx_s[-1]):
+                        if int(col_idx_s[0]) >= sub_r:
+                            continue
+                        p_end = p0 + int(_np.searchsorted(col_idx_s, sub_r, side="left"))
+                        r_sl = indices_np_chk[p0:p_end]
+                        v_sl = data_np_chk[p0:p_end]
+                    else:
+                        m_sub = (col_idx_s >= 0) & (col_idx_s < sub_r)
+                        r_sl = col_idx_s[m_sub]
+                        v_sl = data_np_chk[p0:p1][m_sub]
+                    pos_m = (r_sl >= 0) & (v_sl > 0.0)
+                    if _np.any(pos_m):
+                        r_pos = r_sl[pos_m]
+                        v_pos = v_sl[pos_m]
+                        if len(sample_vals) < 65536:
+                            sample_vals.extend(v_pos.tolist())
+                        for ri_k, vv_k in zip(r_pos.tolist(), v_pos.tolist()):
+                            row_sums_l[int(ri_k)] += float(vv_k)
+            else:
+                for cj in range(n_c):
+                    p0, p1 = int(indptr[cj]), int(indptr[cj + 1])
+                    for p in range(p0, p1):
+                        ri = int(indices[p])
+                        if 0 <= ri < sub_r:
+                            vv = float(data_arr[p])
+                            if vv > 0.0:
+                                sample_vals.append(vv)
+                                row_sums_l[ri] += vv
             if not sample_vals:
                 return False, None
             max_v = max(sample_vals)
@@ -309,13 +338,32 @@ def _looks_like_log1p_matrix(mat: Any, uns_dict: dict[str, Any] | None = None) -
         sub_r = min(64, max(1, n_r))
         sample_vals_coo: list[float] = []
         row_sums_coo = [0.0] * sub_r
-        for r_i, v_raw in zip(list(mat.row), list(mat.data)):
-            ri = int(r_i)
-            if 0 <= ri < sub_r:
-                vv = float(v_raw)
-                if vv > 0.0:
-                    sample_vals_coo.append(vv)
-                    row_sums_coo[ri] += vv
+        if _np is not None:
+            r_np_coo = _np.asarray(mat.row)
+            d_np_coo = _np.asarray(mat.data, dtype=_np.float64)
+            nnz_coo = int(r_np_coo.shape[0])
+            step_coo = 1_048_576
+            for i0_c in range(0, nnz_coo, step_coo):
+                i1_c = min(nnz_coo, i0_c + step_coo)
+                r_ch = r_np_coo[i0_c:i1_c]
+                d_ch = d_np_coo[i0_c:i1_c]
+                m_ch = (r_ch >= 0) & (r_ch < sub_r) & (d_ch > 0.0)
+                if _np.any(m_ch):
+                    r_hit = r_ch[m_ch]
+                    v_hit = d_ch[m_ch]
+                    if len(sample_vals_coo) < 65536:
+                        sample_vals_coo.extend(v_hit.tolist())
+                    sums_ch = _np.bincount(r_hit.astype(_np.int64, copy=False), weights=v_hit, minlength=sub_r)
+                    for k_sr in range(sub_r):
+                        row_sums_coo[k_sr] += float(sums_ch[k_sr])
+        else:
+            for r_i, v_raw in zip(mat.row, mat.data):
+                ri = int(r_i)
+                if 0 <= ri < sub_r:
+                    vv = float(v_raw)
+                    if vv > 0.0:
+                        sample_vals_coo.append(vv)
+                        row_sums_coo[ri] += vv
         if not sample_vals_coo:
             return False, None
         max_v = max(sample_vals_coo)
@@ -626,17 +674,22 @@ def extract_expression_from_anndata_grouped(
                     vals = _tx_np(data_np[p0:p1])
                     valid = (u_cols >= 0) & (vals > 0.0)
                     if _np.any(valid):
-                        flat_idx = r_gids[valid] * u_cnt + u_cols[valid]
-                        flat_target += _np.bincount(flat_idx, weights=vals[valid], minlength=k_cnt * u_cnt)
+                        _np.add.at(sums_np, (r_gids[valid], u_cols[valid]), vals[valid])
         elif hasattr(mat, "row") and hasattr(mat, "col") and hasattr(mat, "data"):
-            r_arr = _np.asarray(mat.row, dtype=_np.int64)
-            c_arr = _np.asarray(mat.col, dtype=_np.int64)
-            vals = _tx_np(mat.data)
-            u_cols = col_ug_np[c_arr]
-            valid = (u_cols >= 0) & (vals > 0.0)
-            if _np.any(valid):
-                flat_idx = cell_gids_np[r_arr[valid]] * u_cnt + u_cols[valid]
-                sums_np.ravel()[:] += _np.bincount(flat_idx, weights=vals[valid], minlength=k_cnt * u_cnt)
+            r_arr_raw = _np.asarray(mat.row)
+            c_arr_raw = _np.asarray(mat.col)
+            d_arr_raw = _np.asarray(mat.data)
+            nnz_tot = int(r_arr_raw.shape[0])
+            chunk_nnz = 524_288
+            for p0 in range(0, nnz_tot, chunk_nnz):
+                p1 = min(nnz_tot, p0 + chunk_nnz)
+                r_ch = _np.asarray(r_arr_raw[p0:p1], dtype=_np.int64)
+                c_ch = _np.asarray(c_arr_raw[p0:p1], dtype=_np.int64)
+                vals = _tx_np(d_arr_raw[p0:p1])
+                u_cols = col_ug_np[c_ch]
+                valid = (r_ch >= 0) & (r_ch < n_cells) & (u_cols >= 0) & (vals > 0.0)
+                if _np.any(valid):
+                    _np.add.at(sums_np, (cell_gids_np[r_ch[valid]], u_cols[valid]), vals[valid])
         else:
             dense = _np.asarray(mat, dtype=_np.float64)
             if dense.ndim == 1:
@@ -689,7 +742,7 @@ def extract_expression_from_anndata_grouped(
                         if v_f > 0.0:
                             row_s[ug] += v_f
         elif hasattr(mat, "row") and hasattr(mat, "col") and hasattr(mat, "data"):
-            for r_i, c_j, raw_x in zip(list(mat.row), list(mat.col), list(mat.data)):
+            for r_i, c_j, raw_x in zip(mat.row, mat.col, mat.data):
                 ug = col_to_ugene_py[int(c_j)]
                 if ug < 0:
                     continue
@@ -733,18 +786,20 @@ def extract_expression_from_anndata_grouped(
 
 
 class MirageEngine:
-    """High-level programmatic interface to MiRAGE v1.25.2 for single-cell, spatial, Snakemake & Nextflow workflows."""
+    """High-level programmatic interface to MiRAGE v1.25.4 for single-cell, spatial, Snakemake & Nextflow workflows."""
 
     def __init__(
         self,
         db_path: str | Path | None = None,
         results_root: str | Path | None = None,
         *,
+        preset: str | None = None,
         max_cached_jobs: int = 16,
     ) -> None:
         from collections import OrderedDict
 
         self.db_path = Path(db_path).expanduser().resolve() if db_path else _default_db_path()
+        self.default_preset = str(preset).strip() if preset else DEFAULT_CANONICAL_PRESET_ID
         self._owns_tmp = results_root is None
         self._tmp_obj: tempfile.TemporaryDirectory[str] | None = None
         self._explicit_results_root = Path(results_root).expanduser().resolve() if results_root is not None else None
@@ -827,26 +882,29 @@ class MirageEngine:
     def fit_baseline(
         self,
         *,
-        mirna_counts: dict[str, float] | str | None = None,
-        mirna_profile: dict[str, float] | str | None = None,
-        baseline_tpm: dict[str, float] | Any | None = None,
-        baseline_rna: dict[str, float] | Any | None = None,
+        mirna_counts: dict[str, float] | str | os.PathLike[str] | None = None,
+        mirna_profile: dict[str, float] | str | os.PathLike[str] | None = None,
+        baseline_tpm: dict[str, float] | os.PathLike[str] | Any | None = None,
+        baseline_rna: dict[str, float] | os.PathLike[str] | Any | None = None,
         tissue: str = "liver",
         condition: str = "normal",
         input_type: str = "ngs",
-        preset: str = DEFAULT_CANONICAL_PRESET_ID,
+        preset: str | None = None,
         extra_options: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Run Step-1 baseline intracellular equilibrium calibration and return the baseline job dictionary."""
         from mirage_core import engine_core as A
 
+        eff_preset = str(preset).strip() if preset else self.default_preset
         eff_mir_src = mirna_counts if mirna_counts is not None else mirna_profile
         if eff_mir_src is None:
             raise ValueError("Provide `mirna_counts` (or alias `mirna_profile`).")
         eff_rna_src = baseline_tpm if baseline_tpm is not None else baseline_rna
         eff_input_type = str((extra_options or {}).get("inputType") or input_type).strip().lower()
 
-        opts = self._build_step1_options(preset, eff_input_type, extra_options)
+        _top_rna_keys = ("baselineInputUnit", "baselineValueColumn", "baselineLengthColumn", "baselineGeneColumn")
+        clean_extra = {k: v for k, v in (extra_options or {}).items() if k not in _top_rna_keys} or None
+        opts = self._build_step1_options(eff_preset, eff_input_type, clean_extra)
         payload: dict[str, Any] = {
             "tissue": tissue,
             "condition": condition,
@@ -854,25 +912,60 @@ class MirageEngine:
             "dataUseAcknowledged": True,
             "options": opts,
         }
+        if extra_options:
+            for rk in _top_rna_keys:
+                if extra_options.get(rk) not in (None, ""):
+                    payload[rk] = extra_options[rk]
         if self._owns_tmp:
             payload["_skipDiskCsv"] = True
             payload["_inMemoryOnlyState"] = True
-        if isinstance(eff_mir_src, dict) and eff_input_type != "ago2_ip":
+
+        transient_mir_path: Path | None = None
+        transient_mir_label: str | None = None
+        if isinstance(eff_mir_src, (Path, os.PathLike)):
+            p_mir = Path(eff_mir_src).expanduser().resolve()
+            if not p_mir.is_file():
+                raise FileNotFoundError(f"miRNA input file not found: {p_mir}")
+            transient_mir_path = p_mir
+            transient_mir_label = p_mir.name
+            payload["fileName"] = p_mir.name
+        elif isinstance(eff_mir_src, dict) and eff_input_type != "ago2_ip":
             payload["customMirnaCounts"] = eff_mir_src
+        elif isinstance(eff_mir_src, dict):
+            payload["pastedText"] = self._dict_to_csv_text(eff_mir_src, "miRNA", "expression")
+        elif isinstance(eff_mir_src, str):
+            payload["pastedText"] = eff_mir_src
         else:
-            payload["pastedText"] = (
-                eff_mir_src
-                if isinstance(eff_mir_src, str)
-                else self._dict_to_csv_text(eff_mir_src, "miRNA", "expression")
-            )
+            raise TypeError(f"Unsupported `mirna_counts` type: {type(eff_mir_src).__name__}")
+
+        transient_rna_path: Path | None = None
+        transient_rna_label: str | None = None
         if eff_rna_src is not None:
             if hasattr(eff_rna_src, "var_names") and hasattr(eff_rna_src, "X"):
                 payload["customBaselineTpm"] = extract_expression_from_anndata(eff_rna_src)
+            elif isinstance(eff_rna_src, (Path, os.PathLike)):
+                p_rna = Path(eff_rna_src).expanduser().resolve()
+                if not p_rna.is_file():
+                    raise FileNotFoundError(f"Baseline Control RNA-seq file not found: {p_rna}")
+                transient_rna_path = p_rna
+                transient_rna_label = p_rna.name
+                payload["baselineRnaFileName"] = p_rna.name
             elif isinstance(eff_rna_src, dict):
                 payload["customBaselineTpm"] = eff_rna_src
             elif isinstance(eff_rna_src, str):
                 payload["baselineRnaText"] = eff_rna_src
-        res = A.run_analysis(self.db_path, payload, self._ephemeral_or_results_root())
+            else:
+                raise TypeError(f"Unsupported `baseline_rna` type: {type(eff_rna_src).__name__}")
+
+        res = A.run_analysis(
+            self.db_path,
+            payload,
+            self._ephemeral_or_results_root(),
+            transient_input_path=transient_mir_path,
+            transient_source_label=transient_mir_label,
+            transient_baseline_path=transient_rna_path,
+            transient_baseline_label=transient_rna_label,
+        )
         in_mem_st = res.pop("_inMemoryState", None)
         if isinstance(in_mem_st, dict):
             self._remember_in_memory_state(str(res["jobId"]), in_mem_st)
@@ -883,23 +976,28 @@ class MirageEngine:
         job_id: str | None = None,
         *,
         mirna: str | None = None,
-        mirna_profile: dict[str, float] | str | None = None,
-        mirna_counts: dict[str, float] | str | None = None,
+        mirna_profile: dict[str, float] | str | os.PathLike[str] | None = None,
+        mirna_counts: dict[str, float] | str | os.PathLike[str] | None = None,
         perturbed_mirna: str | None = None,
         effect: str = "mimic_35pct",
         tissue: str = "liver",
         condition: str = "normal",
         input_type: str = "ngs",
-        baseline_rna: dict[str, float] | Any | None = None,
-        baseline_tpm: dict[str, float] | Any | None = None,
-        preset: str = DEFAULT_CANONICAL_PRESET_ID,
-        tf_cascade_mode: str = "acute",
+        baseline_rna: dict[str, float] | os.PathLike[str] | Any | None = None,
+        baseline_tpm: dict[str, float] | os.PathLike[str] | Any | None = None,
+        preset: str | None = None,
+        tf_cascade_mode: str = "auto",
+        perturb_family: bool = False,
         assay_duration_hours: float | None = None,
+        custom_utr_sequences: list[dict[str, Any]] | str | None = None,
+        post_perturbation_ago2_ip: dict[str, Any] | None = None,
+        evaluate_dose_stability: bool = False,
         extra_options: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Run perturbation either on an existing `job_id` or in one shot from `mirna_profile` (`Ext-2` unified)."""
         from mirage_core import engine_core as A
 
+        eff_preset = str(preset).strip() if preset else self.default_preset
         eff_mir = mirna or perturbed_mirna
         if not eff_mir:
             raise ValueError("Specify `mirna` (or `perturbed_mirna`).")
@@ -908,6 +1006,12 @@ class MirageEngine:
         merged_extra = dict(extra_options) if extra_options else {}
         if assay_duration_hours is not None:
             merged_extra["assayDurationHours"] = assay_duration_hours
+        if custom_utr_sequences is not None and "utrSequences" not in merged_extra:
+            merged_extra["utrSequences"] = custom_utr_sequences
+        if post_perturbation_ago2_ip is not None and "postPerturbationAgo2Ip" not in merged_extra:
+            merged_extra["postPerturbationAgo2Ip"] = post_perturbation_ago2_ip
+        if evaluate_dose_stability and "evaluateDoseStability" not in merged_extra:
+            merged_extra["evaluateDoseStability"] = True
 
         def _build_step2_payload(jid: str) -> dict[str, Any]:
             req: dict[str, Any] = {
@@ -915,6 +1019,7 @@ class MirageEngine:
                 "mirna": eff_mir,
                 "effect": effect,
                 "tfCascadeMode": tf_cascade_mode,
+                "perturbFamily": bool(perturb_family),
                 "evaluateDoseStability": False,
             }
             if self._owns_tmp:
@@ -940,7 +1045,23 @@ class MirageEngine:
         step1_extra = {
             k: v
             for k, v in merged_extra.items()
-            if k not in {"evaluateDoseStability", "pointPredictionOnly", "_returnInMemoryRows", "returnInMemoryRows"}
+            if k
+            not in {
+                "evaluateDoseStability",
+                "pointPredictionOnly",
+                "writeDataBCsv",
+                "_returnInMemoryRows",
+                "returnInMemoryRows",
+                "perturbFamily",
+                "assayDurationHours",
+                "locusId",
+                "locusShare",
+                "locusShareMode",
+                "postPerturbationAgo2Ip",
+                "measuredPostAgo2Ip",
+                "tfCascadeControl",
+                "maskedTfDrivers",
+            }
         }
         base_res = self.fit_baseline(
             mirna_counts=eff_prof,
@@ -948,7 +1069,7 @@ class MirageEngine:
             tissue=tissue,
             condition=condition,
             input_type=input_type,
-            preset=preset,
+            preset=eff_preset,
             extra_options=step1_extra or None,
         )
         return A.run_option_mirna_perturbation(
@@ -1009,6 +1130,7 @@ class MirageEngine:
         adata_rna: Any,
         *,
         mirna_by_group: dict[str, dict[str, float]] | dict[str, float] | str = "auto_lineage_atlas",
+        mirna_profiles_by_group: dict[str, dict[str, float]] | dict[str, float] | str | None = None,
         mirna_counts: dict[str, dict[str, float]] | dict[str, float] | str | None = None,
         perturbed_mirna: str | None = None,
         mirna: str | None = None,
@@ -1018,11 +1140,11 @@ class MirageEngine:
         gene_symbol_col: str | None = None,
         tissue: str = "liver",
         condition: str = "normal",
-        preset: str = DEFAULT_CANONICAL_PRESET_ID,
-        tf_cascade_mode: str = "off",
+        preset: str | None = None,
+        tf_cascade_mode: str = "auto",
         strict_linear: bool = False,
         scale_stoichiometry_by_ago2_mrna: bool = False,
-        point_prediction_only: bool = False,
+        point_prediction_only: bool = True,
     ) -> dict[str, Any]:
         """Compute Cell-State-Dependent miRNA Target Rewiring across single-cell / spatial clusters (`P4-04`, `E-05`, `D-04`).
 
@@ -1030,7 +1152,10 @@ class MirageEngine:
         supporting `mirna_by_group="auto_lineage_atlas"` (`CELL_LINEAGE_SMALL_RNA_ATLAS`, or alias `mirna_counts="auto_lineage"`)
         and optional `AGO2/TNRC6`-scaled stoichiometry across cell states.
         """
-        if mirna_counts is not None:
+        preset = str(preset).strip() if preset else self.default_preset
+        if mirna_profiles_by_group is not None:
+            mirna_by_group = mirna_profiles_by_group
+        elif mirna_counts is not None:
             mirna_by_group = mirna_counts
         if not perturbed_mirna and mirna:
             perturbed_mirna = mirna
@@ -1224,16 +1349,22 @@ class MirageEngine:
         self,
         *,
         mirna_profile: dict[str, float] | str,
-        effect_table_text: str,
+        effect_table_text: str | None = None,
+        observed_lfc: dict[str, float] | None = None,
         tissue: str = "liver",
         condition: str = "normal",
+        preset: str | None = None,
         perturbation_scope: str = "acute_single_perturbation",
         extra_payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Run Reverse MiRAGE simultaneous FWL + full-rank eigen-subspace multi-family deconvolution."""
         from mirage_core import engine_core as A
 
-        base_res = self.fit_baseline(mirna_counts=mirna_profile, tissue=tissue, condition=condition)
+        if effect_table_text is None:
+            if not isinstance(observed_lfc, dict) or not observed_lfc:
+                raise ValueError("Provide either `effect_table_text` or `observed_lfc` dict.")
+            effect_table_text = self._dict_to_csv_text(observed_lfc, "Gene_Symbol", "log2FC")
+        base_res = self.fit_baseline(mirna_counts=mirna_profile, tissue=tissue, condition=condition, preset=preset)
         jid_r = str(base_res["jobId"])
         req: dict[str, Any] = {
             "jobId": jid_r,
@@ -1249,6 +1380,64 @@ class MirageEngine:
         if extra_payload:
             req.update(extra_payload)
         return A.run_option_reverse_mirage(self.db_path, req, self.results_root)
+
+    deconvolve_reverse = reverse_deconvolve
+
+    def predict_5p_isomir_shift(
+        self,
+        *,
+        mirna_profile: dict[str, float] | str,
+        mirna: str,
+        shift_5p: int = -1,
+        variant_fraction: float = 0.5,
+        isomir_sequence: str | None = None,
+        tissue: str = "liver",
+        condition: str = "normal",
+        baseline_rna: dict[str, float] | Any | None = None,
+        preset: str | None = None,
+    ) -> dict[str, Any]:
+        """Run 5'-isomiR cleavage-shift (+/-1..3 nt) network rewiring under precursor mass conservation."""
+        from mirage_core import engine_core as A
+
+        sh_i = int(shift_5p)
+        if sh_i == 0 or abs(sh_i) > 3:
+            raise ValueError("shift_5p must be a non-zero integer in {-3, -2, -1, +1, +2, +3}.")
+        pct_a = max(1, min(100, int(round(float(variant_fraction) * 100.0 if float(variant_fraction) <= 1.0 else float(variant_fraction)))))
+        base_res = self.fit_baseline(
+            mirna_counts=mirna_profile,
+            baseline_tpm=baseline_rna,
+            tissue=tissue,
+            condition=condition,
+            preset=preset,
+        )
+        jid_i = str(base_res["jobId"])
+        canon_m = str(mirna).strip()
+        wt_seq = ""
+        if self.db_path.is_file():
+            conn = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)
+            try:
+                canon_m = A.canonical_from_payload(conn, canon_m)
+                r_s = conn.execute("SELECT sequence FROM mirna_catalog WHERE canonical_name = ?", (canon_m,)).fetchone()
+                if r_s and r_s[0]:
+                    wt_seq = str(r_s[0]).strip().upper().replace("T", "U")
+            finally:
+                conn.close()
+        eff_iso_seq = str(isomir_sequence or "").strip().upper().replace("T", "U")
+        if not eff_iso_seq:
+            if not wt_seq:
+                raise ValueError(f"Cannot derive shifted 5'-isomiR sequence for {canon_m!r}; supply `isomir_sequence`.")
+            eff_iso_seq = ("U" * (-sh_i) + wt_seq[: len(wt_seq) + sh_i]) if sh_i < 0 else (wt_seq[sh_i:] + "U" * sh_i)
+        req_iso: dict[str, Any] = {
+            "jobId": jid_i,
+            "originalMirna": canon_m,
+            "isomirA": f"{canon_m}|{sh_i:+d}",
+            "isomirASequence": eff_iso_seq,
+            "percentA": pct_a,
+        }
+        st_i = self._get_in_memory_state(jid_i)
+        if st_i is not None:
+            req_iso["_inMemoryState"] = st_i
+        return A.run_option_isomir(self.db_path, req_iso, self.results_root)
 
     def predict_isomir(
         self,

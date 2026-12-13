@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
-"""Reproduce EXT-04: Multi-Modality Exposure Oracle (AGO2-IP & Post-Tfx Small-RNA), 4N-UMI AQ-seq Fidelity, & Chronic CRISPR KO / 70-Allocation Reverse Null Lock.
+"""Reproduce EXT-04: Multi-Modality Exposure Stress/Oracle (Purified RBNS Prep QC + Post-Tfx Small-RNA), 4N-UMI AQ-seq Fidelity, & Chronic CRISPR KO / Zero-Demeaned 346-Allocation Reverse Null Calibration (`D-01`, `D-02`, `D-08`).
 
-Separates post-perturbation measured exposure (`GSE140214` HeLa AGO2-IP and `GSE196460` HEK293T post-transfection
-small-RNA BigWigs `80.8%` miR-1 vs `3.1%` miR-124), 4N-UMI AQ-seq (`GSE310325` vs `GSE303781` TruSeq), and chronic
-precursor CRISPR KO (`GSE259373`/`GSE259374` `MIR125B1` KO + exact 70-allocation Reverse MiRAGE null calibration)
-strictly outside the blind `EXT-02` holdout table (`Consensus 1 & 4`, `G-15`).
+Separates:
+  - Arm A.1: `GSE140214` (McGeary et al., Science 2019 recombinant HEK293T lysate in vitro RBNS AGO2-miRNA prep) strictly as an
+    **18M spike-in/size-marker quarantine QC verification & >97% extreme single-guide replacement sensitivity/stress test**
+    (explicitly NOT intracellular post-transfection HeLa AGO2-IP).
+  - Arm A.2: `GSE196460` HEK293T post-transfection intracellular small-RNA BigWigs (`80.8%` miR-1 vs `3.1%` miR-124) on `GSE197483`.
+  - Arm B: 4N-UMI AQ-seq (`GSE310325` vs `GSE303781` TruSeq) across 16 HeLa acute contrasts.
+  - Arm C: Chronic precursor CRISPR KO (`GSE259373`/`GSE259374` `MIR125B1` KO), un-demeaned 4-clone nested audit (`6` between-clone
+    2v2 allocations + `16` paired-passage sign-flips, `permAlpha005Attainable = False`), AND an **authentic zero-demeaned 346-allocation
+    independent-library empirical FPR benchmark** on unmodified `GSE140218` (`24` independent biological libraries = `12` conditions x
+    `2` biological replicates across `3` experimental batches).
 
 Run twice in fresh processes; `--compare-with` verifies bit-identical `primaryResultSha256`.
 """
@@ -33,18 +39,26 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[1]
+_SCRIPT_DIR = Path(__file__).resolve().parent
+ROOT = _SCRIPT_DIR.parents[1] if _SCRIPT_DIR.name == "_scripts" else _SCRIPT_DIR.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from mirage_core._runtime import discover_provenance_source_files
+from mirage_core._runtime import discover_provenance_source_files, resolve_provenance_single_file
 from mirage_core.ago2_ip_and_funnel import _parse_ago2_ip_table_preserving_denominator
 from mirage_core.atlas_sidecar import SIDECAR_FILENAME
 from mirage_core.io_sqlite import get_secure_user_cache_dir
 from mirage_core.presets import CALIBRATION_COEFFICIENT_PROVENANCE, DEFAULT_CANONICAL_PRESET_ID
-from scripts import prepare_geo_hek293t as prepare
-from scripts import run_benchmark_evaluation as B
-from server import analysis as A
+try:
+    from scripts import prepare_geo_hek293t as prepare
+    from scripts import replay_geo_libraries as replay_lib
+    from scripts import run_benchmark_evaluation as B
+    from server import analysis as A
+except ModuleNotFoundError:  # pragma: no cover - installed PEP 517 wheel fallback
+    from mirage_core._scripts import prepare_geo_hek293t as prepare  # type: ignore[no-redef]
+    from mirage_core._scripts import replay_geo_libraries as replay_lib  # type: ignore[no-redef]
+    from mirage_core._scripts import run_benchmark_evaluation as B  # type: ignore[no-redef]
+    from mirage_core._server import analysis as A  # type: ignore[no-redef]
 
 
 def digest(obj: Any) -> str:
@@ -76,7 +90,7 @@ def _ext04_arm_b_worker(task: dict[str, Any]) -> tuple[str, dict[str, Any]]:
             continuous_survival_formula="coupled_steady_state_kinetic", active_mirna_fraction=0.85,
             apo_ago2_turnover_ratio=2.5, cds_decoy_demand_fraction=0.30,
             post_binding_efficacy_mode="pure_context_orthogonal", nonconserved_seed_sponge_fraction=0.25,
-            amplitude_calibration_mode="nested_cv_calibrated", tissue_code_override="HeLa", persist_disk=False,
+            amplitude_calibration_mode="rate_space_kinetic_calibrated", tissue_code_override="HeLa", persist_disk=False,
         )
         res_m = A.run_option_mirna_perturbation(
             db_p,
@@ -88,7 +102,7 @@ def _ext04_arm_b_worker(task: dict[str, Any]) -> tuple[str, dict[str, Any]]:
                 continuousSurvivalFormula="coupled_steady_state_kinetic", activeMirnaFraction=0.85,
                 apoAgo2TurnoverRatio=2.5, cdsDecoyDemandFraction=0.30,
                 postBindingEfficacyMode="pure_context_orthogonal", nonconservedSeedSpongeFraction=0.25,
-                amplitudeCalibrationMode="nested_cv_calibrated",
+                amplitudeCalibrationMode="rate_space_kinetic_calibrated",
             ),
             tmp_p,
         )
@@ -100,25 +114,35 @@ def _ext04_arm_b_worker(task: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         return tag_m, B.evaluate_perturbation_metrics_v14(obs_16, pm_16, dir_16, set(), math.log2(1.5), is_calibrated_lfc=True)
 
 
-def _ext04_null_chunk_worker(task: dict[str, Any]) -> tuple[int, float]:
+def _ext04_indep24_null_chunk_worker(task: dict[str, Any]) -> tuple[int, float]:
+    """Evaluate unmodified zero-demeaned multi-replicate `run_option_reverse_mirage` across independent biological libraries (`D-02`)."""
     db_p = Path(str(task["db"]))
     tmp_p = Path(str(task["tmp"]))
-    st_c = dict(task["st_crc"])
-    g_list = list(task["g_list"])
-    eff_chunks: list[tuple[list[float], list[float]]] = task["eff_chunks"]
+    st_null = dict(task["st_null"])
+    lib_dicts: list[dict[str, float]] = task["lib_dicts"]
+    lib_gsms: list[str] = task["lib_gsms"]
+    lib_batches: list[str] = task["lib_batches"]
+    alloc_chunks: list[tuple[list[int], list[int]]] = task["alloc_chunks"]
     fp_cnt = 0
     min_q = 1.0
-    for diff_l, se_l in eff_chunks:
-        eff_lines = ["Gene_Symbol\tlog2FC\tSE"] + [
-            f"{g_list[i]}\t{diff_l[i]:.5f}\t{se_l[i]:.5f}" for i in range(len(g_list))
-        ]
+    for ctrl_idxs, trt_idxs in alloc_chunks:
         rv_k = A.run_option_reverse_mirage(
             db_p,
             {
-                "jobId": st_c["jobId"],
-                "_inMemoryState": st_c,
-                "observedEffectText": "\n".join(eff_lines) + "\n",
-                "perturbationTimeframe": "chronic",
+                "jobId": st_null["jobId"],
+                "_inMemoryState": st_null,
+                "controlReplicates": [lib_dicts[i] for i in ctrl_idxs],
+                "treatmentReplicates": [lib_dicts[i] for i in trt_idxs],
+                "replicateBlocks": {
+                    "control": [lib_batches[i] for i in ctrl_idxs],
+                    "treatment": [lib_batches[i] for i in trt_idxs],
+                },
+                "replicateUnits": {
+                    "control": [lib_gsms[i] for i in ctrl_idxs],
+                    "treatment": [lib_gsms[i] for i in trt_idxs],
+                },
+                "permutationCount": 0,
+                "perturbationTimeframe": "acute",
                 "_skipDiskCsv": True,
             },
             tmp_p,
@@ -141,11 +165,17 @@ def _quantify_gse196460_post_tfx_shares(conn: sqlite3.Connection, ext_dir: Path)
     gff_p = ext_dir / "hsa_mirbase23.1.gff3"
     gtf_p = ext_dir / "gencode.v29.annotation.gtf.gz"
     key = hashlib.sha256(f"{B._sha256_file(tar_p)}|{B._sha256_file(gff_p)}".encode("utf-8")).hexdigest()[:24]
-    cache_dir = base_cache_root / "gse196460_post_tfx_v1_25_2"
+    cache_dir = base_cache_root / "gse196460_post_tfx_v1_25_4"
     cache_json = cache_dir / f"post_tfx_{key}.json"
+    legacy_v1253_json = base_cache_root / "gse196460_post_tfx_v1_25_3" / f"post_tfx_{key}.json"
+    legacy_v1252_json = base_cache_root / "gse196460_post_tfx_v1_25_2" / f"post_tfx_{key}.json"
     legacy_json = base_cache_root / "gse196460_post_tfx_v1_25_1" / f"post_tfx_{key}.json"
     if cache_json.is_file():
         raw_by_gsm = json.loads(cache_json.read_text(encoding="utf-8"))
+    elif legacy_v1253_json.is_file():
+        raw_by_gsm = json.loads(legacy_v1253_json.read_text(encoding="utf-8"))
+    elif legacy_v1252_json.is_file():
+        raw_by_gsm = json.loads(legacy_v1252_json.read_text(encoding="utf-8"))
     elif legacy_json.is_file():
         raw_by_gsm = json.loads(legacy_json.read_text(encoding="utf-8"))
     else:
@@ -195,34 +225,107 @@ def _quantify_gse196460_post_tfx_shares(conn: sqlite3.Connection, ext_dir: Path)
     return out
 
 
+def _enumerate_346_condition_and_batch_balanced_splits(design_24: list[dict[str, Any]]) -> list[tuple[list[int], list[int]]]:
+    """Enumerate all `sum_{k=0}^4 C(4,k)^3 = 346` exact zero-demeaned splits of 24 independent `GSE140218` biological libraries (`D-02`).
+
+    Every returned `(ctrl_indices_12, trt_indices_12)` split operates on raw unmodified biological libraries and guarantees:
+      1. 100% Condition Balance: every one of the 12 miRNA conditions contributes exactly 1 biological replicate to Control and 1 to Treatment.
+      2. 100% Batch Balance: every one of the 3 experimental batches contributes exactly 4 libraries to Control and 4 to Treatment.
+    """
+    by_cond: dict[str, list[tuple[int, str]]] = {}
+    for idx_l, rec_l in enumerate(design_24):
+        by_cond.setdefault(str(rec_l["condition"]), []).append((idx_l, str(rec_l["batchId"])))
+    grp_13: list[tuple[int, int]] = []  # (idx_batch1, idx_batch3)
+    grp_23: list[tuple[int, int]] = []  # (idx_batch2, idx_batch3)
+    grp_12: list[tuple[int, int]] = []  # (idx_batch1, idx_batch2)
+    for cond_k in sorted(by_cond.keys()):
+        pair = sorted(by_cond[cond_k], key=lambda x: x[1])
+        if len(pair) != 2:
+            raise ValueError(f"Expected 2 biological replicates for {cond_k}, got {len(pair)}")
+        (i_a, b_a), (i_b, b_b) = pair
+        if (b_a, b_b) == ("1", "3"):
+            grp_13.append((i_a, i_b))
+        elif (b_a, b_b) == ("2", "3"):
+            grp_23.append((i_a, i_b))
+        elif (b_a, b_b) == ("1", "2"):
+            grp_12.append((i_a, i_b))
+        else:
+            raise ValueError(f"Unexpected batch pairing {(b_a, b_b)} for {cond_k}")
+    if not (len(grp_13) == 4 and len(grp_23) == 4 and len(grp_12) == 4):
+        raise ValueError("Unexpected GSE140218 batch design sizes")
+
+    splits_out: list[tuple[list[int], list[int]]] = []
+    idx4 = range(4)
+    for k_13 in range(5):
+        k_12 = 4 - k_13
+        k_23 = 4 - k_13
+        for c13_set in itertools.combinations(idx4, k_13):
+            s13 = set(c13_set)
+            for c23_set in itertools.combinations(idx4, k_23):
+                s23 = set(c23_set)
+                for c12_set in itertools.combinations(idx4, k_12):
+                    s12 = set(c12_set)
+                    ctrl_l: list[int] = []
+                    trt_l: list[int] = []
+                    for j, (ia, ib) in enumerate(grp_13):
+                        if j in s13:
+                            ctrl_l.append(ia); trt_l.append(ib)
+                        else:
+                            ctrl_l.append(ib); trt_l.append(ia)
+                    for j, (ia, ib) in enumerate(grp_23):
+                        if j in s23:
+                            ctrl_l.append(ia); trt_l.append(ib)
+                        else:
+                            ctrl_l.append(ib); trt_l.append(ia)
+                    for j, (ia, ib) in enumerate(grp_12):
+                        if j in s12:
+                            ctrl_l.append(ia); trt_l.append(ib)
+                        else:
+                            ctrl_l.append(ib); trt_l.append(ia)
+                    splits_out.append((sorted(ctrl_l), sorted(trt_l)))
+    return splits_out
+
+
 def render_modality_markdown(report: dict[str, Any]) -> str:
     ver_s = report["reproducibility_manifest"]["modelVersion"]
     arm_a = report["armA_measuredExposureOracle"]
     arm_b = report["armB_aqseqVsTruseqPlatformFidelity"]
     arm_c = report["armC_chronicCrisprKoAndReverseNullCalibration"]
-    ip140 = arm_a["gse140214HeLaAgo2Ip"]
+    prep140 = arm_a["gse140214PurifiedAgo2RbnsPrepStressTest"]
     hek_exp = arm_a["gse196460MeasuredPostTransfectionExposure"]
+    clone4 = arm_c["gse259373FourCloneNestedNullAudit"]
+    null346 = arm_c["gse140218Independent24Library346AllocationEmpiricalNull"]
 
     lines = [
-        f"# MiRAGE v{ver_s} Orthogonal Multi-Modality & Chronic Validation (`EXT-04`)",
+        f"# MiRAGE v{ver_s} Orthogonal Multi-Modality, Spike-In QC Stress Test, & Chronic / Independent-Library Null Validation (`EXT-04`)",
         "",
-        "Strictly separated from the blind pre-perturbation `EXT-02` holdout table (`Consensus 1 & 4`).",
+        "Strictly separated from the blind pre-perturbation `EXT-02` holdout table (`D-01`, `D-02`).",
         "",
-        "## 1. Arm A — Post-Perturbation Measured Exposure Oracle (`GSE140214` Real `AGO2-IP` & `GSE196460` Post-Tfx Small-RNA)",
+        "## 1. Arm A.1 — `GSE140214` Purified Recombinant AGO2–miRNA RBNS Prep: 18M Spike-In Quarantine QC & `>97%` Single-Guide Replacement Stress Test",
         "",
-        "| Study & Cohort | Exposure Assay | Measured Perturbed Share | Blind `35%` Calib Slope / RMSE | Measured-Exposure Calib Slope / RMSE | Down / Up `Hits@20` (Measured) |",
-        "|---|---|---:|---:|---:|---:|",
+        "- **Assay Origin (`D-01`)**: Recombinant AGO2 overexpressed in HEK293T lysate, loaded *in vitro* with synthetic guide RNA, and affinity-purified for cell-free RBNS (McGeary et al., *Science* 2019). Explicitly **NOT** intracellular post-transfection HeLa `AGO2-IP` (`supportsIntracellularHeLaLoadingClaim = False`). Coupling these `>97%` purified compositions to HeLa `GSE140217` RNA-seq evaluates extreme asymptotic guide-replacement sensitivity only.",
+        "",
+        "| Purified RBNS Prep (`GSE140214`) | Quarantined Spike-In / Marker Reads | Mapped Biological Pct | Purified Prep Guide Share | Blind `35%` Slope / RMSE | `>97%` Stress-Test Slope / RMSE |",
+        "|---|---:|---:|---:|---:|---:|",
     ]
-    for sample_k, rec_ip in sorted(ip140["cohorts"].items()):
+    for sample_k, rec_ip in sorted(prep140["cohorts"].items()):
         b_m = rec_ip["blindMimic35PctMetrics"]
-        o_m = rec_ip["measuredAgo2IpMetrics"]
+        o_m = rec_ip["extremePurifiedGuideCompositionSensitivityMetrics"]
         lines.append(
-            f"| `GSE140214` `{sample_k}` (HeLa) | Empirical `AGO2-IP` (`{rec_ip['annotatedBiologicalPct']:.2f}%` mapped) "
-            f"| `{100.0 * rec_ip['targetGuideLoadedShare']:.2f}%` "
+            f"| `{sample_k}` (recombinant HEK293T RBNS prep) | `{rec_ip['qcExcludedArtifactReads']:,.0f}` "
+            f"| `{rec_ip['annotatedBiologicalPct']:.2f}%` "
+            f"| `{100.0 * rec_ip['purifiedPrepGuideShare']:.2f}%` "
             f"| `{b_m['cal_slope_all']:.4f}` / `{b_m['rmse_all']:.4f}` "
-            f"| `{o_m['cal_slope_all']:.4f}` / `{o_m['rmse_all']:.4f}` "
-            f"| `{o_m['hits_down_at_20']:.2f}` / `{o_m['hits_up_at_20']:.2f}` |"
+            f"| `{o_m['cal_slope_all']:.4f}` / `{o_m['rmse_all']:.4f}` |"
         )
+
+    lines.extend([
+        "",
+        "## 2. Arm A.2 — Intracellular Post-Transfection Small-RNA Exposure Oracle (`GSE196460` on `GSE197483` HEK293T)",
+        "",
+        "| Study & Cohort | Intracellular Exposure Assay | Measured Perturbed Share | Blind `35%` Calib Slope / RMSE | Measured-Exposure Calib Slope / RMSE | Down / Up `Hits@20` (Measured) |",
+        "|---|---|---:|---:|---:|---:|",
+    ])
     for coh_k, rec_hk in sorted(hek_exp["cohorts"].items()):
         b_m = rec_hk["blindMimic35PctMetrics"]
         o_m = rec_hk["measuredSmallRnaShareMetrics"]
@@ -242,7 +345,7 @@ def render_modality_markdown(report: dict[str, Any]) -> str:
 
     lines.extend([
         "",
-        "## 2. Arm B — 4N-UMI `AQ-seq` (`GSE310325`) vs Ligation `TruSeq` (`GSE303781`) Across 16 HeLa Acute Contrasts",
+        "## 3. Arm B — 4N-UMI `AQ-seq` (`GSE310325`) vs Ligation `TruSeq` (`GSE303781`) Across 16 HeLa Acute Contrasts",
         "",
         f"- Shared mature guides quantified: `{arm_b['sharedHeLaGuideCount']}` (`log10` abundance Spearman = `{arm_b['log10AbundanceSpearman']:.4f}`).",
         "",
@@ -251,23 +354,26 @@ def render_modality_markdown(report: dict[str, Any]) -> str:
         f"| `GSE303781` Ligation `TruSeq` | `calibrated` ($R^{{0.72}}$) | `{arm_b['truseqMacroMean16']['hits_down_at_20']:.2f}` | `{arm_b['truseqMacroMean16']['hits_up_at_20']:.2f}` | `{arm_b['truseqMacroMean16']['roc_up_all']:.4f}` | `{arm_b['truseqMacroMean16']['cal_slope_all']:.4f}` |",
         f"| `GSE310325` 4N-UMI `AQ-seq` (3 reps) | `5nt_linear` ($R^{{1.0}}$) | `{arm_b['aqseqMacroMean16']['hits_down_at_20']:.2f}` | `{arm_b['aqseqMacroMean16']['hits_up_at_20']:.2f}` | `{arm_b['aqseqMacroMean16']['roc_up_all']:.4f}` | `{arm_b['aqseqMacroMean16']['cal_slope_all']:.4f}` |",
         "",
-        "## 3. Arm C — Chronic Precursor CRISPR KO (`GSE259373`/`GSE259374`) & Exact 70-Allocation Reverse Null Calibration",
+        "## 4. Arm C — Chronic Precursor CRISPR KO (`GSE259373`/`GSE259374`), Honest 4-Clone Audit, & Zero-Demeaned 346-Allocation Independent-Library Empirical FPR",
         "",
         f"- **`MIR125B1` Single-Locus CRISPR KO**: `regimeBanner = {arm_c['mir125b1CrisprKo']['regimeBanner']}`, "
         f"deleted precursor loci = `{arm_c['mir125b1CrisprKo']['deletedPrecursorLoci']}`, "
         f"direct-vs-background derepression Mann-Whitney AUC = `{arm_c['mir125b1CrisprKo']['directVsBackgroundDerepressionAuc']:.4f}` "
         f"($\\Delta\\text{{mean log}}_2\\text{{FC}} = {arm_c['mir125b1CrisprKo']['directMinusBackgroundMeanLog2FC']:+.4f}$), "
         f"whole-transcriptome `>=1.5x` ROC-AUC (`primary` / `chronic`) = `{arm_c['mir125b1CrisprKo']['wholeTranscriptome1_5xRocAucPrimary']:.4f}` / `{arm_c['mir125b1CrisprKo']['directDerepressionRocAuc']:.4f}`.",
-        f"- **Exact $\\binom{{8}}{{4}} = 70$-Allocation Demeaned Reverse MiRAGE Null Calibration (`4v4` Balanced Split of `MIR125B1` KO Clones)**: "
-        f"distinct exchangeable allocations evaluated = `{arm_c['reverseNullCalibration70Allocations']['allocationsEvaluated']}`, "
-        f"false-positive significant allocations (`BH-FDR q < 0.05`) = `{arm_c['reverseNullCalibration70Allocations']['falsePositiveAllocationsAtQ0_05']}/{arm_c['reverseNullCalibration70Allocations']['allocationsEvaluated']}` "
-        f"(`FPR = {arm_c['reverseNullCalibration70Allocations']['empiricalFamilywiseFprAtQ0_05']:.4f}`).",
+        f"- **Honest Un-Demeaned `GSE259373` 4-Clone Nested Audit (`D-02`, `demeaningApplied = {clone4['demeaningApplied']}`)**: "
+        f"`{clone4['trueIndependentCloneCount']}` true CRISPR KO clones (`A12, A13, A17, A22` x `2` passages = `{clone4['passageSubcolumnCount']}` columns collapsed by clone WLS), "
+        f"$\\binom{{4}}{{2}} = {clone4['betweenCloneLabeledAllocations']}$ labeled `2v2` clone allocations (`permAlpha005Attainable = {clone4['permAlpha005Attainable']}` at $N=4$ clones; un-demeaned analytic `q < 0.05` in `{clone4['falsePositiveAllocationsAtQ0_05']}/{clone4['betweenCloneLabeledAllocations']}`).",
+        f"- **Zero-Demeaned 346-Allocation Independent-Library Empirical Reverse MiRAGE Null (`GSE140218`, `24` Unmodified Biological Libraries)**: "
+        f"`demeaningApplied = {null346['demeaningApplied']}`, `trueIndependentBiologicalLibraries = {null346['trueIndependentBiologicalLibraries']}`, "
+        f"condition-and-batch-balanced `12v12` allocations evaluated = `{null346['allocationsEvaluated']}`, "
+        f"false-positive significant allocations (`BH-FDR q < 0.05`, empirical Wu-Smyth `camera_vif`) = `{null346['falsePositiveAllocationsAtQ0_05']}/{null346['allocationsEvaluated']}` "
+        f"(`empirical familywise FPR = {null346['empiricalFamilywiseFprAtQ0_05']:.4f}`, `min q = {null346['minObservedAnalyticQAcrossAllocations']:.4f}`).",
     ])
     return "\n".join(lines) + "\n"
 
 
 def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, compare_with: Path | None = None, md_out: Path | None = None) -> dict[str, Any]:
-    import itertools
     import numpy as np
 
     db = db_path.resolve()
@@ -277,9 +383,14 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
         "GSE310325_HeLa_AQseq_counts.csv.gz": bench_dir / "GSE310325_HeLa_AQseq_counts.csv.gz",
         "GSE303781_miR_counts.csv.gz": bench_dir / "GSE303781_miR_counts.csv.gz",
         "GSE140217_batchnorm.txt.gz": bench_dir / "GSE140217_batchnorm.txt.gz",
+        "GSE140218_batchnorm.txt.gz": bench_dir / "GSE140218_batchnorm.txt.gz",
+        "GSE140218_gtf.gz": bench_dir / "GSE140218_gtf.gz",
         "GSE259373_raw_counts.txt.gz": bench_dir / "GSE259373_raw_counts.txt.gz",
         "GSE259374_smallRNA_counts.txt.gz": bench_dir / "GSE259374_smallRNA_counts.txt.gz",
         "hg19_refFlat.txt.gz": bench_dir / "hg19_refFlat.txt.gz",
+        "hg38_refFlat.txt.gz": bench_dir / "hg38_refFlat.txt.gz",
+        "GSE140218_logtpm.tsv.gz": ext_dir / "GSE140218_logtpm.tsv.gz",
+        "GSE140218_family.soft.gz": ext_dir / "GSE140218_family.soft.gz",
         "GSE197483_RAW.tar": ext_dir / "GSE197483_RAW.tar",
         "GSE196460_RAW.tar": ext_dir / "GSE196460_RAW.tar",
         "gencode.v29.annotation.gtf.gz": ext_dir / "gencode.v29.annotation.gtf.gz",
@@ -292,17 +403,19 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
             "server/analysis.py",
             "scripts/run_benchmark_evaluation.py",
             "scripts/prepare_geo_hek293t.py",
+            "scripts/replay_geo_libraries.py",
             "scripts/replay_modality_and_chronic.py",
             f"data/sidecars/{SIDECAR_FILENAME}",
         ),
     )
-    code_hashes = {p: B._sha256_file(ROOT / p) for p in sources_used}
+    code_hashes = {p: B._sha256_file(resolve_provenance_single_file(p, ROOT) or (ROOT / p)) for p in sources_used}
 
     with contextlib.closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn, tempfile.TemporaryDirectory() as td:
         conn.row_factory = sqlite3.Row
         tmp = Path(td)
         profiles = B.load_gse303781_mirna_profiles(conn, bench_dir)
         hela_truseq = profiles["HeLa"]
+        hek_truseq = profiles["HEK_293T"]
         hela_ds = B.load_gse140217_hela_refseq_direct(conn, bench_dir)
         families, sites = B._build_family_target_wcs_map(conn)
         pid_hela = B.get_pid(conn, "endometrium", "cancer")
@@ -310,7 +423,9 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
         pid_colon = B.get_pid(conn, "colon", "cancer")
 
         # ------------------------------------------------------------------
-        # Arm A.1: Real GSE140214 HeLa AGO2-IP (`AGO2-miR-1` & `AGO2-miR-155`)
+        # Arm A.1 (`D-01`): GSE140214 Purified Recombinant AGO2-miRNA RBNS Prep
+        # 18M Spike-In Quarantine QC & >97% Extreme Single-Guide Stress Test
+        # (Explicitly separated from intracellular post-transfection HeLa AGO2-IP!)
         # ------------------------------------------------------------------
         with gzip.open(req_inputs["GSE140214_smallRNA_counts.txt.gz"], "rt", encoding="utf-8") as fh_140:
             gse140214_txt = fh_140.read()
@@ -322,7 +437,7 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
         tot_cal_hela = max(1e-12, math.fsum(cal_truseq_hela.values()))
         base_let7_share = sum(v for k, v in cal_truseq_hela.items() if "let-7" in k or "miR-98-" in k) / tot_cal_hela
 
-        ip140_cohorts: dict[str, Any] = {}
+        prep140_cohorts: dict[str, Any] = {}
         for ip_col, cond_h, mir_canon in (
             ("AGO2-miR-1", "mir1", "hsa-miR-1-3p"),
             ("AGO2-miR-155", "mir155", "hsa-miR-155-5p"),
@@ -333,7 +448,7 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
             by_g_ip = parsed_ip["annotatedByGuide"]
             tgt_share = float(by_g_ip.get(mir_canon, 0.0)) / max(1.0, bio_tot)
             post_let7_share = sum(float(v) for k, v in by_g_ip.items() if "let-7" in k or "miR-98-" in k) / max(1.0, bio_tot)
-            let7_eviction_pct = max(0.0, 100.0 * (1.0 - post_let7_share / max(1e-9, base_let7_share)))
+            let7_depletion_in_prep_pct = max(0.0, 100.0 * (1.0 - post_let7_share / max(1e-9, base_let7_share)))
 
             c_idx = cols_h.index(cond_h)
             loo_idxs = [j for j in range(len(cols_h)) if j != c_idx]
@@ -355,7 +470,7 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
                 continuous_survival_formula="coupled_steady_state_kinetic", active_mirna_fraction=0.85,
                 apo_ago2_turnover_ratio=2.5, cds_decoy_demand_fraction=0.30,
                 post_binding_efficacy_mode="pure_context_orthogonal", nonconserved_seed_sponge_fraction=0.25,
-                amplitude_calibration_mode="nested_cv_calibrated", tissue_code_override="HeLa", persist_disk=False,
+                amplitude_calibration_mode="rate_space_kinetic_calibrated", tissue_code_override="HeLa", persist_disk=False,
             )
             common_req = dict(
                 jobId=st_h["jobId"], _inMemoryState=st_h, mirna=mir_canon, effect="mimic_35pct",
@@ -365,10 +480,10 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
                 continuousSurvivalFormula="coupled_steady_state_kinetic", activeMirnaFraction=0.85,
                 apoAgo2TurnoverRatio=2.5, cdsDecoyDemandFraction=0.30,
                 postBindingEfficacyMode="pure_context_orthogonal", nonconservedSeedSpongeFraction=0.25,
-                amplitudeCalibrationMode="nested_cv_calibrated",
+                amplitudeCalibrationMode="rate_space_kinetic_calibrated",
             )
             res_blind = A.run_option_mirna_perturbation(db, common_req, tmp)
-            res_ip = A.run_option_mirna_perturbation(
+            res_prep = A.run_option_mirna_perturbation(
                 db,
                 {
                     **common_req,
@@ -399,15 +514,17 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
                     "rmse_all": round(rmse, 6),
                 }
 
-            ip140_cohorts[ip_col] = {
+            prep140_cohorts[ip_col] = {
                 "targetGuide": mir_canon,
+                "assayOrigin": "purified_recombinant_hek293t_ago2_rbns_prep_mcgeary2019",
+                "supportsIntracellularHeLaLoadingClaim": False,
                 "biologicalReadsTotal": round(bio_tot, 2),
                 "annotatedBiologicalPct": round(100.0 * ann_tot / max(1.0, bio_tot), 4),
                 "qcExcludedArtifactReads": round(float(parsed_ip.get("qcExcludedArtifactReads") or 0.0), 2),
-                "targetGuideLoadedShare": round(tgt_share, 6),
-                "endogenousLet7EvictionPct": round(let7_eviction_pct, 2),
+                "purifiedPrepGuideShare": round(tgt_share, 6),
+                "coPurifiedResidualLet7DepletionVsHeLaBaselinePct": round(let7_depletion_in_prep_pct, 2),
                 "blindMimic35PctMetrics": _score_res(res_blind),
-                "measuredAgo2IpMetrics": _score_res(res_ip),
+                "extremePurifiedGuideCompositionSensitivityMetrics": _score_res(res_prep),
             }
 
         # ------------------------------------------------------------------
@@ -438,7 +555,7 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
             continuous_survival_formula="coupled_steady_state_kinetic", active_mirna_fraction=0.85,
             apo_ago2_turnover_ratio=2.5, cds_decoy_demand_fraction=0.30,
             post_binding_efficacy_mode="pure_context_orthogonal", nonconserved_seed_sponge_fraction=0.25,
-            amplitude_calibration_mode="nested_cv_calibrated", tissue_code_override="HEK293T", persist_disk=False,
+            amplitude_calibration_mode="rate_space_kinetic_calibrated", tissue_code_override="HEK293T", persist_disk=False,
         )
         hek_exposure_cohorts: dict[str, Any] = {}
         for coh_id, mir_c in (("HEK293T_miR-1", "hsa-miR-1-3p"), ("HEK293T_miR-124", "hsa-miR-124-3p.1")):
@@ -460,7 +577,7 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
                 continuousSurvivalFormula="coupled_steady_state_kinetic", activeMirnaFraction=0.85,
                 apoAgo2TurnoverRatio=2.5, cdsDecoyDemandFraction=0.30,
                 postBindingEfficacyMode="pure_context_orthogonal", nonconservedSeedSpongeFraction=0.25,
-                amplitudeCalibrationMode="nested_cv_calibrated",
+                amplitudeCalibrationMode="rate_space_kinetic_calibrated",
             )
             res_hk_blind = A.run_option_mirna_perturbation(db, base_hk_req, tmp)
             res_hk_meas = A.run_option_mirna_perturbation(
@@ -608,7 +725,7 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
             return out_avg
 
         # ------------------------------------------------------------------
-        # Arm C: Chronic GSE259373/GSE259374 MIR125B1 CRISPR KO + 70-Allocation Null
+        # Arm C.1: Chronic GSE259373/GSE259374 MIR125B1 CRISPR KO & Honest 4-Clone Nested Audit (`D-02`, `D-08`)
         # ------------------------------------------------------------------
         crc_ko = B.load_gse259375_colorectal_ko(conn, bench_dir)
         crc_genes = crc_ko["genes"]
@@ -630,7 +747,7 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
             continuous_survival_formula="coupled_steady_state_kinetic", active_mirna_fraction=0.85,
             apo_ago2_turnover_ratio=2.5, cds_decoy_demand_fraction=0.30,
             post_binding_efficacy_mode="pure_context_orthogonal", nonconserved_seed_sponge_fraction=0.25,
-            amplitude_calibration_mode="nested_cv_calibrated", persist_disk=False,
+            amplitude_calibration_mode="rate_space_kinetic_calibrated", persist_disk=False,
         )
         res_ko = A.run_option_mirna_perturbation(
             db,
@@ -647,7 +764,7 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
                 continuousSurvivalFormula="coupled_steady_state_kinetic", activeMirnaFraction=0.85,
                 apoAgo2TurnoverRatio=2.5, cdsDecoyDemandFraction=0.30,
                 postBindingEfficacyMode="pure_context_orthogonal", nonconservedSeedSpongeFraction=0.25,
-                amplitudeCalibrationMode="nested_cv_calibrated",
+                amplitudeCalibrationMode="rate_space_kinetic_calibrated",
             ),
             tmp,
         )
@@ -666,7 +783,7 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
                 continuousSurvivalFormula="coupled_steady_state_kinetic", activeMirnaFraction=0.85,
                 apoAgo2TurnoverRatio=2.5, cdsDecoyDemandFraction=0.30,
                 postBindingEfficacyMode="pure_context_orthogonal", nonconservedSeedSpongeFraction=0.25,
-                amplitudeCalibrationMode="nested_cv_calibrated",
+                amplitudeCalibrationMode="rate_space_kinetic_calibrated",
             ),
             tmp,
         )
@@ -690,12 +807,15 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
         mw_auc_125 = (sum_r_pos_125 - n1_125 * (n1_125 + 1) / 2.0) / max(1, n1_125 * n0_125)
         delta_mean_125 = float(np.mean(d_obs_125) - np.mean(b_obs_125))
 
-        # Exact C(8, 4) = 70 demeaned within-condition biological unit null calibration (`4` MIR125B1 KO clones x 2 passages = 8 units demeaned by clone)
+        # O(G) persistent `seen_g_n` gene deduplication (`D-08`) + ZERO within-clone demeaning (`D-02`)
+        ko8_col_names = ("A12_1", "A12_3", "A13_1", "A13_3", "A17_1", "A17_4", "A22_1", "A22_3")
+        ko8_clone_ids = ("A12", "A12", "A13", "A13", "A17", "A17", "A22", "A22")
         with gzip.open(req_inputs["GSE259373_raw_counts.txt.gz"], "rt", encoding="utf-8") as fh_raw:
             hdr_r = fh_raw.readline().strip().split("\t")
             s_names = hdr_r[7:]
-            ko8_cols = [s_names.index(c_nm) for c_nm in ("A12_1", "A12_3", "A13_1", "A13_3", "A17_1", "A17_4", "A22_1", "A22_3")]
+            ko8_cols = [s_names.index(c_nm) for c_nm in ko8_col_names]
             g_list_n: list[str] = []
+            seen_g_n: set[str] = set()
             len_kb_n: list[float] = []
             mat_n_rows: list[list[float]] = []
             for ln in fh_raw:
@@ -703,7 +823,8 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
                 if pts[5] != "protein_coding" or not pts[6].strip() or float(pts[1]) <= 0:
                     continue
                 g_sym = pts[6].strip().upper()
-                if g_sym in eval_crc and g_sym not in set(g_list_n):
+                if g_sym in eval_crc and g_sym not in seen_g_n:
+                    seen_g_n.add(g_sym)
                     g_list_n.append(g_sym)
                     len_kb_n.append(float(pts[1]) / 1000.0)
                     vals_all = pts[7:]
@@ -711,73 +832,141 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
         arr_8 = np.asarray(mat_n_rows, dtype=np.float64)
         rpk_8 = arr_8 / np.asarray(len_kb_n, dtype=np.float64)[:, None]
         tpm_8 = rpk_8 / np.sum(rpk_8, axis=0, keepdims=True) * 1e6
-        log_8 = np.log2(tpm_8 + 0.1)
-        # Demean each 2-passage clone pair so all 8 residualized columns are exchangeable zero-treatment-effect units
-        for cl_j in range(0, 8, 2):
-            mu_pair = 0.5 * (log_8[:, cl_j] + log_8[:, cl_j + 1])[:, None]
-            log_8[:, cl_j : cl_j + 2] -= mu_pair
-        grand_mu = np.mean(np.log2(tpm_8 + 0.1), axis=1, keepdims=True)
-        demeaned_tpm_8 = np.maximum(0.0, (2.0 ** (grand_mu + log_8)) - 0.1)
+        ko8_rep_dicts = [{g_list_n[gi_n]: float(tpm_8[gi_n, uj]) for gi_n in range(len(g_list_n))} for uj in range(8)]
 
-        unit_names_8 = [f"U{u_i + 1}" for u_i in range(8)]
-        mat_lines = ["Gene_Symbol\t" + "\t".join(unit_names_8)]
-        for gi_n, gs_n in enumerate(g_list_n):
-            mat_lines.append(gs_n + "\t" + "\t".join(f"{float(demeaned_tpm_8[gi_n, uj]):.4f}" for uj in range(8)))
-        mat_txt_8 = "\n".join(mat_lines) + "\n"
+        clone_names_4 = ("A12", "A13", "A17", "A22")
+        clone_col_map = {"A12": [0, 1], "A13": [2, 3], "A17": [4, 5], "A22": [6, 7]}
+        fp_6_clone = 0
+        min_q_6_clone = 1.0
+        rv_clone_canon: dict[str, Any] = {}
+        for c_clones in itertools.combinations(clone_names_4, 2):
+            c_set_cl = set(c_clones)
+            t_clones = tuple(cl for cl in clone_names_4 if cl not in c_set_cl)
+            c_cols_cl = [ix for cl in c_clones for ix in clone_col_map[cl]]
+            t_cols_cl = [ix for cl in t_clones for ix in clone_col_map[cl]]
+            rv_cl = A.run_option_reverse_mirage(
+                db,
+                {
+                    "jobId": st_crc["jobId"],
+                    "_inMemoryState": st_crc,
+                    "controlReplicates": [ko8_rep_dicts[ix] for ix in c_cols_cl],
+                    "treatmentReplicates": [ko8_rep_dicts[ix] for ix in t_cols_cl],
+                    "replicateUnits": {
+                        "control": [ko8_clone_ids[ix] for ix in c_cols_cl],
+                        "treatment": [ko8_clone_ids[ix] for ix in t_cols_cl],
+                    },
+                    "replicateSampleUnits": {
+                        "control": [ko8_col_names[ix] for ix in c_cols_cl],
+                        "treatment": [ko8_col_names[ix] for ix in t_cols_cl],
+                    },
+                    "permutationCount": 6 if c_clones == ("A12", "A13") else 0,
+                    "perturbationTimeframe": "chronic",
+                    "_skipDiskCsv": True,
+                },
+                tmp,
+            )
+            if c_clones == ("A12", "A13"):
+                rv_clone_canon = rv_cl
+            top_cl = (rv_cl.get("topDrivers") or [{}])[0]
+            q_cl = top_cl.get("analytic_q_value")
+            if isinstance(q_cl, (int, float)) and math.isfinite(float(q_cl)):
+                fq_cl = float(q_cl)
+                if fq_cl < min_q_6_clone:
+                    min_q_6_clone = fq_cl
+                if fq_cl < 0.05:
+                    fp_6_clone += 1
 
-        # Evaluate Reverse MiRAGE on the canonical balanced 4v4 split (with internal exact 70-allocation permutation calibration)
-        # AND directly across all C(8,4)=70 analytic contrast splits!
-        des_lines = ["sample\tgroup\tdonor\tbiosample\tbatch"]
-        for uj, unm in enumerate(unit_names_8):
-            grp_u = "control" if uj < 4 else "treatment"
-            des_lines.append(f"{unm}\t{grp_u}\tD{uj + 1}\tBS{uj + 1}\tB1")
-        rv_null = A.run_option_reverse_mirage(
+        # ------------------------------------------------------------------
+        # Arm C.2 (`D-02`): Zero-Demeaned 346-Allocation Independent-Library Empirical FPR Benchmark
+        # on Unmodified `GSE140218` (`24` Independent Biological Libraries Across `3` Experimental Batches)
+        # ------------------------------------------------------------------
+        design_24 = replay_lib.read_library_design(
+            req_inputs["GSE140218_logtpm.tsv.gz"],
+            req_inputs["GSE140218_family.soft.gz"],
+            "HEK293FT",
+        )
+        legacy_hek = B.load_gse140218_hek293_transfections(bench_dir)
+        ds_24 = B.load_replicate_library_matrix_override(
+            req_inputs["GSE140218_logtpm.tsv.gz"],
+            legacy_hek["columns"],
+            scale_spec={"inputScale": "ln", "pseudocount": 0, "identifierType": "ensembl_transcript", "libraryDesign": design_24},
+            id_to_gene=legacy_hek["enst_to_gene"],
+        )
+        genes_24 = ds_24["genes"]
+        sample_vals_24 = {
+            gsm: block[:, j]
+            for cond_24, block in ds_24["replicates_by_condition"].items()
+            for j, gsm in enumerate(ds_24["sample_ids_by_condition"][cond_24])
+        }
+        expr_24 = np.column_stack([sample_vals_24[r["sampleId"]] for r in design_24])
+        mean_24 = np.mean(expr_24, axis=1)
+        comp_24_tpm = {genes_24[i]: float(mean_24[i]) for i in range(len(genes_24)) if float(mean_24[i]) > 0.0}
+        eval_24_idx = [i for i in range(len(genes_24)) if float(mean_24[i]) >= 1.0]
+        eval_24_genes = [genes_24[i] for i in eval_24_idx]
+        lib_dicts_24 = [
+            {eval_24_genes[pos_g]: float(expr_24[gi_24, lib_j]) for pos_g, gi_24 in enumerate(eval_24_idx)}
+            for lib_j in range(len(design_24))
+        ]
+        lib_gsms_24 = [str(r["sampleId"]) for r in design_24]
+        lib_batches_24 = [f"B{r['batchId']}" for r in design_24]
+
+        st_hek_null = B._make_state_v14(
+            conn, db, tmp, "ext04_hek24_null", pid_hek, hek_truseq, comp_24_tpm,
+            matching_mode="continuous_langmuir", site_overlap_mode="competitive", cached_db_hash=dbhash,
+            close_site_interaction_mode="boltzmann_cooperative_13nt", steric_exclusion_gap_nt=7,
+            continuous_survival_formula="coupled_steady_state_kinetic", active_mirna_fraction=0.85,
+            apo_ago2_turnover_ratio=2.5, cds_decoy_demand_fraction=0.30,
+            post_binding_efficacy_mode="pure_context_orthogonal", nonconserved_seed_sponge_fraction=0.25,
+            amplitude_calibration_mode="rate_space_kinetic_calibrated", tissue_code_override="HEK293T", persist_disk=False,
+        )
+        splits_346 = _enumerate_346_condition_and_batch_balanced_splits(design_24)
+        c0_24, t0_24 = splits_346[0]
+        rv_24_canon = A.run_option_reverse_mirage(
             db,
             {
-                "jobId": st_crc["jobId"],
-                "_inMemoryState": st_crc,
-                "replicateMatrixText": mat_txt_8,
-                "replicateDesignText": "\n".join(des_lines) + "\n",
-                "permutationCount": 70,
-                "perturbationTimeframe": "chronic",
+                "jobId": st_hek_null["jobId"],
+                "_inMemoryState": st_hek_null,
+                "controlReplicates": [lib_dicts_24[i] for i in c0_24],
+                "treatmentReplicates": [lib_dicts_24[i] for i in t0_24],
+                "replicateBlocks": {
+                    "control": [lib_batches_24[i] for i in c0_24],
+                    "treatment": [lib_batches_24[i] for i in t0_24],
+                },
+                "replicateUnits": {
+                    "control": [lib_gsms_24[i] for i in c0_24],
+                    "treatment": [lib_gsms_24[i] for i in t0_24],
+                },
+                "permutationCount": 120,
+                "perturbationTimeframe": "acute",
                 "_skipDiskCsv": True,
             },
             tmp,
         )
-        # Fast parallel check of BH-FDR false-positive count across all C(8, 4) = 70 splits using summary effect+SE
-        fp_70_count = 0
-        min_q_across_70 = 1.0
-        all_70_combos = list(itertools.combinations(range(8), 4))
-        prepared_70: list[tuple[list[float], list[float]]] = []
-        for ctrl_tuple in all_70_combos:
-            c_set = set(ctrl_tuple)
-            t_idx = [u for u in range(8) if u not in c_set]
-            c_idx_l = list(ctrl_tuple)
-            diff_v = (np.mean(log_8[:, t_idx], axis=1) - np.mean(log_8[:, c_idx_l], axis=1)).tolist()
-            var_c = np.var(log_8[:, c_idx_l], axis=1, ddof=1)
-            var_t = np.var(log_8[:, t_idx], axis=1, ddof=1)
-            se_v = np.maximum(0.05, np.sqrt(var_c / 4.0 + var_t / 4.0)).tolist()
-            prepared_70.append((diff_v, se_v))
+
         n_null_workers = min(10, os.cpu_count() or 4)
-        chunk_sz = max(1, (len(prepared_70) + n_null_workers - 1) // n_null_workers)
-        null_tasks = [
+        chunk_sz = max(1, (len(splits_346) + n_null_workers - 1) // n_null_workers)
+        null_346_tasks = [
             {
                 "db": str(db),
                 "tmp": str(tmp),
-                "st_crc": st_crc,
-                "g_list": g_list_n,
-                "eff_chunks": prepared_70[s_i : s_i + chunk_sz],
+                "st_null": st_hek_null,
+                "lib_dicts": lib_dicts_24,
+                "lib_gsms": lib_gsms_24,
+                "lib_batches": lib_batches_24,
+                "alloc_chunks": splits_346[s_i : s_i + chunk_sz],
             }
-            for s_i in range(0, len(prepared_70), chunk_sz)
+            for s_i in range(0, len(splits_346), chunk_sz)
         ]
+        fp_346_count = 0
+        min_q_across_346 = 1.0
         with ProcessPoolExecutor(
-            max_workers=len(null_tasks),
+            max_workers=len(null_346_tasks),
             mp_context=mp.get_context("spawn"),
         ) as pool_null:
-            for fp_c, mq_c in pool_null.map(_ext04_null_chunk_worker, null_tasks):
-                fp_70_count += int(fp_c)
-                if mq_c < min_q_across_70:
-                    min_q_across_70 = float(mq_c)
+            for fp_c, mq_c in pool_null.map(_ext04_indep24_null_chunk_worker, null_346_tasks):
+                fp_346_count += int(fp_c)
+                if mq_c < min_q_across_346:
+                    min_q_across_346 = float(mq_c)
 
     report: dict[str, Any] = {
         "reproducibility_manifest": {
@@ -791,14 +980,31 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
             "codeFilesSha256": code_hashes,
         },
         "designScope": (
-            "EXT-04 orthogonal public-GEO multi-modality and chronic validation lock: "
-            "(A) post-perturbation measured exposure oracle (GSE140214 real HeLa AGO2-IP & GSE196460 HEK293T post-transfection small-RNA BigWigs), "
+            "EXT-04 orthogonal public-GEO multi-modality, spike-in QC stress test, and chronic / independent-library null validation: "
+            "(A.1) GSE140214 purified recombinant HEK293T AGO2-miRNA RBNS prep 18M spike-in quarantine QC & >97% extreme single-guide stress test "
+            "(explicitly NOT intracellular HeLa AGO2-IP), "
+            "(A.2) GSE196460 HEK293T post-transfection intracellular small-RNA exposure oracle on GSE197483, "
             "(B) 4N-UMI AQ-seq (GSE310325) vs ligation TruSeq (GSE303781) across 16 HeLa acute contrasts, and "
-            "(C) chronic precursor CRISPR KO (GSE259373/GSE259374 MIR125B1) + exact C(8,4)=70 demeaned Reverse MiRAGE null calibration."
+            "(C) chronic precursor CRISPR KO (GSE259373/GSE259374 MIR125B1), honest un-demeaned 4-clone audit (6 allocations, permAlpha005Attainable=False), "
+            "plus zero-demeaned 346-allocation independent-library empirical FPR benchmark on unmodified GSE140218 (24 biological libraries)."
         ),
         "armA_measuredExposureOracle": {
-            "gse140214HeLaAgo2Ip": {"studyAccession": "GSE140214", "cohorts": ip140_cohorts},
-            "gse196460MeasuredPostTransfectionExposure": {"studyAccession": "GSE196460_on_GSE197483", "cohorts": hek_exposure_cohorts},
+            "gse140214PurifiedAgo2RbnsPrepStressTest": {
+                "studyAccession": "GSE140214",
+                "assayOrigin": "purified_recombinant_hek293t_ago2_rbns_prep_mcgeary2019",
+                "cellularOriginNote": (
+                    "Recombinant AGO2 overexpressed in HEK293T lysate, loaded in vitro with synthetic guide RNA, and affinity-purified "
+                    "for cell-free RBNS (McGeary et al., Science 2019); strictly separated from intracellular post-transfection HeLa AGO2-IP."
+                ),
+                "evaluationRole": "18M_spike_in_quarantine_qc_and_gt97pct_asymptotic_single_guide_replacement_stress_test",
+                "supportsIntracellularHeLaLoadingClaim": False,
+                "cohorts": prep140_cohorts,
+            },
+            "gse196460MeasuredPostTransfectionExposure": {
+                "studyAccession": "GSE196460_on_GSE197483",
+                "assayOrigin": "intracellular_post_transfection_total_small_rna_hek293t",
+                "cohorts": hek_exposure_cohorts,
+            },
         },
         "armB_aqseqVsTruseqPlatformFidelity": {
             "aqseqAccession": "GSE310325",
@@ -823,12 +1029,40 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
                 "directDerepressionRocAuc": round(float(ev_ko["roc_up_all"]), 6),
                 "directDerepressionHitsUpAt20": round(float(ev_ko["hits_up_at_20"]), 6),
             },
-            "reverseNullCalibration70Allocations": {
-                "allocationsEvaluated": len(all_70_combos),
-                "falsePositiveAllocationsAtQ0_05": fp_70_count,
-                "empiricalFamilywiseFprAtQ0_05": round(fp_70_count / max(1, len(all_70_combos)), 6),
-                "minObservedAnalyticQAcross70NullSplits": round(min_q_across_70, 6),
-                "canonicalSplitPermutationSummary": rv_null.get("permutationDesignSummary"),
+            "gse259373FourCloneNestedNullAudit": {
+                "studyAccession": "GSE259373",
+                "demeaningApplied": False,
+                "pseudoDonorsCreated": False,
+                "trueIndependentCloneCount": 4,
+                "cloneIds": list(clone_names_4),
+                "passageSubcolumnCount": 8,
+                "betweenCloneLabeledAllocations": 6,
+                "uniqueUnsignedCloneSplits": 3,
+                "pairedPassageSignFlipPatterns": 16,
+                "permAlpha005Attainable": False,
+                "minAttainableTwoSidedBetweenClonePermutationP": round(1.0 / 3.0, 6),
+                "falsePositiveAllocationsAtQ0_05": fp_6_clone,
+                "minObservedAnalyticQAcross6CloneSplits": round(min_q_6_clone, 6),
+                "canonical2v2CloneBiologicalUnitSummary": rv_clone_canon.get("biologicalUnitSummary"),
+                "canonical2v2ClonePermutationSummary": rv_clone_canon.get("permutationDesignSummary"),
+            },
+            "gse140218Independent24Library346AllocationEmpiricalNull": {
+                "studyAccession": "GSE140218",
+                "demeaningApplied": False,
+                "pseudoDonorsCreated": False,
+                "trueIndependentBiologicalLibraries": len(design_24),
+                "conditionCount": 12,
+                "experimentalBatchCount": 3,
+                "evaluatedGenesCount": len(eval_24_genes),
+                "designBalance": "exact_1_rep_per_condition_and_4_libs_per_batch_in_both_12v12_arms",
+                "inferenceMethod": "multi_replicate_wls_with_empirical_wu_smyth_camera_vif_bh_fdr",
+                "allocationsEvaluated": len(splits_346),
+                "falsePositiveAllocationsAtQ0_05": fp_346_count,
+                "empiricalFamilywiseFprAtQ0_05": round(fp_346_count / max(1, len(splits_346)), 6),
+                "minObservedAnalyticQAcrossAllocations": round(min_q_across_346, 6),
+                "canonicalSplitBiologicalUnitSummary": rv_24_canon.get("biologicalUnitSummary"),
+                "canonicalSplitResidualDf": rv_24_canon.get("residualDegreesOfFreedom"),
+                "canonicalSplitPermutationSummary": rv_24_canon.get("permutationDesignSummary"),
             },
         },
     }

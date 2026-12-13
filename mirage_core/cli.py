@@ -96,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
     p_pred.add_argument("--condition", default="normal")
     p_pred.add_argument("--baseline-rna", type=Path, default=None, help="Optional custom baseline RNA TPM CSV/TSV")
     p_pred.add_argument("--preset", default=DEFAULT_CANONICAL_PRESET_ID)
-    p_pred.add_argument("--tf-cascade", default="acute", choices=["off", "acute", "chronic"])
+    p_pred.add_argument("--tf-cascade", default="auto", choices=["auto", "off", "acute", "subacute", "chronic"])
     p_pred.add_argument("--assay-hours", type=float, default=None, help="Assay duration in hours (0=baseline, omitted=steady state)")
     p_pred.add_argument("--include-rows", action="store_true", help="Include full per-gene inMemoryDataBRows in output JSON")
     p_pred.add_argument("--out", type=Path, required=True, help="Output JSON path")

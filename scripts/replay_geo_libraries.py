@@ -28,27 +28,42 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from mirage_core._runtime import discover_provenance_source_files
+_SCRIPT_DIR = Path(__file__).resolve().parent
+ROOT = _SCRIPT_DIR.parents[1] if _SCRIPT_DIR.name == "_scripts" else _SCRIPT_DIR.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from mirage_core._runtime import discover_provenance_source_files, resolve_provenance_single_file
 from mirage_core.atlas_sidecar import SIDECAR_FILENAME, get_biophysical_sidecar_atlas
-from mirage_core.biophysics import calibrate_perturbation_log2fc, evaluate_two_stage_biophysical_audit
+from mirage_core.biophysics import (
+    _ols_residualize_1d,
+    _spearman_corr_1d,
+    calibrate_perturbation_log2fc,
+    evaluate_two_stage_biophysical_audit,
+)
 from mirage_core.presets import (
     ABLATION_LADDER_V1_24,
     CALIBRATION_COEFFICIENT_PROVENANCE,
+    DEFAULT_CANONICAL_PRESET_ID,
     V1_25_0_CANONICAL_PRESET,
     V1_25_1_CANONICAL_PRESET,
     V1_25_2_CANONICAL_PRESET,
+    V1_25_3_CANONICAL_PRESET,
+    V1_25_4_CANONICAL_PRESET,
     build_ablation_solve_plan,
 )
-from scripts import benchmark_rank_contrast as ranking
-from scripts import run_benchmark_evaluation as B
+try:
+    from scripts import benchmark_rank_contrast as ranking
+    from scripts import run_benchmark_evaluation as B
+except ModuleNotFoundError:  # pragma: no cover - installed PEP 517 wheel fallback
+    from mirage_core._scripts import benchmark_rank_contrast as ranking  # type: ignore[no-redef]
+    from mirage_core._scripts import run_benchmark_evaluation as B  # type: ignore[no-redef]
 
 COHORTS = {"HeLa": ("GSE140217", 34, 5), "HEK293FT": ("GSE140218", 24, 3)}
 MODES = (
     "continuous_langmuir",
     "loading_competition_only",
     "continuous_langmuir_v1_23",
+    "continuous_langmuir_v1_23_5",
     "L3_Hamiltonian_Base_Raw",
     "L4_Plus_CDS_Sweep_Raw",
     "L5_Plus_KD_Orthogonal_S3_Raw",
@@ -59,6 +74,10 @@ MODES = (
     "continuous_langmuir_v1_25_1",
     "continuous_langmuir_v1_25_2",
     "continuous_langmuir_v1_25_2_eviction",
+    "continuous_langmuir_v1_25_3",
+    "continuous_langmuir_v1_25_3_eviction",
+    "continuous_langmuir_v1_25_4",
+    "continuous_langmuir_v1_25_4_eviction",
     "L7_minus_CDS",
     "L7_minus_S3",
     "L7_minus_S1",
@@ -74,15 +93,15 @@ SEQUENTIAL_ABLATION_CHAIN = (
     ("L4_Plus_CDS_Sweep_Raw", "L4_Plus_CDS_Sweep_Raw"),
     ("L5_Plus_KD_Orthogonal_S3_Raw", "L5_Plus_KD_Orthogonal_S3_Raw"),
     ("L6_Plus_Nonconserved_Sponge_S1_Raw", "L6_Plus_Nonconserved_Sponge_S1_Raw"),
-    ("L7_Full_Canonical_v1_25_2", "continuous_langmuir_v1_25_2"),
+    ("L7_Full_Canonical_v1_25_4", "continuous_langmuir_v1_25_4"),
     ("L8_Plus_Ribosome_Shielding_Probe", "L8_Plus_Ribosome_Shielding_Probe"),
     ("L9_Plus_Lineage_Stoichiometry_Probe", "L9_Plus_Lineage_Stoichiometry_Probe"),
 )
 LOLO_DROP_ONE_PAIRS = (
-    ("drop_CDS_30pct", "continuous_langmuir_v1_25_2", "L7_minus_CDS"),
-    ("drop_KD_Orthogonal_S3", "continuous_langmuir_v1_25_2", "L7_minus_S3"),
-    ("drop_Nonconserved_Sponge_S1", "continuous_langmuir_v1_25_2", "L7_minus_S1"),
-    ("drop_Amplitude_Calibration", "continuous_langmuir_v1_25_2", "L7_minus_Calibration"),
+    ("drop_CDS_30pct", "continuous_langmuir_v1_25_4", "L7_minus_CDS"),
+    ("drop_KD_Orthogonal_S3", "continuous_langmuir_v1_25_4", "L7_minus_S3"),
+    ("drop_Nonconserved_Sponge_S1", "continuous_langmuir_v1_25_4", "L7_minus_S1"),
+    ("drop_Amplitude_Calibration", "continuous_langmuir_v1_25_4", "L7_minus_Calibration"),
 )
 METRICS = (
     "hits_up_at_20",
@@ -195,7 +214,15 @@ def _run_single_contrast_modes(conn, db: Path, temp: Path, dbhash: str, pid: int
     base_occ_canonical = {}
     oof_channels_canonical = {}
     eviction_canonical = {}
-    _ = (ABLATION_LADDER_V1_24, V1_25_0_CANONICAL_PRESET, V1_25_1_CANONICAL_PRESET, V1_25_2_CANONICAL_PRESET)
+    _ = (
+        ABLATION_LADDER_V1_24,
+        DEFAULT_CANONICAL_PRESET_ID,
+        V1_25_0_CANONICAL_PRESET,
+        V1_25_1_CANONICAL_PRESET,
+        V1_25_2_CANONICAL_PRESET,
+        V1_25_3_CANONICAL_PRESET,
+        V1_25_4_CANONICAL_PRESET,
+    )
     cell_line_code = "HeLa" if cell == "HeLa" else "HEK293T"
     # `[P2-6]` Build virtual mRNA profile once per contrast and chain warm-start free-guide equilibrium across modes
     precomp_mrna = B.analysis_mod.build_mrna_profile_from_weights(
@@ -272,9 +299,12 @@ def _run_single_contrast_modes(conn, db: Path, temp: Path, dbhash: str, pid: int
             cds_decoy_demand_fraction=float(s_opts.get("cdsDecoyDemandFraction", 0.0)),
             post_binding_efficacy_mode=str(s_opts.get("postBindingEfficacyMode", "pure_context_orthogonal")),
             nonconserved_seed_sponge_fraction=float(s_opts.get("nonconservedSeedSpongeFraction", 0.0)),
-            amplitude_calibration_mode=str(s_opts.get("amplitudeCalibrationMode", "nested_cv_calibrated")),
+            amplitude_calibration_mode=str(s_opts.get("amplitudeCalibrationMode", "rate_space_kinetic_calibrated")),
             stoichiometry_mode=str(s_opts.get("stoichiometryMode", "fixed_canonical")),
             local_accessibility_mode=str(s_opts.get("localAccessibilityMode", "off")),
+            calibration_direct_gain=float(s_opts.get("calibrationDirectGain", 1.84)),
+            calibration_indirect_gain=float(s_opts.get("calibrationIndirectGain", 2.25)),
+            cds_sponge_overlap_mode=str(s_opts.get("cdsSpongeOverlapMode", "non_overlapping_r07")),
             tissue_code_override=cell_line_code,
             persist_disk=False,
             precomputed_mrna_profile_and_ranks=precomp_mrna,
@@ -301,9 +331,12 @@ def _run_single_contrast_modes(conn, db: Path, temp: Path, dbhash: str, pid: int
             cdsDecoyDemandFraction=float(s_opts.get("cdsDecoyDemandFraction", 0.0)),
             postBindingEfficacyMode=str(s_opts.get("postBindingEfficacyMode", "pure_context_orthogonal")),
             nonconservedSeedSpongeFraction=float(s_opts.get("nonconservedSeedSpongeFraction", 0.0)),
-            amplitudeCalibrationMode=str(s_opts.get("amplitudeCalibrationMode", "nested_cv_calibrated")),
+            amplitudeCalibrationMode=str(s_opts.get("amplitudeCalibrationMode", "rate_space_kinetic_calibrated")),
             stoichiometryMode=str(s_opts.get("stoichiometryMode", "fixed_canonical")),
             localAccessibilityMode=str(s_opts.get("localAccessibilityMode", "off")),
+            calibrationDirectGain=float(s_opts.get("calibrationDirectGain", 1.84)),
+            calibrationIndirectGain=float(s_opts.get("calibrationIndirectGain", 2.25)),
+            cdsSpongeOverlapMode=str(s_opts.get("cdsSpongeOverlapMode", "non_overlapping_r07")),
         )
         res = B.run_option_mirna_perturbation(db, req_s, temp)
         pred_raw, rows_b, *_ = B._read_pred_and_rows(temp, jid, res)
@@ -320,7 +353,7 @@ def _run_single_contrast_modes(conn, db: Path, temp: Path, dbhash: str, pid: int
             configs[cm_name] = st["effectiveModelConfigHash"]
         if rec_occ:
             b_map_a = st.get("boundAgo2ByGeneDataA") or {}
-            base_occ_canonical = {str(gk): float(b_map_a.get(gk, 0.0)) for gk in ctpm_keys}
+            base_occ_canonical = {str(gk): float(b_map_a.get(gk, 0.0)) for gk in competition_tpm}
             for r_b in (rows_b or []):
                 gs_b = str(r_b.get("Gene_Symbol") or "")
                 if gs_b in ctpm_keys:
@@ -347,12 +380,30 @@ def _run_single_contrast_modes(conn, db: Path, temp: Path, dbhash: str, pid: int
                     ev_raw_v = float(r_b.get("calibrated_ago2_eviction_log2fc") or 0.0)
                     cal_net_v = float(cal_p.get(gs_e, r_b.get("calibrated_log2_fold_change") or 0.0))
                     is_dir_e = bool(r_b.get("is_direct_target"))
-                    # `[P1-3]` Domain-consistent physical eviction derepression head:
-                    # On non-targets (`MRE_pert = 0`), reports pure endogenous AGO2 eviction (`calibrated_ago2_eviction_log2fc`);
-                    # on direct targets (`MRE_pert > 0`), caps at `min(cal_net_v, ev_raw_v)` so net-repressed direct targets
-                    # (`cal_net_v <= 0`) are never falsely ranked as positive derepression candidates.
                     evic_full_map[gs_e] = min(cal_net_v, ev_raw_v) if is_dir_e else ev_raw_v
-            preds_modes["continuous_langmuir_v1_25_2_eviction"] = evic_full_map
+            preds_modes["continuous_langmuir_v1_25_4_eviction"] = evic_full_map
+            configs["continuous_langmuir_v1_25_4_eviction"] = st["effectiveModelConfigHash"]
+        elif "continuous_langmuir_v1_25_3" in cal_targets:
+            evic_v1253_map = {str(gk): 0.0 for gk in cal_p}
+            for r_b in (rows_b or []):
+                gs_e = str(r_b.get("Gene_Symbol") or "")
+                if gs_e:
+                    ev_raw_v = float(r_b.get("calibrated_ago2_eviction_log2fc") or 0.0)
+                    cal_net_v = float(cal_p.get(gs_e, r_b.get("calibrated_log2_fold_change") or 0.0))
+                    is_dir_e = bool(r_b.get("is_direct_target"))
+                    evic_v1253_map[gs_e] = min(cal_net_v, ev_raw_v) if is_dir_e else ev_raw_v
+            preds_modes["continuous_langmuir_v1_25_3_eviction"] = evic_v1253_map
+            configs["continuous_langmuir_v1_25_3_eviction"] = st["effectiveModelConfigHash"]
+        elif "continuous_langmuir_v1_25_2" in cal_targets:
+            evic_v1252_map = {str(gk): 0.0 for gk in cal_p}
+            for r_b in (rows_b or []):
+                gs_e = str(r_b.get("Gene_Symbol") or "")
+                if gs_e:
+                    ev_raw_v = float(r_b.get("calibrated_ago2_eviction_log2fc") or 0.0)
+                    cal_net_v = float(cal_p.get(gs_e, r_b.get("calibrated_log2_fold_change") or 0.0))
+                    is_dir_e = bool(r_b.get("is_direct_target"))
+                    evic_v1252_map[gs_e] = min(cal_net_v, ev_raw_v) if is_dir_e else ev_raw_v
+            preds_modes["continuous_langmuir_v1_25_2_eviction"] = evic_v1252_map
             configs["continuous_langmuir_v1_25_2_eviction"] = st["effectiveModelConfigHash"]
         shutil.rmtree(temp / jid, ignore_errors=True)
 
@@ -532,7 +583,8 @@ def run(args):
                 for zs_m, zs_pred_src in (
                     ("TargetScan", {g: 0.0 for g in nontarget_obs}),
                     ("loading_competition_only", {g: float(preds["loading_competition_only"][g]) for g in nontarget_obs}),
-                    ("continuous_langmuir_v1_25_2_eviction", {g: float(evic_map_c.get(g, preds["continuous_langmuir_v1_25_2"][g])) for g in nontarget_obs}),
+                    ("continuous_langmuir_v1_25_3_eviction", {g: float(preds["continuous_langmuir_v1_25_3_eviction"].get(g, preds["continuous_langmuir_v1_25_3"][g])) for g in nontarget_obs}),
+                    ("continuous_langmuir_v1_25_4_eviction", {g: float(evic_map_c.get(g, preds["continuous_langmuir_v1_25_4"][g])) for g in nontarget_obs}),
                 ):
                     ev_zs = B.evaluate_perturbation_metrics_v14(
                         nontarget_obs, zs_pred_src, set(), set(), math.log2(1.5), is_calibrated_lfc=True
@@ -566,6 +618,17 @@ def run(args):
                     half = B.analysis_mod._student_t_crit_975(df) * se
                     ci = [round(effect-half, 9), round(effect+half, 9)]
                     effect = round(effect, 9)
+                # Per-batch replicate FWL Spearmans for strictly disjoint batch-block sign-flip & library-level delete-1-batch jackknife
+                wb_sp_by_batch = {}
+                d_occ_vec_e = [float(d_occ_c.get(g, 0.0)) for g in eval_genes]
+                p_l7_vec_e = [float(preds["continuous_langmuir_v1_25_4"][g]) for g in eval_genes]
+                res_pred_e = _ols_residualize_1d(p_l7_vec_e, [d_occ_vec_e]) if len(eval_genes) >= 8 else []
+                for t_i, pool_i in zip(treated, pools):
+                    b_tag = f"{cell}:batch{design[t_i]['batchId']}"
+                    wb_lfc_e = (log_expr[eidx, t_i] - np.mean(log_expr[eidx][:, pool_i], axis=1)).tolist()
+                    if len(eval_genes) >= 8:
+                        res_obs_b = _ols_residualize_1d(wb_lfc_e, [d_occ_vec_e])
+                        wb_sp_by_batch[b_tag] = float(_spearman_corr_1d(res_pred_e, res_obs_b))
                 rec = dict(cohort=cell, condition=cond, guide=guide, configHashes=configs, nGenes=len(ctpm),
                            competitionBackgroundGeneCount=len(competition_tpm),
                            geneSetSha256=B._sha256_gene_list(set(ctpm)), directTargets=len(direct),
@@ -574,9 +637,10 @@ def run(args):
                            controlsByTreated=[[design[i]["sampleId"] for i in pool] for pool in pools],
                            metrics=vals,
                            zeroSiteBlindSpotMetrics=zero_site_metrics,
-                           _fwlTriples=[(float(d_occ_c.get(g, 0.0)), float(preds["continuous_langmuir_v1_25_2"][g]), float(observed[g])) for g in eval_genes],
-                           _oofPayload=(dict(observed), set(direct), dict(oof_chs_c)),
-                           _baseOccSample=(ctpm, b_occ_c) if cond == sorted_guides[0][0] else None)
+                           _fwlTriples=[(float(d_occ_c.get(g, 0.0)), float(preds["continuous_langmuir_v1_25_4"][g]), float(observed[g])) for g in eval_genes],
+                           _wbFwlSpearmanByBatch=wb_sp_by_batch,
+                           _oofPayload=(dict(observed), set(direct), dict(oof_chs_c), dict(ctpm)),
+                           _baseOccSample=(competition_tpm, b_occ_c) if (hela and cond == sorted_guides[0][0]) else None)
                 matched_pairs = [(t, c) for t in treated for c, lib in enumerate(design)
                                  if lib["condition"] == "lsy6" and lib["batchId"] == design[t]["batchId"]]
                 lsy_observed = {}
@@ -629,69 +693,143 @@ def run(args):
     fwl_contrast_records = []
     occ_preview_rows = []
     oof_records = []
+    wb_sps_by_batch_all: dict[str, list[float]] = {}
+    contrast_wb_maps: list[tuple[str, dict[str, float], float]] = []
     for r in contrasts:
         fwl_triples = r.pop("_fwlTriples", None) or []
+        wb_b_map = r.pop("_wbFwlSpearmanByBatch", None) or {}
         oof_tup = r.pop("_oofPayload", None)
         base_occ_tup = r.pop("_baseOccSample", None)
-        fwl_contrast_records.append({"contrastId": f"{r['cohort']}:{r['condition']}", "genes": fwl_triples})
+        cid_s = f"{r['cohort']}:{r['condition']}"
+        fwl_contrast_records.append({"contrastId": cid_s, "genes": fwl_triples})
+        if len(fwl_triples) >= 8:
+            d_v = [float(t[0]) for t in fwl_triples]
+            p_v = [float(t[1]) for t in fwl_triples]
+            y_v = [float(t[2]) for t in fwl_triples]
+            c_sp = float(_spearman_corr_1d(_ols_residualize_1d(p_v, [d_v]), _ols_residualize_1d(y_v, [d_v])))
+        else:
+            c_sp = 0.0
+        contrast_wb_maps.append((cid_s, wb_b_map, c_sp))
+        for bk, sp_bv in wb_b_map.items():
+            wb_sps_by_batch_all.setdefault(bk, []).append(float(sp_bv))
         if oof_tup is not None:
-            oof_records.append((r["cohort"], r["condition"], oof_tup[0], oof_tup[1], oof_tup[2]))
+            oof_records.append((r["cohort"], r["condition"], oof_tup[0], oof_tup[1], oof_tup[2], oof_tup[3]))
         if base_occ_tup is not None and not occ_preview_rows:
             ctpm_s, b_occ_s = base_occ_tup
             for gk, tv in sorted(ctpm_s.items()):
+                gk_u = str(gk).strip().upper()
                 occ_preview_rows.append(
                     {
-                        "Gene_Symbol": gk,
+                        "Gene_Symbol": gk_u,
                         "dataA_tpm": float(tv),
                         "baseline_bound_ago2_per_mrna": float(b_occ_s.get(gk, 0.0)),
-                        "utr_length_nt": float(atlas_v124.gene_utr_length_nt.get(gk, 1280.0)),
+                        "utr_length_nt": float(atlas_v124.gene_utr_length_nt.get(gk_u, 1280.0)),
+                        "local_au_fraction": atlas_v124.gene_utr_au_fraction.get(gk_u),
                     }
                 )
+    ordered_batch_ids = sorted(wb_sps_by_batch_all.keys())
+    tot_wb_reps = max(1, sum(len(v) for v in wb_sps_by_batch_all.values()))
+    batch_audit_records = []
+    lob_jackknife_means = []
+    for bk in ordered_batch_ids:
+        b_vals = wb_sps_by_batch_all[bk]
+        z_b = float(sum(b_vals) / len(b_vals))
+        w_b = float(sum(b_vals) / tot_wb_reps)
+        batch_audit_records.append(
+            {
+                "batchId": bk,
+                "nReplicateContrasts": len(b_vals),
+                "withinBatchMeanFwlSpearman": z_b,
+                "batchContributionToGrandMean": w_b,
+            }
+        )
+        # Library-level delete-1-batch block jackknife across all 28 contrasts when batch `bk` is completely dropped
+        lob_c_sps = []
+        for _cid_s, wb_map_k, full_sp_k in contrast_wb_maps:
+            if bk not in wb_map_k:
+                lob_c_sps.append(full_sp_k)
+            else:
+                rem_sps = [sv for b_other, sv in wb_map_k.items() if b_other != bk]
+                if rem_sps:
+                    lob_c_sps.append(float(sum(rem_sps) / len(rem_sps)))
+        lob_jackknife_means.append(float(sum(lob_c_sps) / max(1, len(lob_c_sps))))
     two_stage_audit = evaluate_two_stage_biophysical_audit(
         contrast_records=fwl_contrast_records,
         gene_occupancy_rows=occ_preview_rows,
+        batch_records=batch_audit_records,
+        leave_one_batch_out_means=lob_jackknife_means,
     )
 
-    # G-13: Strict Out-of-Fold LOPO (28-fold) and Cross-Cell-Line LOCO (2-fold: HeLa <-> HEK293FT) Calibration Audit
-    def _fit_channel_gains_ols(train_indices: list[int]) -> tuple[float, float]:
-        num_d = den_d = num_i = den_i = 0.0
-        for idx_tr in train_indices:
-            _coh, _cnd, obs_tr, dir_tr, chs_tr = oof_records[idx_tr]
-            for gk, y_obs in obs_tr.items():
-                raw_v, p_ch, i_ch, _hr = chs_tr.get(gk, (0.0, 0.0, 0.0, 0.0))
-                if gk in dir_tr and p_ch < -1e-4:
-                    num_d += p_ch * y_obs
-                    den_d += p_ch * p_ch
-                elif gk not in dir_tr and raw_v > 1e-4:
-                    x_i = i_ch if i_ch > 1e-4 else raw_v
-                    num_i += x_i * y_obs
-                    den_i += x_i * x_i
-        gd = max(0.8, min(3.2, (num_d / den_d) if den_d > 1e-9 else 1.84))
-        gi = max(0.8, min(3.5, (num_i / den_i) if den_i > 1e-9 else 2.25))
-        return round(float(gd), 4), round(float(gi), 4)
-
-    def _score_contrast_with_gains(idx_te: int, gd: float, gi: float) -> dict[str, float]:
-        _coh, _cnd, obs_te, dir_te, chs_te = oof_records[idx_te]
-        pred_te = {}
-        sq_errs = []
-        for gk, y_obs in obs_te.items():
-            raw_v, p_ch, i_ch, hr_v = chs_te.get(gk, (0.0, 0.0, 0.0, 0.0))
-            yc = calibrate_perturbation_log2fc(
+    # G-13 & D-05: Symmetric Out-of-Fold LOPO (28-fold) and Cross-Cell-Line LOCO (2-fold: HeLa <-> HEK293FT) Calibration Audit
+    # Uses label-free physical baseline-TPM simplex closure `Delta_simplex(gd, gi) = -log2(sum_g (TPM_0,g / sum TPM_0) * 2^{y_open_g})`
+    # identically in BOTH training and held-out test folds (`0` test-fold RNA-seq labels!), plus transparent audit of within-batch
+    # LOO-mimic shared-control eviction cancellation (`(M_b - 1) / M_b` common endogenous displacement subtracted by mimic controls).
+    def _predict_open_and_closed_lfc_for_contrast(
+        ctpm_map: dict[str, float],
+        obs_keys,
+        dir_set: set[str],
+        chs_map: dict[str, tuple[float, float, float, float]],
+        gd: float,
+        gi: float,
+    ) -> tuple[dict[str, float], float]:
+        y_open_map: dict[str, float] = {}
+        w_tot = 0.0
+        w_surv = 0.0
+        for gk in obs_keys:
+            raw_v, p_ch, i_ch, hr_v = chs_map.get(gk, (0.0, 0.0, 0.0, 0.0))
+            hr_kin = (
+                math.log2(1.0 + max(0.0, float(gi)) * (math.pow(2.0, min(6.0, hr_v)) - 1.0))
+                if hr_v > 0.0
+                else 0.0
+            )
+            yo = calibrate_perturbation_log2fc(
                 raw_v,
-                is_direct_target=(gk in dir_te),
+                is_direct_target=(gk in dir_set),
                 direct_gain=gd,
                 indirect_gain=gi,
-                calibration_mode="nested_cv_calibrated",
+                calibration_mode="rate_space_kinetic_calibrated",
                 perturbed_mirna_log2fc=p_ch,
                 endogenous_displacement_log2fc=i_ch,
-                max_post_transcriptional_headroom_log2fc=max(0.0, float(gi)) * hr_v,
+                max_post_transcriptional_headroom_log2fc=hr_kin,
             )
-            pred_te[gk] = yc
-            sq_errs.append((y_obs - yc) ** 2)
+            y_open_map[gk] = yo
+            tpm0 = max(0.0, float(ctpm_map.get(gk, 0.0)))
+            if tpm0 > 0.0:
+                w_tot += tpm0
+                w_surv += tpm0 * math.pow(2.0, max(-8.0, min(8.0, yo)))
+        simplex_shift = -math.log2(max(1e-12, w_surv / w_tot)) if w_tot > 0.0 else 0.0
+        y_closed_map = {gk: yo + simplex_shift for gk, yo in y_open_map.items()}
+        return y_closed_map, simplex_shift
+
+    def _fit_channel_gains_ols(train_indices: list[int]) -> tuple[float, float]:
+        gd_cur, gi_cur = 1.84, 2.25
+        for _it_ols in range(2):
+            num_d = den_d = num_i = den_i = 0.0
+            for idx_tr in train_indices:
+                _coh, _cnd, obs_tr, dir_tr, chs_tr, ctpm_tr = oof_records[idx_tr]
+                _, sim_shift = _predict_open_and_closed_lfc_for_contrast(ctpm_tr, obs_tr.keys(), dir_tr, chs_tr, gd_cur, gi_cur)
+                for gk, y_obs in obs_tr.items():
+                    y_open_est = float(y_obs) - sim_shift
+                    raw_v, p_ch, i_ch, hr_v = chs_tr.get(gk, (0.0, 0.0, 0.0, 0.0))
+                    if gk in dir_tr and p_ch < -1e-4:
+                        num_d += p_ch * y_open_est
+                        den_d += p_ch * p_ch
+                    elif gk not in dir_tr and i_ch > 0.005 and hr_v >= 0.03:
+                        num_i += i_ch * y_open_est
+                        den_i += i_ch * i_ch
+            gd_cur = max(0.8, min(3.2, (num_d / den_d) if den_d > 1e-9 else 1.84))
+            gi_cur = max(0.8, min(3.5, (num_i / den_i) if den_i > 1e-9 else 2.25))
+        return round(float(gd_cur), 4), round(float(gi_cur), 4)
+
+    def _score_contrast_with_gains(idx_te: int, gd: float, gi: float) -> dict[str, float]:
+        _coh, _cnd, obs_te, dir_te, chs_te, ctpm_te = oof_records[idx_te]
+        pred_te, sim_shift_te = _predict_open_and_closed_lfc_for_contrast(ctpm_te, obs_te.keys(), dir_te, chs_te, gd, gi)
+        sq_errs = [(float(y_obs) - pred_te[gk]) ** 2 for gk, y_obs in obs_te.items()]
         ev_te = B.evaluate_perturbation_metrics_v14(obs_te, pred_te, dir_te, set(), math.log2(1.5), is_calibrated_lfc=True)
         return {
             "cal_slope_all": float(ev_te["cal_slope_all"]) if ev_te.get("cal_slope_all") is not None else 0.0,
             "rmse_all": math.sqrt(sum(sq_errs) / max(1, len(sq_errs))),
+            "simplexClosureShiftLog2FC": round(float(sim_shift_te), 6),
             "cand_count_down_1_5x": float(ev_te.get("cand_count_down_1_5x") or 0.0),
             "cand_count_up_1_5x": float(ev_te.get("cand_count_up_1_5x") or 0.0),
             "prec_down_1_5x": float(ev_te["prec_down_1_5x"]) if ev_te.get("prec_down_1_5x") is not None else float("nan"),
@@ -720,7 +858,18 @@ def run(args):
         return out_a
 
     calibration_oof_audit = {
-        "fixedCanonicalGains": {"directGain": 1.84, "indirectGain": 2.25},
+        "closureMethodology": "symmetric_train_and_test_label_free_baseline_tpm_simplex_closure",
+        "fixedCanonicalGains": {
+            "directGain": 1.84,
+            "indirectGain": 2.25,
+            "referenceContrastType": "mock_controlled_perturbation_vs_untransfected_or_mock_baseline",
+        },
+        "looSharedMimicControlAttenuationNote": (
+            "In GSE140217/GSE140218 acute28 contrasts, each comparator pool consists of other exogenous miRNA transfections "
+            "within the same batch (within_batch_other_transfections_LOO) rather than an untransfected/mock control; because "
+            "every comparator mimic library also displaces ~27% of endogenous AGO2 guides, shared endogenous eviction cancels "
+            "in LOO-mimic contrasts relative to true Mock-referenced transfections (EXT-02 GSE52530/GSE197483)."
+        ),
         "leaveOnePerturbationOut28Fold": {
             "nFolds": len(lopo_fold_rows),
             "macroMeanOutOfFold": _agg_oof(lopo_fold_rows),
@@ -743,7 +892,7 @@ def run(args):
     }
 
     zero_site_macro: dict[str, dict[str, float | None]] = {}
-    for zs_m in ("TargetScan", "loading_competition_only", "continuous_langmuir_v1_25_2_eviction"):
+    for zs_m in ("TargetScan", "loading_competition_only", "continuous_langmuir_v1_25_3_eviction", "continuous_langmuir_v1_25_4_eviction"):
         zero_site_macro[zs_m] = {}
         for zk in ("roc_up_zero_site", "ap_up_zero_site", "hits_up_at_20_zero_site", "physiological_up_0_25_cand_count", "physiological_up_0_25_precision"):
             zvs = [
@@ -830,7 +979,7 @@ def run(args):
 
     manifest = dict(externalEvidenceSchemaVersion=B.EXTERNAL_EVIDENCE_SCHEMA_VERSION, modelVersion=B.MODEL_VERSION,
         analysisStateSchemaVersion=B.ANALYSIS_STATE_SCHEMA_VERSION, codeProvenanceVersion=B.CODE_PROVENANCE_VERSION,
-        referenceDbContentHash=dbhash, codeFilesSha256={name:B._sha256_file(ROOT / name) for name in SOURCE_FILES},
+        referenceDbContentHash=dbhash, codeFilesSha256={name: B._sha256_file(resolve_provenance_single_file(name, ROOT) or (ROOT / name)) for name in SOURCE_FILES},
         calibrationCoefficientProvenance=dict(CALIBRATION_COEFFICIENT_PROVENANCE),
         geoBenchmarkInputsSha256=input_hashes, acute28EffectiveConfigHashes=sorted({v for r in contrasts for v in r["configHashes"].values()}),
         acute28EvaluatedGeneSetsDigestSha256=digest([r["geneSetSha256"] for r in contrasts]),
@@ -895,20 +1044,22 @@ def render_ablation_markdown(report: dict) -> str:
             f"| `{lc_row['ablationId']}` | {_f_wl(cm['roc_up_all'])} | {_f_wl(cm['ap_up_all'])} "
             f"| {_f_wl(cm['hits_up_at_20'], 2)} | {_f_wl(cm['hits_down_at_20'], 2)} | {_f_wl(cm['cal_slope_all'], 4)} |"
         )
+    s1_a = two_stage_audit["stage1OccupancyAudit"]
     s2_b = two_stage_audit["stage2PostBindingOrthogonalAudit"]
     sp_mean = s2_b.get("meanOccupancyOrthogonalResidualSpearman")
     sp_s = f"{float(sp_mean):+.6f}" if sp_mean is not None else "NA"
     md_ab.extend([
         "",
-        "## 3. Two-Stage Orthogonal Biophysical Audit (`Stage-A` Occupancy vs `Stage-B` FWL Post-Binding Efficacy)",
+        "## 3. Two-Stage Orthogonal Biophysical Audit (`Stage-A` Occupancy vs `Stage-B` Exploratory Disjoint-Batch FWL Residual)",
         "",
-        f"- **Stage-A Occupancy Invariants**: RBNS hierarchy = `{two_stage_audit['stage1OccupancyAudit']['rbnsCanonicalSeedHierarchyVerified']}`, "
-        f"5-nt / 7-nt steric clash co-occupancy = `{two_stage_audit['stage1OccupancyAudit']['coOccupancyProbabilityGap5nt']}` / `{two_stage_audit['stage1OccupancyAudit'].get('coOccupancyProbabilityGap7nt', 0.0)}`, "
-        f"18-nt TNRC6 cooperativity gain = `{two_stage_audit['stage1OccupancyAudit']['tnrc6CooperativityOccupancyGainGap18nt']:+.6f}`.",
-        f"- **Stage-B FWL Occupancy-Conditioned Post-Binding Residual (`N = {s2_b['evaluatedContrastCount']}` Contrasts)**: "
-        f"mean FWL Spearman = `{sp_s}` (`95% CI = {s2_b['residualSpearman95PctCi']}`), "
-        f"positive contrasts = `{s2_b['positiveResidualContrastCount']}/{s2_b['evaluatedContrastCount']}`, "
-        f"cluster sign-flip two-sided `p = {s2_b['clusterSignFlipTwoSidedPValue']}`.",
+        f"- **Stage-A Occupancy & Sequence-Derived GRCh38 3'UTR AU Control**: RBNS hierarchy = `{s1_a['rbnsCanonicalSeedHierarchyVerified']}`, "
+        f"5-nt / 7-nt steric clash co-occupancy = `{s1_a['coOccupancyProbabilityGap5nt']}` / `{s1_a.get('coOccupancyProbabilityGap7nt', 0.0)}`, "
+        f"18-nt TNRC6 cooperativity gain = `{s1_a['tnrc6CooperativityOccupancyGainGap18nt']:+.6f}`, "
+        f"HeLa AGO2-RIP partial Spearman controlling `log2(TPM+1)` & real GRCh38 3'UTR AU (`N = {s1_a.get('ripMatchedGeneCount')}` expressed RIP genes, `std(AU) = {s1_a.get('auFractionStd')}`) = `{s1_a.get('ripPartialSpearmanControllingTpmAndAu')}` (`0` constant-`0.55` imputations).",
+        f"- **Stage-B Exploratory FWL Occupancy-Conditioned Post-Binding Residual (`N = {s2_b['evaluatedContrastCount']}` Contrasts Across `G = {s2_b.get('disjointBatchCount')}` Disjoint Batches)**: "
+        f"mean FWL Spearman = `{sp_s}` (`delete-1-batch block-jackknife t_7 95% CI = {s2_b['residualSpearman95PctCi']}`), "
+        f"positive batches = `{s2_b.get('positiveBatchCount')}/{s2_b.get('disjointBatchCount')}`, "
+        f"exact $2^8 = 256$ disjoint-batch sign-flip two-sided `p = {s2_b['clusterSignFlipTwoSidedPValue']}` (`{s2_b.get('evidenceQualification')}`).",
     ])
     oof_a = report.get("calibrationOutOfFoldAudit") or {}
     if oof_a:
@@ -916,13 +1067,13 @@ def render_ablation_markdown(report: dict) -> str:
         loco_m = (oof_a.get("leaveOneCellLineOut2Fold") or {}).get("macroMean28CrossCellLine") or {}
         md_ab.extend([
             "",
-            "## 4. Out-of-Fold Amplitude Calibration Audit (28-Fold LOPO & 2-Fold Cross-Cell-Line LOCO)",
+            "## 4. Symmetric Out-of-Fold Amplitude Calibration Audit (28-Fold LOPO & 2-Fold Cross-Cell-Line LOCO)",
             "",
             "| Evaluation Regime | Mean Calib Slope | Mean RMSE (log2FC) | Down >=1.5x Cands | Down >=1.5x Precision |",
             "|---|---:|---:|---:|---:|",
-            f"| Fixed Canonical (`1.84 / 2.25`) | {_fmt_opt(scores['continuous_langmuir_v1_25_2'].get('cal_slope_all'), 4)} | NA | {_fmt_opt(scores['continuous_langmuir_v1_25_2'].get('cand_count_down_1_5x'), 2)} | {_fmt_opt(scores['continuous_langmuir_v1_25_2'].get('prec_down_1_5x'), 4)} |",
-            f"| **28-Fold Leave-One-Perturbation-Out (`LOPO OOF`)** | {_fmt_opt(lopo_m.get('cal_slope_all'), 4)} | {_fmt_opt(lopo_m.get('rmse_all'), 4)} | {_fmt_opt(lopo_m.get('cand_count_down_1_5x'), 2)} | {_fmt_opt(lopo_m.get('prec_down_1_5x'), 4)} |",
-            f"| **2-Fold Leave-One-Cell-Line-Out (`HeLa <-> HEK293FT LOCO`)** | {_fmt_opt(loco_m.get('cal_slope_all'), 4)} | {_fmt_opt(loco_m.get('rmse_all'), 4)} | {_fmt_opt(loco_m.get('cand_count_down_1_5x'), 2)} | {_fmt_opt(loco_m.get('prec_down_1_5x'), 4)} |",
+            f"| Fixed Canonical (`1.84 / 2.25`, Mock-referenced prior) | {_fmt_opt(scores['continuous_langmuir_v1_25_4'].get('cal_slope_all'), 4)} | NA | {_fmt_opt(scores['continuous_langmuir_v1_25_4'].get('cand_count_down_1_5x'), 2)} | {_fmt_opt(scores['continuous_langmuir_v1_25_4'].get('prec_down_1_5x'), 4)} |",
+            f"| **28-Fold Leave-One-Perturbation-Out (`LOPO OOF`, symmetric simplex closure)** | {_fmt_opt(lopo_m.get('cal_slope_all'), 4)} | {_fmt_opt(lopo_m.get('rmse_all'), 4)} | {_fmt_opt(lopo_m.get('cand_count_down_1_5x'), 2)} | {_fmt_opt(lopo_m.get('prec_down_1_5x'), 4)} |",
+            f"| **2-Fold Leave-One-Cell-Line-Out (`HeLa <-> HEK293FT LOCO`, symmetric simplex closure)** | {_fmt_opt(loco_m.get('cal_slope_all'), 4)} | {_fmt_opt(loco_m.get('rmse_all'), 4)} | {_fmt_opt(loco_m.get('cand_count_down_1_5x'), 2)} | {_fmt_opt(loco_m.get('prec_down_1_5x'), 4)} |",
         ])
     zs_a = report.get("zeroSiteBlindSpotMacroMean28") or {}
     if zs_a:
@@ -935,8 +1086,8 @@ def render_ablation_markdown(report: dict) -> str:
         ])
         for zs_k, zs_lbl in (
             ("TargetScan", "Static TargetScan 8.0 (`0.0` blind spot)"),
-            ("loading_competition_only", "MiRAGE `loading_competition_only` (`L2`)"),
-            ("continuous_langmuir_v1_25_2_eviction", "MiRAGE `v1.25.2` Physical Eviction Head (`calibrated_ago2_eviction_log2fc` on `MRE_pert = 0`)"),
+            ("loading_competition_only", "MiRAGE `loading_competition_only` (`L2` — Recommended Top-20 Derepression Screener)"),
+            ("continuous_langmuir_v1_25_4_eviction", "MiRAGE `v1.25.4` Physical Eviction Head (`calibrated_ago2_eviction_log2fc` on `MRE_pert = 0`)"),
         ):
             zr = zs_a.get(zs_k) or {}
             md_ab.append(
@@ -944,23 +1095,37 @@ def render_ablation_markdown(report: dict) -> str:
                 f"| {_fmt_opt(zr.get('hits_up_at_20_zero_site'), 2)} | {_fmt_opt(zr.get('physiological_up_0_25_cand_count'), 2)} "
                 f"| {_fmt_opt(zr.get('physiological_up_0_25_precision'), 4)} |"
             )
-    if "continuous_langmuir_v1_25_2" in scores and "continuous_langmuir_v1_25_2_eviction" in scores:
-        sc_net = scores["continuous_langmuir_v1_25_2"]
-        sc_evi = scores["continuous_langmuir_v1_25_2_eviction"]
+    if "continuous_langmuir_v1_25_4" in scores and "continuous_langmuir_v1_25_4_eviction" in scores:
+        sc_net = scores["continuous_langmuir_v1_25_4"]
+        sc_evi = scores["continuous_langmuir_v1_25_4_eviction"]
+        sc_v1253 = scores.get("continuous_langmuir_v1_25_3") or {}
+        sc_v1252 = scores.get("continuous_langmuir_v1_25_2") or {}
         sc_v1251 = scores.get("continuous_langmuir_v1_25_1") or {}
         sc_v1250 = scores.get("continuous_langmuir_v1_25_0") or {}
         sc_v1241 = scores.get("continuous_langmuir_v1_24_1") or {}
+        sc_v1240 = scores.get("continuous_langmuir_v1_24_0") or {}
+        sc_v1235 = scores.get("continuous_langmuir_v1_23_5") or {}
+        sc_l2 = scores.get("loading_competition_only") or {}
         md_ab.extend([
             "",
-            "## 6. Dual Causal Head & Historical Preset Comparison (`v1.24.1` vs `v1.25.0` vs `v1.25.1` vs `v1.25.2`)",
+            "## 6. Dual Causal Head & 8-Version Historical Preset Comparison (`v1.23.5` .. `v1.25.4`)",
             "",
             "| Causal Head / Historical Preset | Down Hits@20 | Up Hits@20 | Up ROC-AUC | Up AP | Calib Slope |",
             "|---|---:|---:|---:|---:|---:|",
-            f"| `continuous_langmuir_v1_24_1` (Historical `v1.24.1`, 13-nt clash, 1D `ln K_D` S3) | {_fmt_opt(sc_v1241.get('hits_down_at_20'), 2)} | {_fmt_opt(sc_v1241.get('hits_up_at_20'), 2)} | {_fmt_opt(sc_v1241.get('roc_up_all'), 4)} | {_fmt_opt(sc_v1241.get('ap_up_all'), 4)} | {_fmt_opt(sc_v1241.get('cal_slope_all'), 4)} |",
+            f"| `continuous_langmuir_v1_23_5` (Historical `v1.23.5`, 7-nt clash, additive CDS+S1, 1D `ln K_D` S3) | {_fmt_opt(sc_v1235.get('hits_down_at_20'), 2)} | {_fmt_opt(sc_v1235.get('hits_up_at_20'), 2)} | {_fmt_opt(sc_v1235.get('roc_up_all'), 4)} | {_fmt_opt(sc_v1235.get('ap_up_all'), 4)} | {_fmt_opt(sc_v1235.get('cal_slope_all'), 4)} |",
+            f"| `continuous_langmuir_v1_24_0` (Historical `v1.24.0`, 13-nt clash, additive CDS+S1, 1D `ln K_D` S3) | {_fmt_opt(sc_v1240.get('hits_down_at_20'), 2)} | {_fmt_opt(sc_v1240.get('hits_up_at_20'), 2)} | {_fmt_opt(sc_v1240.get('roc_up_all'), 4)} | {_fmt_opt(sc_v1240.get('ap_up_all'), 4)} | {_fmt_opt(sc_v1240.get('cal_slope_all'), 4)} |",
+            f"| `continuous_langmuir_v1_24_1` (Historical `v1.24.1`, 13-nt clash, R-07 non-overlapping CDS+S1, 1D `ln K_D` S3) | {_fmt_opt(sc_v1241.get('hits_down_at_20'), 2)} | {_fmt_opt(sc_v1241.get('hits_up_at_20'), 2)} | {_fmt_opt(sc_v1241.get('roc_up_all'), 4)} | {_fmt_opt(sc_v1241.get('ap_up_all'), 4)} | {_fmt_opt(sc_v1241.get('cal_slope_all'), 4)} |",
             f"| `continuous_langmuir_v1_25_0` (Historical `v1.25.0`, 7-nt clash, bivariate flat-UTR S3) | {_fmt_opt(sc_v1250.get('hits_down_at_20'), 2)} | {_fmt_opt(sc_v1250.get('hits_up_at_20'), 2)} | {_fmt_opt(sc_v1250.get('roc_up_all'), 4)} | {_fmt_opt(sc_v1250.get('ap_up_all'), 4)} | {_fmt_opt(sc_v1250.get('cal_slope_all'), 4)} |",
             f"| `continuous_langmuir_v1_25_1` (Historical `v1.25.1`, 7-nt clash, full-`L_UTR` decay S3) | {_fmt_opt(sc_v1251.get('hits_down_at_20'), 2)} | {_fmt_opt(sc_v1251.get('hits_up_at_20'), 2)} | {_fmt_opt(sc_v1251.get('roc_up_all'), 4)} | {_fmt_opt(sc_v1251.get('ap_up_all'), 4)} | {_fmt_opt(sc_v1251.get('cal_slope_all'), 4)} |",
-            f"| **`continuous_langmuir_v1_25_2` (Canonical Net Transcriptome Head, `d_bound` S3)** | **{_fmt_opt(sc_net.get('hits_down_at_20'), 2)}** | **{_fmt_opt(sc_net.get('hits_up_at_20'), 2)}** | **{_fmt_opt(sc_net.get('roc_up_all'), 4)}** | **{_fmt_opt(sc_net.get('ap_up_all'), 4)}** | **{_fmt_opt(sc_net.get('cal_slope_all'), 4)}** |",
-            f"| **`continuous_langmuir_v1_25_2_eviction` (Domain-Consistent Physical Eviction Derepression Head)** | {_fmt_opt(sc_evi.get('hits_down_at_20'), 2)} | **{_fmt_opt(sc_evi.get('hits_up_at_20'), 2)}** | **{_fmt_opt(sc_evi.get('roc_up_all'), 4)}** | **{_fmt_opt(sc_evi.get('ap_up_all'), 4)}** | {_fmt_opt(sc_evi.get('cal_slope_all'), 4)} |",
+            f"| `continuous_langmuir_v1_25_2` (Historical `v1.25.2`, 7-nt clash, geometric-mean `d_bound` S3) | {_fmt_opt(sc_v1252.get('hits_down_at_20'), 2)} | {_fmt_opt(sc_v1252.get('hits_up_at_20'), 2)} | {_fmt_opt(sc_v1252.get('roc_up_all'), 4)} | {_fmt_opt(sc_v1252.get('ap_up_all'), 4)} | {_fmt_opt(sc_v1252.get('cal_slope_all'), 4)} |",
+            f"| `continuous_langmuir_v1_25_3` (Historical `v1.25.3`, 7-nt clash, pure `d_bound` S3 without closed-loop `L_UTR`) | {_fmt_opt(sc_v1253.get('hits_down_at_20'), 2)} | {_fmt_opt(sc_v1253.get('hits_up_at_20'), 2)} | {_fmt_opt(sc_v1253.get('roc_up_all'), 4)} | {_fmt_opt(sc_v1253.get('ap_up_all'), 4)} | {_fmt_opt(sc_v1253.get('cal_slope_all'), 4)} |",
+            f"| **`continuous_langmuir_v1_25_4` (Canonical Net Transcriptome Head, Tandem-APA closed-loop `L_UTR` + `d_bound` S3)** | **{_fmt_opt(sc_net.get('hits_down_at_20'), 2)}** | **{_fmt_opt(sc_net.get('hits_up_at_20'), 2)}** | **{_fmt_opt(sc_net.get('roc_up_all'), 4)}** | **{_fmt_opt(sc_net.get('ap_up_all'), 4)}** | **{_fmt_opt(sc_net.get('cal_slope_all'), 4)}** |",
+            f"| **`continuous_langmuir_v1_25_4_eviction` (Domain-Consistent Physical Eviction Derepression Head)** | {_fmt_opt(sc_evi.get('hits_down_at_20'), 2)} | **{_fmt_opt(sc_evi.get('hits_up_at_20'), 2)}** | **{_fmt_opt(sc_evi.get('roc_up_all'), 4)}** | **{_fmt_opt(sc_evi.get('ap_up_all'), 4)}** | {_fmt_opt(sc_evi.get('cal_slope_all'), 4)} |",
+            "",
+            "## 7. Task-Specific Model Selection Guide (`L2` Top-20 Derepression Screener vs `L7` Coupled Transcriptome Physics)",
+            "",
+            f"- **Top-20 Indirect Derepression Candidate Selection (`Up Hits@20`)**: Use `loading_competition_only` (`L2`, `Up Hits@20 = {_fmt_opt(sc_l2.get('hits_up_at_20'), 2)}`, `Up AP = {_fmt_opt(sc_l2.get('ap_up_all'), 4)}`). Under `35%` exogenous mimic loading with `f_eff = 0.85` and `tau = 2.5`, shared apo-AGO2 turnover bounds global endogenous guide eviction to `27.2%` (`~ +0.10 to +0.35 log2FC`), which is physically below a `1.5x` (`+0.585 log2FC`) amplitude threshold (`0` genes predicted `>= +0.585 log2FC` purely by passive eviction) while `L2` isolates pure high-affinity endogenous loading displacement.",
+            f"- **Direct Repression Ranking (`Down Hits@20`), Whole-Transcriptome `Up ROC-AUC`, Quantitative Calibration, & 4-Arm Rescue**: Use `continuous_langmuir_v1_25_4` (`L7`, `Down Hits@20 = {_fmt_opt(sc_net.get('hits_down_at_20'), 2)}`, `Up ROC-AUC = {_fmt_opt(sc_net.get('roc_up_all'), 4)}`, `Calib Slope = {_fmt_opt(sc_net.get('cal_slope_all'), 4)}`).",
         ])
     return "\n".join(md_ab) + "\n"
 

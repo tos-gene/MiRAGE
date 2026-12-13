@@ -19,7 +19,14 @@ __all__ = [
     'run_option_reverse_mirage',
 ]
 
-def run_option_reverse_mirage(db_path: Path, payload: dict[str, Any], results_root: Path) -> dict[str, Any]:
+def run_option_reverse_mirage(
+    db_path: Path,
+    payload: dict[str, Any],
+    results_root: Path,
+    *,
+    transient_observed_path: Path | None = None,
+    transient_observed_label: str | None = None,
+) -> dict[str, Any]:
     """Infer candidate seed families via competitive target-concordance enrichment from observed RNA-seq."""
     job_id = str(payload.get("jobId") or "").strip()
     if not job_id:
@@ -32,6 +39,8 @@ def run_option_reverse_mirage(db_path: Path, payload: dict[str, Any], results_ro
             conn=conn,
             site_bundle=site_bundle,
             pinned_db_hash=pinned_db_hash,
+            transient_observed_path=transient_observed_path,
+            transient_observed_label=transient_observed_label,
         )
 
 
@@ -43,6 +52,8 @@ def _run_option_reverse_mirage_impl(
     conn: sqlite3.Connection,
     site_bundle: dict[str, Any],
     pinned_db_hash: str,
+    transient_observed_path: Path | None = None,
+    transient_observed_label: str | None = None,
 ) -> dict[str, Any]:
     """Snapshot-pinned implementation of Reverse MiRAGE with 4-level donor/biosample/re-measurement/batch inference."""
     job_id = str(payload.get("jobId") or "").strip()
@@ -523,9 +534,23 @@ def _run_option_reverse_mirage_impl(
     else:
         direct_lfc_override = None
         raw_b64 = str(payload.get("observedRnaBase64") or "").strip()
-        raw_name = str(payload.get("observedRnaFileName") or "observed_rnaseq.csv").strip()
+        raw_name = str(payload.get("observedRnaFileName") or transient_observed_label or "observed_rnaseq.csv").strip()
         raw_text = str(payload.get("observedRnaText") or "").strip()
-        if raw_b64:
+        if transient_observed_path is not None and transient_observed_path.is_file():
+            # True O(1)-memory line-by-line `.gz` / text streaming parse directly from staged upload path (`P2-2`: ~2.5 MiB RSS!)
+            obs_lbl = transient_observed_label or raw_name or transient_observed_path.name
+            obs_tpm, _obs_zeros, obs_warnings, obs_input_provenance = _ec.parse_rna_table_from_path_with_provenance(
+                transient_observed_path,
+                obs_lbl,
+                preserve_zeros=True,
+                gene_column=obs_gene_col,
+                value_column=obs_val_col,
+                length_column=obs_len_col,
+                input_unit=obs_inp_unit,
+                invalid_gzip_message="Uploaded gzip observed RNA-seq file is invalid or truncated.",
+            )
+            source_label = obs_lbl
+        elif raw_b64:
             try:
                 raw_bytes = base64.b64decode(raw_b64, validate=True)
             except ValueError as exc:

@@ -503,6 +503,17 @@ def evaluate_ext03_trial_bundle(
         "baselineEndogenousLoadedSharePct": base_sh,
         "mediationInputs": med_input,
     }
+    from mirage_core._runtime import resolve_provenance_file_map
+    from mirage_core.atlas_sidecar import SIDECAR_FILENAME
+
+    prov_map = resolve_provenance_file_map(
+        repo_root_p,
+        extra_files=(
+            "server/analysis.py",
+            "scripts/run_benchmark_evaluation.py",
+            f"data/sidecars/{SIDECAR_FILENAME}",
+        ),
+    )
     envelope = {
         "reproducibility_manifest": {
             "externalEvidenceSchemaVersion": B_ev.EXTERNAL_EVIDENCE_SCHEMA_VERSION,
@@ -511,8 +522,8 @@ def evaluate_ext03_trial_bundle(
             "analysisStateSchemaVersion": A.ANALYSIS_STATE_SCHEMA_VERSION,
             "referenceDbContentHash": db_hash,
             "codeFilesSha256": {
-                "server/analysis.py": B_ev._sha256_file(repo_root_p / "server/analysis.py"),
-                "scripts/run_benchmark_evaluation.py": B_ev._sha256_file(repo_root_p / "scripts/run_benchmark_evaluation.py"),
+                rel_p: B_ev._sha256_file(phys_p)
+                for rel_p, phys_p in prov_map.items()
             },
         },
         "prospectiveExperiment": prospective_exp,
@@ -785,7 +796,22 @@ def build_ext03_wetlab_execution_kit(
             f"restrictionSitesClean={mol_safety_cert['restrictionSitesClean']} | "
             f"promoter={mol_safety_cert['recommendedExpressionPromoter']}"
         )
+    def _idt_std_dna_scale(seq_raw: str) -> str:
+        s_str = str(seq_raw or "").strip()
+        has_5phos = s_str.startswith("/5Phos/")
+        clean_bases = "".join(ch for ch in s_str.replace("/5Phos/", "").upper() if ch in "ACGT")
+        n_nt = len(clean_bases)
+        if (not has_5phos) and n_nt <= 60:
+            return "25nm"
+        if n_nt <= 90:
+            return "100nm"
+        return "4nmU"
+
+    dna_order_rows.append(
+        "# H840A_epegRNA_template_cloning: Addgene_174038_pU6_tevopreQ1_GG_acceptor (3-insert / 6-oligo BsaI Golden Gate with /5Phos/ F+E scaffold & auto 25nm/100nm scale; full U6 dsDNA cassette in idt_eblocks_u6_epegRNA.tsv)"
+    )
     dna_order_rows.append("Name\tSequence\tScale\tPurification")
+    eblocks_order_rows = ["Name\tSequence_dsDNA_5to3\tProductType\tLengthBp"]
     if ed_sites:
         mut0 = ed_sites[0].get("mutationDesign") or {}
         if mut0.get("compensatoryRescueMimicRna5to3"):
@@ -798,15 +824,42 @@ def build_ext03_wetlab_execution_kit(
             wt_s_seq = psi0.get("wtSenseDna5to3") or psi0.get("wildTypeSenseDna5to3")
             wt_as_seq = psi0.get("wtAntisenseDna5to3") or psi0.get("wildTypeAntisenseDna5to3")
             if wt_s_seq and wt_as_seq:
-                dna_order_rows.append(f"{top_direct_genes[0]}_psiCHECK2_WT_Sense\t{wt_s_seq}\t25nm\tSTD")
-                dna_order_rows.append(f"{top_direct_genes[0]}_psiCHECK2_WT_Antisense\t{wt_as_seq}\t25nm\tSTD")
-            dna_order_rows.append(f"{top_direct_genes[0]}_psiCHECK2_dMRE_Sense\t{psi0['deltaMreSenseDna5to3']}\t25nm\tSTD")
-            dna_order_rows.append(f"{top_direct_genes[0]}_psiCHECK2_dMRE_Antisense\t{psi0['deltaMreAntisenseDna5to3']}\t25nm\tSTD")
+                dna_order_rows.append(f"{top_direct_genes[0]}_psiCHECK2_WT_Sense\t{wt_s_seq}\t{_idt_std_dna_scale(wt_s_seq)}\tSTD")
+                dna_order_rows.append(f"{top_direct_genes[0]}_psiCHECK2_WT_Antisense\t{wt_as_seq}\t{_idt_std_dna_scale(wt_as_seq)}\tSTD")
+            dna_order_rows.append(f"{top_direct_genes[0]}_psiCHECK2_dMRE_Sense\t{psi0['deltaMreSenseDna5to3']}\t{_idt_std_dna_scale(psi0['deltaMreSenseDna5to3'])}\tSTD")
+            dna_order_rows.append(f"{top_direct_genes[0]}_psiCHECK2_dMRE_Antisense\t{psi0['deltaMreAntisenseDna5to3']}\t{_idt_std_dna_scale(psi0['deltaMreAntisenseDna5to3'])}\tSTD")
         endo0 = mut0.get("endogenousEditingConstructs")
         if isinstance(endo0, dict) and endo0.get("constructReady", True):
-            dna_order_rows.append(
-                f"{top_direct_genes[0]}_H840A_epegRNA_template\t{endo0.get('epegRnaTevopreQ1FullDna5to3', endo0['pegRna3PrimeExtension5to3'])}\t100nm\tSTD"
-            )
+            gg0 = endo0.get("goldenGateAddgene174038Oligos")
+            if (
+                isinstance(gg0, dict)
+                and gg0.get("spacerSense5to3")
+                and gg0.get("extensionSense5to3")
+                and bool(endo0.get("goldenGateBsaIBsmBIClean", True))
+                and bool(gg0.get("inSilicoGoldenGateCircularizedVerified", True))
+            ):
+                sp_s = str(gg0["spacerSense5to3"])
+                sp_a = str(gg0["spacerAntisense5to3"])
+                sc_s = str(gg0.get("scaffoldSense5to3") or "/5Phos/GTTTAAGAGCTATGCTGGAAACAGCATAGCAAGTTTAAATAAGGCTAGTCCGTTATCAACTTGAAAAAGTGGCACCGAGTCG")
+                sc_a = str(gg0.get("scaffoldAntisense5to3") or "/5Phos/GCACCGACTCGGTGCCACTTTTTCAAGTTGATAACGGACTAGCCTTATTTAAACTTGCTATGCTGTTTCCAGCATAGCTCTT")
+                ex_s = str(gg0["extensionSense5to3"])
+                ex_a = str(gg0["extensionAntisense5to3"])
+                dna_order_rows.append(f"{top_direct_genes[0]}_H840A_epegRNA_GG_Spacer_Sense\t{sp_s}\t{_idt_std_dna_scale(sp_s)}\tSTD")
+                dna_order_rows.append(f"{top_direct_genes[0]}_H840A_epegRNA_GG_Spacer_Antisense\t{sp_a}\t{_idt_std_dna_scale(sp_a)}\tSTD")
+                dna_order_rows.append(f"Addgene174038_Universal_FE_GG_Scaffold_Sense_5Phos\t{sc_s}\t{_idt_std_dna_scale(sc_s)}\tSTD")
+                dna_order_rows.append(f"Addgene174038_Universal_FE_GG_Scaffold_Antisense_5Phos\t{sc_a}\t{_idt_std_dna_scale(sc_a)}\tSTD")
+                dna_order_rows.append(f"{top_direct_genes[0]}_H840A_epegRNA_GG_Ext_Sense\t{ex_s}\t{_idt_std_dna_scale(ex_s)}\tSTD")
+                dna_order_rows.append(f"{top_direct_genes[0]}_H840A_epegRNA_GG_Ext_Antisense\t{ex_a}\t{_idt_std_dna_scale(ex_a)}\tSTD")
+            elif len(str(endo0.get("pegRna3PrimeExtension5to3") or "")) <= 90 and bool(endo0.get("goldenGateBsaIBsmBIClean", False)):
+                p_ext_s = str(endo0["pegRna3PrimeExtension5to3"])
+                dna_order_rows.append(
+                    f"{top_direct_genes[0]}_H840A_epegRNA_3pExt\t{p_ext_s}\t{_idt_std_dna_scale(p_ext_s)}\tSTD"
+                )
+            eb_seq = str(endo0.get("u6EblockExpressionCassette5to3") or "")
+            if eb_seq:
+                eblocks_order_rows.append(
+                    f"{top_direct_genes[0]}_H840A_epegRNA_template_U6_eBlock\t{eb_seq}\teBlocks_dsDNA\t{len(eb_seq)}"
+                )
             dna_order_rows.append(
                 f"{top_direct_genes[0]}_HDR_120nt_ssODN\t{endo0.get('hdrSsodnPhosphorothioateSense5to3', endo0['hdrSsodnSenseDna5to3'])}\t100nm\tSTD"
             )
@@ -822,6 +875,7 @@ def build_ext03_wetlab_execution_kit(
                 dna_order_rows.append(f"{top_direct_genes[0]}_{tag_p}_Fwd\t{pr_d['forwardPrimer5to3']}\t25nm\tSTD")
                 dna_order_rows.append(f"{top_direct_genes[0]}_{tag_p}_Rev\t{pr_d['reversePrimer5to3']}\t25nm\tSTD")
     idt_dna_tsv = "\n".join(dna_order_rows) + "\n"
+    idt_eblocks_tsv = "\n".join(eblocks_order_rows) + "\n"
     idt_rna_tsv = "\n".join(rna_order_rows) + "\n"
 
     opt_sh = sweet_spot.get("sweetSpotSharePct")
@@ -863,6 +917,7 @@ def build_ext03_wetlab_execution_kit(
         p_ho = out_p / "heldout_rna_blank.tsv"
         p_m4 = out_p / "mediation_4arm_blank.tsv"
         p_idt_dna = out_p / "idt_dna_bulk_order.tsv"
+        p_idt_eblocks = out_p / "idt_eblocks_u6_epegRNA.tsv"
         p_idt_rna = out_p / "idt_rna_mimic_duplexes.tsv"
         p_js = out_p / "ext03_design_manifest.json"
         p_md.write_text(protocol_md, encoding="utf-8")
@@ -870,6 +925,7 @@ def build_ext03_wetlab_execution_kit(
         p_ho.write_text(blanks_s2["heldoutRnaBlankTsv"], encoding="utf-8")
         p_m4.write_text(blanks_s2["mediation4ArmBlankTsv"], encoding="utf-8")
         p_idt_dna.write_text(idt_dna_tsv, encoding="utf-8")
+        p_idt_eblocks.write_text(idt_eblocks_tsv, encoding="utf-8")
         p_idt_rna.write_text(idt_rna_tsv, encoding="utf-8")
         written = {
             "benchProtocolMarkdown": str(p_md),
@@ -877,13 +933,41 @@ def build_ext03_wetlab_execution_kit(
             "heldoutRnaBlankTsv": str(p_ho),
             "mediation4ArmBlankTsv": str(p_m4),
             "idtDnaBulkOrderTsv": str(p_idt_dna),
+            "idtEblocksU6CassetteTsv": str(p_idt_eblocks),
             "idtRnaMimicDuplexesTsv": str(p_idt_rna),
             "designManifestJson": str(p_js),
         }
 
+    from mirage_core._runtime import resolve_provenance_file_map
+    from mirage_core.atlas_sidecar import SIDECAR_FILENAME
+
+    kit_repo_root = Path(__file__).resolve().parents[1]
+    kit_prov_map = resolve_provenance_file_map(
+        kit_repo_root,
+        extra_files=(
+            "server/analysis.py",
+            "scripts/run_benchmark_evaluation.py",
+            f"data/sidecars/{SIDECAR_FILENAME}",
+        ),
+    )
+    kit_code_shas: dict[str, str] = {}
+    for rel_k, fp_k in kit_prov_map.items():
+        if fp_k.is_file():
+            h_k = hashlib.sha256()
+            with fp_k.open("rb") as fh_k:
+                for ch_k in iter(lambda: fh_k.read(1024 * 1024), b""):
+                    h_k.update(ch_k)
+            kit_code_shas[rel_k] = h_k.hexdigest()
+
     kit_obj: dict[str, Any] = {
-        "schema": "mirage_ext03_wetlab_execution_kit_v1_25_2",
+        "schema": "mirage_ext03_wetlab_execution_kit_v1_25_4",
         "modelVersion": MODEL_VERSION,
+        "reproducibility_manifest": {
+            "modelVersion": MODEL_VERSION,
+            "codeProvenanceVersion": f"MiRAGE-{MODEL_VERSION}",
+            "referenceDbContentHash": db_content_hash,
+            "codeFilesSha256": kit_code_shas,
+        },
         "isTemplateDraft": True,
         "readyToFreeze": False,
         "cellLine": cl_clean,
@@ -905,6 +989,7 @@ def build_ext03_wetlab_execution_kit(
         "benchProtocolMarkdown": protocol_md,
         "idtOrderSheets": {
             "idtDnaBulkOrderTsv": idt_dna_tsv,
+            "idtEblocksU6CassetteTsv": idt_eblocks_tsv,
             "idtRnaMimicDuplexesTsv": idt_rna_tsv,
         },
         "blankTemplates": {

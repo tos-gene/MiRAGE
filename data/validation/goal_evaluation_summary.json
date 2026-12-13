@@ -1,7 +1,7 @@
 {
   "computationalAndPublicGeoReadinessPct": 100.0,
-  "computationalAndPublicGeoPassedItems": 363,
-  "computationalAndPublicGeoTotalItems": 363,
+  "computationalAndPublicGeoPassedItems": 380,
+  "computationalAndPublicGeoTotalItems": 380,
   "prospectiveWetlabTrialGate": {
     "id": "EXT-03",
     "passed": 0,
@@ -10,19 +10,19 @@
     "turnkeyKitCommand": "mirage design-ext03 --mirna hsa-miR-155-5p --gene SOCS1 --out-dir ./ext03_kit"
   },
   "scientificReadinessPct": 95,
-  "modelVersion": "1.25.2",
+  "modelVersion": "1.25.4",
   "analysisStateSchemaVersion": 31,
-  "elapsedSeconds": 100.16,
-  "passedItems": 363,
-  "totalItems": 364,
-  "achievementPct": 99.73,
-  "softwareAndDbPassedItems": 360,
-  "softwareAndDbTotalItems": 360,
+  "elapsedSeconds": 32.93,
+  "passedItems": 380,
+  "totalItems": 381,
+  "achievementPct": 99.74,
+  "softwareAndDbPassedItems": 377,
+  "softwareAndDbTotalItems": 377,
   "softwareAndDbAchievementPct": 100.0,
   "breakdown": {
     "unitTests": {
-      "passed": 258,
-      "total": 258,
+      "passed": 266,
+      "total": 266,
       "skipped": 0,
       "failedIds": []
     },
@@ -31,8 +31,8 @@
       "total": 28
     },
     "round24ScientificAndParityGate": {
-      "passed": 74,
-      "total": 74,
+      "passed": 83,
+      "total": 83,
       "failedIds": []
     },
     "publicGeoExternalEmpiricalDatasets": {
@@ -142,9 +142,9 @@
       "category": "round24_scientific_gate",
       "passed": true,
       "detail": {
-        "certified_outer_min": -0.036786,
-        "certified_outer_max": -0.006905,
-        "admissible_profile_lfc": -0.03592234
+        "certified_outer_min": -0.036452,
+        "certified_outer_max": -0.006843,
+        "admissible_profile_lfc": -0.03559676
       }
     },
     {
@@ -218,10 +218,10 @@
           "mediatorReductionShare": 1.0,
           "targetGene": "MAMSTR",
           "perturbedMirna": "hsa-miR-212-3p",
-          "intactAttributionLog2FC": -0.00734619,
+          "intactAttributionLog2FC": -0.00727961,
           "mediatorKnockoutAttributionLog2FC": 0.0,
-          "unrelatedControlKnockoutAttributionLog2FC": -0.00734619,
-          "restoredAttributionLog2FC": -0.00734619,
+          "unrelatedControlKnockoutAttributionLog2FC": -0.00727961,
+          "restoredAttributionLog2FC": -0.00727961,
           "mediatorCollapseRatio": 0.0,
           "unrelatedControlPreserved": true,
           "restorationExact": true
@@ -465,6 +465,7 @@
       "passed": true,
       "detail": {
         "w_clash6": 0.0,
+        "w_clash13_hist": 0.0,
         "w_grim10": 1.575,
         "headroom_capped": 0.08,
         "woodbury_free": 81.1636
@@ -549,7 +550,7 @@
       "detail": {
         "async_endpoint_routing": true,
         "strict_csp_clean": true,
-        "modelVersion": "1.25.2",
+        "modelVersion": "1.25.4",
         "schemaVersion": 31
       }
     },
@@ -570,7 +571,7 @@
       "detail": {
         "sidecar_seeds": 2064,
         "sidecar_genes": 21106,
-        "curated_tf_edges": 1658,
+        "curated_tf_edges": 1386,
         "myc_vs_gapdh_4h_lfc": [
           0.7883,
           0.1591
@@ -717,7 +718,7 @@
       "category": "round24_scientific_gate",
       "passed": true,
       "detail": {
-        "defaultCanonicalPresetId": "paper_benchmark_v1_25_2",
+        "defaultCanonicalPresetId": "paper_benchmark_v1_25_4",
         "ablationLadderCount": 12
       }
     },
@@ -842,7 +843,7 @@
       "category": "round24_scientific_gate",
       "passed": true,
       "detail": {
-        "defaultPreset": "paper_benchmark_v1_25_2",
+        "defaultPreset": "paper_benchmark_v1_25_4",
         "spearmanVsLnKd": 0.004231,
         "spearmanVsLnBoundaryDist": -0.430323,
         "eProxLongUtr": 0.82902,
@@ -854,8 +855,8 @@
       "category": "round24_scientific_gate",
       "passed": true,
       "detail": {
-        "coldDiskStep2Seconds": 1.993,
-        "shapley8VertexSeconds": 2.147,
+        "coldDiskStep2Seconds": 1.777,
+        "shapley8VertexSeconds": 0.598,
         "csrFormatVersion": 2,
         "sparseTfMatrix": true
       }
@@ -882,6 +883,118 @@
       }
     },
     {
+      "id": "R36-01_v1_25_3_symmetric_delta_ago2_tf_cascade_auto_ssot_provenance_and_ascii_git_tags",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "maxDeltaAgo2PointVsFull": 0.0,
+        "sdkTfCascadeDefault": "auto",
+        "ext03ProvenanceFileCount": 50,
+        "nonAsciiGitTags": []
+      }
+    },
+    {
+      "id": "R36-02_v1_25_3_idt_golden_gate_oligo_bounds_eblocks_u6_tier_and_peglit_pam_safety",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "maxIdtBulkOligoNt": 88,
+        "maxGoldenGateOligoNt": 42,
+        "eblocksU6CassetteBp": 438,
+        "nagShieldViolations": 0,
+        "badPeglitLinkers": 0
+      }
+    },
+    {
+      "id": "R36-03_v1_25_3_pure_boundary_s3_rate_space_kinetic_ceiling_zero_preset_aliasing_and_phase_ui",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "distinctHistoricalPresetHashes": 10,
+        "eProximalApa": 0.936052,
+        "eDistalApa": 0.751451,
+        "saturatedDirectLog2Fc": -2.34762
+      }
+    },
+    {
+      "id": "R36-04_v1_25_3_anndata_csc_coo_streaming_zero_b64_reverse_and_strict_http_security",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "anndataCscCooParity": true,
+        "wildcard0000Excluded": true
+      }
+    },
+    {
+      "id": "R36-05_v1_25_3_engine_core_six_module_decomposition_and_monkeypatch_propagation",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "engineCoreLines": 6075,
+        "maxExtractedModuleLines": 5940,
+        "monkeypatchPropagatedAll6": true
+      }
+    },
+    {
+      "id": "R37-01_v1_25_4_three_insert_bsai_golden_gate_circularization_and_5phos_fe_scaffold",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "circularAssemblyVerified": true,
+        "junctionOverhangs4bp": [
+          "CACC/GGTG",
+          "GTTT/AAAC",
+          "GTGC/GCAC",
+          "CGCG/CGCG"
+        ],
+        "junctionsVerified": {
+          "u6ToSpacer_CACC": true,
+          "spacerToScaffold_GTTT": true,
+          "scaffoldToExtension_GTGC": true,
+          "extensionToTevopreQ1_CGCG": true
+        },
+        "duplexComplementarityVerified": {
+          "spacer": true,
+          "feScaffold82nt": true,
+          "extensionPlusLinker": true
+        },
+        "residualBsaISitesInAssembledInsert": 0,
+        "residualBsmBISitesInAssembledInsert": 0,
+        "assembledCassetteLengthBp": 449,
+        "kitGoldenGateRows": 6
+      }
+    },
+    {
+      "id": "R37-02_v1_25_4_two_snapshot_vectorized_8vertex_shapley_sub_1_5s_and_datab_csv_optout",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "shapley8VertexSeconds": 0.5984,
+        "coExpressedGenes": 13305
+      }
+    },
+    {
+      "id": "R37-03_v1_25_4_ensembl_grch38_rip60_au_control_and_disjoint_8batch_fwl_audit",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "ripMatchedGeneCount": 60,
+        "auControlSampleStd": 0.088684,
+        "ripPartialSpearman": 0.367148,
+        "inferenceUnit": "disjoint_experimental_batch_block_sign_flip_2pow8_256"
+      }
+    },
+    {
+      "id": "R37-04_v1_25_4_o1_gzip_streaming_pre_numpy_blas_pinning_and_dimensional_waterfall_ui",
+      "category": "round24_scientific_gate",
+      "passed": true,
+      "detail": {
+        "gzipStreamedGenes": 3,
+        "preNumpyBlasPinnedInAppPy": true,
+        "dimensionalWaterfallClean": true
+      }
+    },
+    {
       "id": "EXT-01_stage5_external_geo_34_24_library_matrices_executed",
       "category": "external_empirical_dataset",
       "passed": true,
@@ -894,7 +1007,7 @@
       "category": "external_empirical_dataset",
       "passed": true,
       "detail": {
-        "reason": "Both frozen external studies independently reproduced with verified descriptive uncertainty and derived tables"
+        "reason": "Both frozen external studies independently reproduced with verified descriptive uncertainty and honest comparator attribution"
       }
     },
     {
@@ -902,7 +1015,7 @@
       "category": "external_empirical_dataset",
       "passed": true,
       "detail": {
-        "reason": "Verified EXT-04 post-perturbation AGO2-IP/small-RNA exposure, 4N-UMI AQ-seq fidelity, and chronic CRISPR KO + 70-allocation null lock"
+        "reason": "Verified EXT-04 purified RBNS prep 18M spike-in QC stress test, intracellular GSE196460 exposure, 4N-UMI AQ-seq fidelity, honest 4-clone KO audit, and zero-demeaned 346-allocation independent-library Reverse null"
       }
     },
     {

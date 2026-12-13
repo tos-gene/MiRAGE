@@ -1895,6 +1895,36 @@ td.empty {
   opacity: 0.88;
 }
 
+.dot-tug {
+  fill: var(--amber);
+  stroke: var(--accent-strong);
+  stroke-width: 1.5;
+  opacity: 0.96;
+}
+
+.wf-bar-static {
+  fill: var(--muted);
+  opacity: 0.52;
+}
+
+.wf-wcs-badge-bg {
+  fill: var(--panel-soft);
+  stroke: var(--line-strong);
+  stroke-width: 0.9;
+}
+
+.wf-wcs-badge-text {
+  fill: var(--muted-strong);
+  font-size: 7.4px;
+  font-weight: 670;
+}
+
+.wf-step-guide {
+  stroke: var(--line-strong);
+  stroke-width: 0.9;
+  stroke-dasharray: 2 1.5;
+}
+
 .dot-inert {
   fill: var(--muted);
   opacity: 0.48;

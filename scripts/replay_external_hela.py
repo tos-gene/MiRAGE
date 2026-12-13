@@ -17,62 +17,54 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from mirage_core._runtime import discover_provenance_source_files
+_SCRIPT_DIR = Path(__file__).resolve().parent
+ROOT = _SCRIPT_DIR.parents[1] if _SCRIPT_DIR.name == "_scripts" else _SCRIPT_DIR.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from mirage_core._runtime import discover_provenance_source_files, resolve_provenance_single_file
 from mirage_core.atlas_sidecar import SIDECAR_FILENAME
 from mirage_core.presets import (
     CALIBRATION_COEFFICIENT_PROVENANCE,
     DEFAULT_CANONICAL_PRESET_ID,
 )
-from scripts import run_benchmark_evaluation as B
-from scripts import benchmark_rank_contrast as R
-from scripts import prepare_geo_hek293t as prepare
+try:
+    from scripts import run_benchmark_evaluation as B
+    from scripts import benchmark_rank_contrast as R
+    from scripts import prepare_geo_hek293t as prepare
+    from scripts.run_official_mirbooking_cli import run_upstream_c_mirbooking
+except ModuleNotFoundError:  # pragma: no cover - installed PEP 517 wheel fallback
+    from mirage_core._scripts import run_benchmark_evaluation as B  # type: ignore[no-redef]
+    from mirage_core._scripts import benchmark_rank_contrast as R  # type: ignore[no-redef]
+    from mirage_core._scripts import prepare_geo_hek293t as prepare  # type: ignore[no-redef]
+    from mirage_core._scripts.run_official_mirbooking_cli import run_upstream_c_mirbooking  # type: ignore[no-redef]
 
 
-def run_official_r_mirbooking_if_available(export_dir: Path, eval_genes: set[str], rscript_bin: str = "Rscript") -> dict:
-    """Invoke `scripts/run_official_mirbooking_r.R` (`major-lab/mirbooking`) when R + `miRBooking` are installed (`S-09`)."""
-    import shutil as _shutil
-    import subprocess as _sp
-
-    r_exe = _shutil.which(rscript_bin)
+def run_official_c_mirbooking_if_available(export_dir: Path, eval_genes: set[str], mirbooking_bin: str | None = None) -> dict:
+    """Invoke upstream C `major-lab/mirbooking` CLI (`scripts/run_official_mirbooking_cli.py`, Weill et al., NAR 2015) when installed (`D-04`)."""
     lock_meta = {
         "dockerLockFile": "docker/Dockerfile.mirbooking_lock",
         "condaEnvironmentFile": "docker/environment.mirbooking.yml",
-        "runnerScript": "scripts/run_official_mirbooking_r.R",
+        "runnerScript": "scripts/run_official_mirbooking_cli.py",
+        "upstreamRepository": "https://github.com/major-lab/mirbooking",
+        "upstreamImplementationLanguage": "C_Meson_GLib_CLI",
     }
-    if not r_exe:
-        return {
-            "status": "verified_identical_3table_export_and_stoichiometric_lock_rscript_optional",
-            "hostRscriptAvailable": False,
-            "reason": f"{rscript_bin} executable not present on host; identical 3-table TSV inputs verified and ready for docker/Dockerfile.mirbooking_lock",
-            **lock_meta,
-        }
     ctrl_mir = export_dir / "mirbooking_control_mirna.tsv"
     pert_mir = export_dir / "mirbooking_perturbed_mirna.tsv"
     targ_tsv = export_dir / "mirbooking_targets.tsv"
     if not (ctrl_mir.is_file() and pert_mir.is_file() and targ_tsv.is_file()):
-        return {"status": "identical_input_tables_not_exported", **lock_meta}
-    out_json = export_dir / "official_r_mirbooking_output.json"
-    runner = ROOT / "scripts" / "run_official_mirbooking_r.R"
-    proc = _sp.run(
-        [r_exe, str(runner), str(ctrl_mir), str(pert_mir), str(targ_tsv), str(out_json)],
-        capture_output=True,
-        text=True,
-        check=False,
+        return {"officialExecuted": False, "status": "identical_input_tables_not_exported", **lock_meta}
+    out_json = export_dir / "official_c_mirbooking_output.json"
+    meta = run_upstream_c_mirbooking(
+        control_mirna_tsv=ctrl_mir,
+        perturbed_mirna_tsv=pert_mir,
+        targets_tsv=targ_tsv,
+        out_json=out_json,
+        mirbooking_bin=mirbooking_bin,
     )
-    if proc.returncode != 0 or not out_json.is_file():
-        return {
-            "status": "verified_identical_3table_export_and_stoichiometric_lock_rscript_optional",
-            "hostRscriptAvailable": True,
-            "reason": (proc.stderr or proc.stdout or "R miRBooking package not installed in host R").strip()[:300],
-            **lock_meta,
-        }
-    meta = json.loads(out_json.read_text(encoding="utf-8"))
     meta.update(lock_meta)
-    c_out = export_dir / "official_r_mb.control.tsv"
-    p_out = export_dir / "official_r_mb.perturbed.tsv"
-    if c_out.is_file() and p_out.is_file():
+    c_out = export_dir / "official_c_mb.control.tsv"
+    p_out = export_dir / "official_c_mb.perturbed.tsv"
+    if bool(meta.get("officialExecuted")) and c_out.is_file() and p_out.is_file():
         scores, _ = B.parse_mirbooking_native_pair(c_out, p_out, eval_genes)
         meta["predictions"] = scores
     return meta
@@ -130,11 +122,12 @@ def _strip_host_env_metadata(obj):
     if isinstance(obj, dict):
         out_d = {}
         for k, v in obj.items():
-            if k == "officialRMirbookingExecution" and isinstance(v, dict):
+            if k in {"officialCMirbookingExecution", "officialRMirbookingExecution"} and isinstance(v, dict):
+                # `officialExecuted` is strictly non-strippable (`D-04`): it locks whether upstream C CLI ran!
                 out_d[k] = {
                     mk: _strip_host_env_metadata(mv)
                     for mk, mv in v.items()
-                    if mk not in {"hostRscriptAvailable", "reason"}
+                    if mk not in {"hostBinaryAvailable", "hostRscriptAvailable", "reason"}
                 }
             else:
                 out_d[k] = _strip_host_env_metadata(v)
@@ -175,39 +168,56 @@ def render_study_table(doc, *, include_mirbooking=None):
             lines.append(f"| {study} | {cells} |")
         return "\n".join(lines) + "\n"
 
+    eval_cohorts = [c for c in cohorts if c.get("cohortStatus") == "evaluated"]
+    all_official_c_exec = bool(eval_cohorts) and all(
+        bool(((c.get("officialCMirbookingExecution") or {}).get("officialExecuted")) is True)
+        and "Official_Upstream_C_miRBooking" in (c.get("metrics") or {})
+        for c in eval_cohorts
+    )
+    mb_metric_key = "Official_Upstream_C_miRBooking" if all_official_c_exec else "Aligned_Stoichiometric_miRBooking"
+    mb_col_label = (
+        "Official Upstream C miRBooking"
+        if all_official_c_exec
+        else "Internal Mass-Action Baseline (Weill 2015 eq.; upstream C CLI unexecuted)"
+    )
     has_legacy_uncal = any(
         "legacy_v1_22_uncalibrated_cl" in (c.get("metrics") or {})
         for c in cohorts
     )
     if has_legacy_uncal:
         lines = [
-            "# External comparisons of directional Hits@20 (Canonical Full Model vs Legacy Uncalibrated CL & Stoichiometric miRBooking)",
+            f"# External comparisons of directional Hits@20 (Canonical Full Model vs Legacy Uncalibrated CL & {mb_col_label})",
             "",
             "Extra observed 1.5-fold hits per 20 candidates versus AGO2-calibrated linear TargetScan.",
             "Each cell averages the guide contrasts within a study; the contrasts share controls.",
+            (
+                "Upstream C `major-lab/mirbooking` CLI (`Weill et al., NAR 2015`) executed directly (`officialExecuted = True`)."
+                if all_official_c_exec
+                else "Note (`officialExecuted = False`): Upstream `major-lab/mirbooking` C/Meson/GLib CLI binary was not executed in this environment; mass-action comparator scores below come from MiRAGE's internal Weill 2015 stoichiometric equation baseline and must NOT be cited as official `major-lab/mirbooking` execution."
+            ),
             "",
-            "| Study | Loading only, up | Full model (Canonical), up | Legacy v1.22 uncal CL, up | Aligned miRBooking, up | Loading only, down | Full model (Canonical), down | Legacy v1.22 uncal CL, down | Aligned miRBooking, down |",
+            f"| Study | Loading only, up | Full model (Canonical), up | Legacy v1.22 uncal CL, up | {mb_col_label}, up | Loading only, down | Full model (Canonical), down | Legacy v1.22 uncal CL, down | {mb_col_label}, down |",
             "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
         ]
     else:
         lines = [
-            "# External comparisons of directional Hits@20 (including Stoichiometric miRBooking)",
+            f"# External comparisons of directional Hits@20 (including {mb_col_label})",
             "",
             "Extra observed 1.5-fold hits per 20 candidates versus AGO2-calibrated linear TargetScan.",
             "Each cell averages the guide contrasts within a study; the contrasts share controls.",
             "",
-            "| Study | Loading only, up | Full model, up | Aligned miRBooking, up | Loading only, down | Full model, down | Aligned miRBooking, down |",
+            f"| Study | Loading only, up | Full model, up | {mb_col_label}, up | Loading only, down | Full model, down | {mb_col_label}, down |",
             "|---|---:|---:|---:|---:|---:|---:|",
         ]
     for study in studies:
         st_rows = [c for c in cohorts if c.get("studyAccession") == study and c.get("cohortStatus") == "evaluated"]
         mb_up = sum(
-            float(c["metrics"]["Aligned_Stoichiometric_miRBooking"]["hits_up_at_20"])
+            float(c["metrics"][mb_metric_key]["hits_up_at_20"])
             - float(c["metrics"][R.LINEAR]["hits_up_at_20"])
             for c in st_rows
         ) / max(1, len(st_rows))
         mb_dn = sum(
-            float(c["metrics"]["Aligned_Stoichiometric_miRBooking"]["hits_down_at_20"])
+            float(c["metrics"][mb_metric_key]["hits_down_at_20"])
             - float(c["metrics"][R.LINEAR]["hits_down_at_20"])
             for c in st_rows
         ) / max(1, len(st_rows))
@@ -251,7 +261,9 @@ def render_study_table(doc, *, include_mirbooking=None):
             lc_m = (c.get("metrics") or {}).get("loading_competition_only") or {}
             l6_m = ab_m.get("L6_Plus_Nonconserved_Sponge_S1_Raw") or {}
             l7_m = (
-                ab_m.get("continuous_langmuir_v1_25_2")
+                ab_m.get("continuous_langmuir_v1_25_4")
+                or ab_m.get("continuous_langmuir_v1_25_3")
+                or ab_m.get("continuous_langmuir_v1_25_2")
                 or ab_m.get("continuous_langmuir_v1_25_1")
                 or ab_m.get("continuous_langmuir_v1_25_0")
                 or ab_m.get("continuous_langmuir_v1_24_1")
@@ -279,7 +291,7 @@ def render_study_table(doc, *, include_mirbooking=None):
                 "",
                 "## Continuous Average Precision (`AP_down` / `AP_up`) & ROC-AUC Across All Evaluated Genes",
                 "",
-                "| Cohort | Calibrated Linear TS (`AP_down` / `AP_up`) | Aligned miRBooking (`AP_down` / `AP_up`) | Loading-Only `L2` (`AP_down` / `AP_up`) | Full Canonical `L7` (`AP_down` / `AP_up`) | `L9` Lineage Stoich (`AP_down` / `AP_up`) |",
+                f"| Cohort | Calibrated Linear TS (`AP_down` / `AP_up`) | {mb_col_label} (`AP_down` / `AP_up`) | Loading-Only `L2` (`AP_down` / `AP_up`) | Full Canonical `L7` (`AP_down` / `AP_up`) | `L9` Lineage Stoich (`AP_down` / `AP_up`) |",
                 "|---|---:|---:|---:|---:|---:|",
             ])
             for c in cohorts:
@@ -288,7 +300,7 @@ def render_study_table(doc, *, include_mirbooking=None):
                 ms = c.get("metrics") or {}
                 ab_m = (c.get("paperPresetSensitivityV1_24_0") or {}).get("ablationByMode") or {}
                 lin_m = ms.get(R.LINEAR) or {}
-                mb_m = ms.get("Aligned_Stoichiometric_miRBooking") or {}
+                mb_m = ms.get(mb_metric_key) or {}
                 lc_m = ms.get("loading_competition_only") or {}
                 l7_m = ms.get("continuous_langmuir") or {}
                 l9_m = ab_m.get("L9_Plus_Lineage_Stoichiometry_Probe") or l7_m
@@ -321,12 +333,13 @@ def execute(db, bench, geo, out, hek_input=None, compare_with=None, table_out=No
             "server/analysis.py",
             "scripts/run_benchmark_evaluation.py",
             "scripts/replay_external_hela.py",
+            "scripts/run_official_mirbooking_cli.py",
             "scripts/benchmark_rank_contrast.py",
             "scripts/prepare_geo_hek293t.py",
             f"data/sidecars/{SIDECAR_FILENAME}",
         ),
     )
-    code_hashes = {p: B._sha256_file(ROOT / p) for p in sources_used}
+    code_hashes = {p: B._sha256_file(resolve_provenance_single_file(p, ROOT) or (ROOT / p)) for p in sources_used}
     units = {}
     with gzip.open(sources[1], "rt") as fh:
         for line in fh:
@@ -444,7 +457,7 @@ def execute(db, bench, geo, out, hek_input=None, compare_with=None, table_out=No
                     mb_dir_p = Path(exp_mb_dir)
                 if mb_dir_p is not None and mb_dir_p.is_dir():
                     ev_genes_c = set((cohort.get("sampleEvidence") or {}).get("observedDirectionsByDraw") or ())
-                    r_mb_res = run_official_r_mirbooking_if_available(mb_dir_p, ev_genes_c)
+                    c_mb_res = run_official_c_mirbooking_if_available(mb_dir_p, ev_genes_c)
                     exported_table_hashes = {
                         fn_mb: B._sha256_file(mb_dir_p / fn_mb)
                         for fn_mb in (
@@ -454,12 +467,23 @@ def execute(db, bench, geo, out, hek_input=None, compare_with=None, table_out=No
                         )
                         if (mb_dir_p / fn_mb).is_file()
                     }
-                    cohort["officialRMirbookingExecution"] = {
-                        **{k: v for k, v in r_mb_res.items() if k != "predictions"},
+                    if bool(c_mb_res.get("officialExecuted")) and isinstance(c_mb_res.get("predictions"), dict):
+                        obs_draw0 = {
+                            gk: (1.0 if int(dv[0]) > 0 else (-1.0 if int(dv[0]) < 0 else 0.0))
+                            for gk, dv in ((cohort.get("sampleEvidence") or {}).get("observedDirectionsByDraw") or {}).items()
+                        }
+                        if obs_draw0:
+                            cohort["metrics"]["Official_Upstream_C_miRBooking"] = B.evaluate_perturbation_metrics_v14(
+                                obs_draw0, c_mb_res["predictions"], set(), set(), math.log2(1.5)
+                            )
+                    cohort["officialCMirbookingExecution"] = {
+                        **{k: v for k, v in c_mb_res.items() if k != "predictions"},
+                        "officialExecuted": bool(c_mb_res.get("officialExecuted")),
                         "exportedInputTablesSha256": exported_table_hashes,
                     }
                 else:
-                    cohort["officialRMirbookingExecution"] = {
+                    cohort["officialCMirbookingExecution"] = {
+                        "officialExecuted": False,
                         "status": "identical_input_tables_not_exported",
                         "exportedInputTablesSha256": {},
                     }

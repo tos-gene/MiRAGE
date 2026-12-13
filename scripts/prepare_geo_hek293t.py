@@ -340,7 +340,7 @@ def quantify(
 
     input_shas = {path.name: file_sha(path) for path in (mrna_tar, mirna_tar, gtf, gff)}
     cache_dirs_to_probe: list[Path] = []
-    for schema_ver in ("geo_hek293t_quant_v1_25_2", "geo_hek293t_quant_v1_25_1"):
+    for schema_ver in ("geo_hek293t_quant_v1_25_3", "geo_hek293t_quant_v1_25_2", "geo_hek293t_quant_v1_25_1"):
         ck_obj: dict[str, Any] = {
             "cacheSchema": schema_ver,
             "inputs": input_shas,

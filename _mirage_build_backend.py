@@ -374,6 +374,7 @@ def build_sdist(
         "SERVER_CONFIG.md",
         "REVISION_ARCHIVE.md",
         "RELEASE_NOTES.md",
+        "DESIGN_DECISIONS_v1_25_4.md",
     ]
     for p_md in sorted(PROJECT_ROOT.glob("REVISION_ARCHIVE*.md")) + sorted(PROJECT_ROOT.glob("RELEASE_NOTES*.md")):
         if p_md.name not in top_docs:

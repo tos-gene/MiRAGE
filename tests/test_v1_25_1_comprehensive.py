@@ -156,11 +156,11 @@ class TestV1251Comprehensive(unittest.TestCase):
                 rc_doc = cli_main(["doctor", "--db", str(db), "--json"])
             self.assertEqual(rc_doc, 0)
             doc_json = json.loads(buf_doc.getvalue())
-            self.assertEqual(doc_json["modelVersion"], "1.25.2")
+            self.assertEqual(doc_json["modelVersion"], "1.25.4")
             self.assertTrue(doc_json.get("sidecarSha256"))
 
         fake_q = {
-            "modelVersion": "1.25.2",
+            "modelVersion": "1.25.4",
             "referenceDbContentHash": "sha256:" + ("3" * 64),
             "elapsedSeconds": 0.5,
             "allPillarsPassed": True,
@@ -263,7 +263,9 @@ class TestV1251Comprehensive(unittest.TestCase):
         plan = build_ablation_solve_plan()
         tags = {str(g["solveTag"]) for g in plan}
         self.assertIn("ssot_legacy_v1_25_0_calibrated", tags)
-        self.assertIn("ssot_legacy_v1_24_x_calibrated", tags)
+        self.assertIn("ssot_legacy_v1_24_1_calibrated", tags)
+        self.assertIn("ssot_legacy_v1_24_0_calibrated", tags)
+        self.assertIn("ssot_legacy_v1_23_5_calibrated", tags)
         self.assertIn("ssot_legacy_v1_23_calibrated", tags)
 
         # P1-5 & P2-2: Zero-parameter Turner P_open exposure de-biasing & zero-tempdir 0-ULP parity

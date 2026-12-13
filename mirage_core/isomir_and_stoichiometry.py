@@ -3046,6 +3046,19 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
         eff_ov_iso = str(phys_cfg_iso["site_overlap_mode"])
         eff_gap_iso = int(phys_cfg_iso["steric_exclusion_gap_nt"])
 
+        precomp_iso_mrna = (
+            _ec.build_mrna_profile_from_weights(
+                baseline_tpm,
+                eff_nmrna_iso,
+                seed=seed,
+                include_molecule_stream=False,
+            )
+            if (eff_mm_iso in _ec.CONTINUOUS_MATCHING_MODES and baseline_tpm)
+            else None
+        )
+        iso_unknown_set: set[str] | None = set(unknown_share_multi_seq_genes) if unknown_share_multi_seq_genes else None
+        warm_ff_iso: list[dict[str, float] | None] = [None]
+
         def _run_isomir_scenario_sim(
             scenario_name: str,
             custom_utr_profiles: dict[str, list[dict[str, Any]]] | None,
@@ -3132,7 +3145,9 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
             eff_base_w_sum_iso = (
                 eff_sum_now_iso if (is_base_iso and not is_ago2_ip_iso and eff_sum_now_iso > 0.0) else base_mirna_weight_sum
             )
-            return _ec.simulate_expression_profile(
+            is_cont_iso = eff_mm_iso in _ec.CONTINUOUS_MATCHING_MODES
+            need_gm_maps = scenario_name in {"coexist", "only_original", "only_isomir_a"}
+            sim_iso_out = _ec.simulate_expression_profile(
                 conn,
                 profile_id=int(state["profileId"]),
                 input_type=str(state["inputType"]),
@@ -3170,12 +3185,30 @@ def run_option_isomir(db_path: Path, payload: dict[str, Any], results_root: Path
                 replace_db_for_mirnas=replace_db_mirnas_set,
                 physical_site_affinity_bound_mode=affinity_bound_mode,
                 physical_site_affinity_overrides=eff_aff_ov_iso,
+                include_match_rows=(not is_cont_iso),
+                point_prediction_only=bool(is_cont_iso and not iso_unknown_set),
+                skip_cf_sites=bool(is_cont_iso and not iso_unknown_set),
+                cf_only_for_genes=(iso_unknown_set if (is_cont_iso and iso_unknown_set) else None),
+                skip_isoform_bounds_and_alloc=bool(is_cont_iso and not iso_unknown_set),
+                skip_per_mirna_gene_maps=bool(is_cont_iso and not need_gm_maps and not iso_unknown_set),
                 auto_scan_utr_sequences=False,
                 apo_ago2_turnover_ratio=float(eff_cfg_iso.get("apoAgo2TurnoverRatio", _ec.DEFAULT_APO_AGO2_TURNOVER_RATIO)),
                 cds_decoy_demand_fraction=float(eff_cfg_iso.get("cdsDecoyDemandFraction", 0.0)),
                 nonconserved_seed_sponge_fraction=float(eff_cfg_iso.get("nonconservedSeedSpongeFraction", 0.0)),
+                cds_sponge_overlap_mode=str(eff_cfg_iso.get("cdsSpongeOverlapMode") or "non_overlapping_r07"),
+                local_accessibility_mode=str(eff_cfg_iso.get("localAccessibilityMode") or "off"),
+                precomputed_mrna_profile_and_ranks=(precomp_iso_mrna if custom_utr_profiles is utr_isoform_profiles else None),
+                initial_f_free_by_guide=warm_ff_iso[0],
                 tissue_code=str(state.get("tissue") or "") or None,
             )
+            eq_iso_cur = sim_iso_out.get("per_guide_equilibrium")
+            if isinstance(eq_iso_cur, dict) and eq_iso_cur:
+                warm_ff_iso[0] = {
+                    str(mk): float(vk.get("freeAgo2PerMrna", 0.0))
+                    for mk, vk in eq_iso_cur.items()
+                    if isinstance(vk, dict) and float(vk.get("freeAgo2PerMrna", 0.0)) > 0.0
+                } or warm_ff_iso[0]
+            return sim_iso_out
 
         coexist_base_w_sum_ref: list[float] = [base_mirna_weight_sum]
         simulations: dict[str, dict[str, Any]] = {}
@@ -5471,6 +5504,8 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
                 apo_ago2_turnover_ratio=float(eff_cfg_stoich.get("apoAgo2TurnoverRatio", _ec.DEFAULT_APO_AGO2_TURNOVER_RATIO)),
                 cds_decoy_demand_fraction=float(eff_cfg_stoich.get("cdsDecoyDemandFraction", 0.0)),
                 nonconserved_seed_sponge_fraction=float(eff_cfg_stoich.get("nonconservedSeedSpongeFraction", 0.0)),
+                cds_sponge_overlap_mode=str(eff_cfg_stoich.get("cdsSpongeOverlapMode") or "non_overlapping_r07"),
+                local_accessibility_mode=str(eff_cfg_stoich.get("localAccessibilityMode") or "off"),
                 tissue_code=str(state.get("tissue") or "") or None,
             )
             _da_rows, corr_r_local, data_a_local, _ = _ec.compute_correction_and_data_a(sim_a["expression_rows"])
@@ -5525,6 +5560,8 @@ def run_option_stoichiometry_sensitivity(db_path: Path, payload: dict[str, Any],
                 apo_ago2_turnover_ratio=float(eff_cfg_stoich.get("apoAgo2TurnoverRatio", _ec.DEFAULT_APO_AGO2_TURNOVER_RATIO)),
                 cds_decoy_demand_fraction=float(eff_cfg_stoich.get("cdsDecoyDemandFraction", 0.0)),
                 nonconserved_seed_sponge_fraction=float(eff_cfg_stoich.get("nonconservedSeedSpongeFraction", 0.0)),
+                cds_sponge_overlap_mode=str(eff_cfg_stoich.get("cdsSpongeOverlapMode") or "non_overlapping_r07"),
+                local_accessibility_mode=str(eff_cfg_stoich.get("localAccessibilityMode") or "off"),
                 tissue_code=str(state.get("tissue") or "") or None,
             )
             stage1_rows_local, _s1_15, _s1_20, _ = _ec.apply_correction_for_data_b(

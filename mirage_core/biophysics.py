@@ -80,15 +80,16 @@ def compute_cds_decoy_demand_params(
     *,
     modeled_expressed_genes: int | None = None,
     nonconserved_sponge_fraction: float = 0.0,
+    cds_sponge_overlap_mode: str = "non_overlapping_r07",
 ) -> tuple[float, float]:
-    """Compute sequence-GC-aware, 80S ribosome-swept transient CDS & unenumerated-transcriptome decoy `(cds_mass, cds_ka_eff)` (`B-01`, `P0-3`, `R-07`).
+    """Compute sequence-GC-aware, 80S ribosome-swept transient CDS & unenumerated-transcriptome decoy `(cds_mass, cds_ka_eff)` (`B-01`, `P0-3`, `R-07`, `P1-4`).
 
     - On full transcriptomes (`modeled_expressed_genes >= 1500` or `None`), canonical 3'UTR MREs are already explicitly
       enumerated in the site graph, so only low-affinity 80S ribosome-swept transient CDS sites (`0.35 * mean_utr_ka`,
       Gu et al. 2009 / Bartel 2018) act as linear Henry's-law buffers without distorting direct-target `K_D` ranking.
-    - When `nonconserved_sponge_fraction > 0` (`S1` Markov 3'UTR sponge co-enabled on a full transcriptome), avoids
-      double-counting conserved 3'UTR site mass (`0.85 * utr_m`) in CDS demand so conserved endogenous master guides
-      (`let-7`, `miR-21`, `miR-16`) are not double-buffered (`R-07`).
+    - When `nonconserved_sponge_fraction > 0` (`S1` Markov 3'UTR sponge co-enabled on a full transcriptome) and
+      `cds_sponge_overlap_mode != 'additive_legacy'`, avoids double-counting conserved 3'UTR site mass (`0.85 * utr_m`)
+      in CDS demand so conserved endogenous master guides (`let-7`, `miR-21`, `miR-16`) are not double-buffered (`R-07`).
     - On targeted sub-transcriptome panels (`modeled_expressed_genes < 1500`, e.g., 70-gene NanoString/qPCR panels),
       smoothly accounts for unenumerated background canonical 3'UTR/lncRNA sponge MREs (`Bosson et al. 2014` threshold)
       while preserving exact zero-perturbation Hamiltonian invariance (`F^(B)(W^(A)) == F^(A)(W^(A))`).
@@ -107,13 +108,37 @@ def compute_cds_decoy_demand_params(
         if modeled_expressed_genes is not None
         else 0.0
     )
-    sp_active = min(1.0, max(0.0, float(nonconserved_sponge_fraction)) / 0.25) * (1.0 - unenum_frac)
+    ov_clean = str(cds_sponge_overlap_mode or "non_overlapping_r07").strip().lower()
+    sp_active = (
+        0.0
+        if ov_clean.startswith("additive_legacy")
+        else min(1.0, max(0.0, float(nonconserved_sponge_fraction)) / 0.25) * (1.0 - unenum_frac)
+    )
     utr_proxy_w = 0.85 * (1.0 - sp_active)
     tot_w = 0.11 + 0.03 * sp_active
     cds_mass = f_cds * gc_factor * (utr_proxy_w * utr_m + tot_w * tot_m)
     eff_ka_mult = CDS_RIBOSOME_SWEPT_KA_MULTIPLIER + (1.82 - CDS_RIBOSOME_SWEPT_KA_MULTIPLIER) * unenum_frac
     cds_ka_eff = max(0.15, eff_ka_mult * max(0.50, float(mean_utr_ka) if mean_utr_ka > 0.0 else 1.0))
     return cds_mass, cds_ka_eff
+
+
+def compute_nonconserved_seed_sponge_params(
+    guide_seq: str,
+    utr_site_mass_sum: float,
+    total_expressed_mrna_mass: float,
+    mean_utr_ka: float,
+    nonconserved_sponge_fraction: float,
+    **kwargs: Any,
+) -> tuple[float, float]:
+    """Delegate to `mirage_core.atlas_sidecar.compute_nonconserved_seed_sponge_params` (`S1`, `R-07`, `D-10`)."""
+    return _atlas_sidecar_mod.compute_nonconserved_seed_sponge_params(
+        guide_seq,
+        utr_site_mass_sum,
+        total_expressed_mrna_mass,
+        mean_utr_ka,
+        nonconserved_sponge_fraction,
+        **kwargs,
+    )
 
 
 _AGARWAL_SEED_AFFINITY_MEAN_CS: dict[str, float] = {
@@ -148,10 +173,10 @@ _SITE_TYPE_BIVARIATE_CS_OLS: dict[str, tuple[float, float, float, float, float]]
 }
 
 
-DEFAULT_S3_ORTHOGONALIZATION_MODE = "boundary_distance_physical_decay"
+DEFAULT_S3_ORTHOGONALIZATION_MODE = "closed_loop_boundary_apa_decay"
 S3_PHYSICAL_UTR_REFERENCE_NT = 2507.4  # exp(mean ln L_UTR across 225,953 reference guide-sites; v1.25.1)
 S3_PHYSICAL_UTR_DECAY_EXPONENT = 0.03  # Monotone CCR4-NOT distance recruitment attenuation (v1.25.1)
-S3_BOUNDARY_DISTANCE_REFERENCE_NT = 404.39  # exp(mean ln max(35, d_bound) across 225,953 static reference guide-sites; zero RNA-seq labels; v1.25.2)
+S3_BOUNDARY_DISTANCE_REFERENCE_NT = 404.39  # exp(mean ln max(35, d_bound) across 225,953 static reference guide-sites; zero RNA-seq labels; v1.25.2+)
 S3_BOUNDARY_DISTANCE_DECAY_EXPONENT = 0.04  # Grimson (2007) / Agarwal (2015) stop-codon / poly(A) deadenylation recruitment decay
 
 _SITE_TYPE_GUIDE_1D_CS_OLS: dict[str, tuple[float, float, float]] = {
@@ -163,9 +188,7 @@ _SITE_TYPE_GUIDE_1D_CS_OLS: dict[str, tuple[float, float, float]] = {
     "6mer": (0.045000, 0.030000, -2.150000),
 }
 
-# Static zero-label 3-predictor TargetScan decomposition with closed-loop geometric-mean span `L_eff(s) = sqrt(L_UTR * max(140, 4 * d_bound))`
-# & within-site-type `ln K_D` linear re-orthogonalization + 0.55-centering `(b0_3, b_kd_3, b_lu_3, b_db_3, mean_lnlu_3, mean_lndb_3, slp_e, mean_kd, norm_mult)`
-# across all `225,953` static sites in `target_guide_binding_site` (`0` perturbation RNA-seq labels; `P1-1`).
+# Immutable historical `v1.25.2` 3-predictor TargetScan decomposition `(b0_3, b_kd_3, b_lu_3, b_db_3, mean_lnlu_3, mean_lndb_3, slp_e, mean_kd, norm_mult)`
 _SITE_TYPE_BOUNDARY_S3_CALIB: dict[str, tuple[float, float, float, float, float, float, float, float, float]] = {
     "8mer": (-0.62349874, 0.06335287, 0.06264485, 0.02677121, 7.94500136, 6.03252906, 0.00203360, -4.54809599, 0.99733725),
     "8mer-1a": (-0.62349874, 0.06335287, 0.06264485, 0.02677121, 7.94500136, 6.03252906, 0.00203360, -4.54809599, 0.99733725),
@@ -173,6 +196,26 @@ _SITE_TYPE_BOUNDARY_S3_CALIB: dict[str, tuple[float, float, float, float, float,
     "7mer-a1": (-0.19273084, 0.04509455, 0.02191415, 0.00612265, 8.03943643, 5.92851558, 0.00192732, -3.25668303, 1.00002880),
     "7mer-1a": (-0.19273084, 0.04509455, 0.02191415, 0.00612265, 8.03943643, 5.92851558, 0.00192732, -3.25668303, 1.00002880),
     "6mer": (-0.11500000, 0.03000000, 0.01500000, 0.00500000, 7.98000000, 6.00000000, 0.0, -2.15000000, 1.0),
+}
+
+# Canonical `v1.25.4` Tandem-APA Closed-Loop + Boundary-Distance S3 calibration (`closed_loop_boundary_apa_decay`, `[P1-1]`:
+# evaluates BOTH eIF4E-eIF4G-PABPC1 closed-loop contour length `E_APA[ln L_p]` AND nearer-boundary distance `E_APA[ln d_bound(s, L_p)]`
+# dynamically across MRE-retaining tandem-APA isoforms `(L_p >= u_end, w_p)` with `0` perturbation RNA-seq labels,
+# `mean == 0.550000`, `|Spearman(eff, ln K_D)| = 0.004231 < 0.005`, `Spearman(eff, ln d_bound) = -0.430323`).
+_SITE_TYPE_CLOSED_LOOP_APA_S3_CALIB: dict[str, tuple[float, float, float, float, float, float, float, float, float]] = dict(
+    _SITE_TYPE_BOUNDARY_S3_CALIB
+)
+
+# Historical `v1.25.3` pure boundary-distance-only APA S3 calibration (`pure_boundary_distance_apa_decay_v1_25_3`
+# `(b0_3, b_kd_3, b_lu_3, b_db_3, mean_lnlu_3, mean_lndb_3, slp_e, mean_kd, add_shift_055)` across 225,953 static sites;
+# `0` perturbation RNA-seq labels, `mean == 0.550000`, `|Spearman(eff, ln K_D)| = 0.002595 < 0.005`, `Spearman(eff, ln d_bound) = -0.3775`; `P1-1`).
+_SITE_TYPE_PURE_BOUNDARY_S3_CALIB: dict[str, tuple[float, float, float, float, float, float, float, float, float]] = {
+    "8mer": (-0.62349874, 0.06335287, 0.06264485, 0.02677121, 7.94500136, 6.03252906, 0.00180209, -4.54809599, -0.00082883),
+    "8mer-1a": (-0.62349874, 0.06335287, 0.06264485, 0.02677121, 7.94500136, 6.03252906, 0.00180209, -4.54809599, -0.00082883),
+    "7mer-m8": (-0.27752051, 0.05012234, 0.02872028, 0.01264436, 7.98202830, 6.01797576, 0.00105259, -3.92835195, 0.00002317),
+    "7mer-a1": (-0.19273084, 0.04509455, 0.02191415, 0.00612265, 8.03943643, 5.92851558, 0.00166834, -3.25668303, 0.00001489),
+    "7mer-1a": (-0.19273084, 0.04509455, 0.02191415, 0.00612265, 8.03943643, 5.92851558, 0.00166834, -3.25668303, 0.00001489),
+    "6mer": (-0.11500000, 0.03000000, 0.01500000, 0.00500000, 7.98000000, 6.00000000, 0.0, -2.15000000, 0.0),
 }
 
 
@@ -187,6 +230,7 @@ def _cached_orthogonal_post_binding_efficacy(
     utr_start_nt: float | None,
     utr_end_nt: float | None,
     s3_mode_norm: str,
+    apa_key: tuple[tuple[float, float], ...] | None = None,
 ) -> float:
     cached_a = _atlas_sidecar_mod._CACHED_ATLAS
     has_valid_kd = predicted_ln_kd is not None and math.isfinite(float(predicted_ln_kd))
@@ -312,28 +356,96 @@ def _cached_orthogonal_post_binding_efficacy(
         d_polya = max(1.0, lu_eff - float(utr_end_nt))
         d_bound = max(35.0, min(d_stop, d_polya))
     else:
+        d_stop = max(1.0, 0.25 * lu_eff)
         d_bound = max(35.0, 0.25 * lu_eff)
     ln_db = math.log(d_bound)
-    bnd_cal = (
-        cached_a.site_type_boundary_s3_calib.get(st_clean)
+
+    if s3_mode_norm in {"boundary_distance_physical_decay_v1_25_2", "boundary_distance_physical_decay"}:
+        # Immutable `v1.25.2` (`paper_benchmark_v1_25_2`) geometric-mean boundary S3 mode
+        bnd_cal = (
+            cached_a.site_type_boundary_s3_calib.get(st_clean)
+            if (
+                cached_a is not None
+                and hasattr(cached_a, "site_type_boundary_s3_calib")
+                and st_clean in cached_a.site_type_boundary_s3_calib
+                and len(cached_a.site_type_boundary_s3_calib[st_clean]) == 9
+            )
+            else _SITE_TYPE_BOUNDARY_S3_CALIB.get(st_clean)
+        )
+        if bnd_cal is not None:
+            b0_3, b_kd_3, b_lu_3, b_db_3, mean_llu_3, mean_ldb_3, slp_eb, mkd_eb, nmult_eb = bnd_cal
+            kd_eb = float(predicted_ln_kd) if has_valid_kd else float(mkd_eb)
+            ln_lu = math.log(lu_eff)
+            eps_loc = (b0_3 + b_kd_3 * kd_eb + b_lu_3 * ln_lu + b_db_3 * ln_db) - float(unadj_cs)
+            phys_decay = -0.5 * b_lu_3 * (ln_lu - mean_llu_3) - (0.5 * b_lu_3 + b_db_3) * (ln_db - mean_ldb_3)
+            delta_orth = max(-0.22, min(0.45, eps_loc + phys_decay))
+            raw_e_bound = max(0.18, min(1.35, 0.55 + 0.95 * delta_orth))
+            orth_eb = max(0.18, min(1.35, raw_e_bound - slp_eb * (kd_eb - mkd_eb)))
+            return float(rep_scale) * max(0.18, min(1.35, orth_eb * nmult_eb))
+
+    ln_lu_ref = math.log(lu_eff)
+    ln_lu_apa = ln_lu_ref
+    ln_db_apa = ln_db
+    if apa_key and has_coord and utr_end_nt is not None:
+        ue_f = float(utr_end_nt)
+        w_acc = 0.0
+        lnlu_acc = 0.0
+        lndb_acc = 0.0
+        for lp_nt, wp_sh in apa_key:
+            if lp_nt >= ue_f and wp_sh > 0.0:
+                lp_eff = max(50.0, float(lp_nt))
+                db_p = max(35.0, min(d_stop, max(1.0, lp_nt - ue_f)))
+                w_acc += wp_sh
+                lnlu_acc += wp_sh * math.log(lp_eff)
+                lndb_acc += wp_sh * math.log(db_p)
+        if w_acc > 1e-12:
+            ln_lu_apa = lnlu_acc / w_acc
+            ln_db_apa = lndb_acc / w_acc
+
+    if s3_mode_norm in {"pure_boundary_distance_apa_decay_v1_25_3", "pure_boundary_distance_apa_decay"}:
+        # Immutable `v1.25.3` (`paper_benchmark_v1_25_3`) pure boundary-distance-only APA S3 mode
+        pure_cal = (
+            cached_a.site_type_pure_boundary_s3_calib.get(st_clean)
+            if (
+                cached_a is not None
+                and hasattr(cached_a, "site_type_pure_boundary_s3_calib")
+                and st_clean in cached_a.site_type_pure_boundary_s3_calib
+                and len(cached_a.site_type_pure_boundary_s3_calib[st_clean]) == 9
+            )
+            else _SITE_TYPE_PURE_BOUNDARY_S3_CALIB.get(st_clean)
+        )
+        if pure_cal is not None:
+            b0_p, b_kd_p, b_lu_p, b_db_p, _mean_llu_p, mean_ldb_p, slp_ep, mkd_ep, shift_ep = pure_cal
+            kd_ep = float(predicted_ln_kd) if has_valid_kd else float(mkd_ep)
+            eps_loc_p = (b0_p + b_kd_p * kd_ep + b_lu_p * ln_lu_ref + b_db_p * ln_db) - float(unadj_cs)
+            phys_decay_p = -(0.5 * b_lu_p + b_db_p) * (ln_db_apa - mean_ldb_p)
+            delta_orth_p = max(-0.22, min(0.45, eps_loc_p + phys_decay_p))
+            raw_e_pure = max(0.18, min(1.35, 0.55 + 0.95 * delta_orth_p))
+            orth_ep = max(0.18, min(1.35, raw_e_pure - slp_ep * (kd_ep - mkd_ep)))
+            return float(rep_scale) * max(0.18, min(1.35, orth_ep + shift_ep))
+
+    # Canonical `v1.25.4` (`closed_loop_boundary_apa_decay`, `[P1-1]` — zero RNA-seq labels, 0% static unresponsive `ln L_UTR` term!):
+    # Evaluates BOTH closed-loop poly(A)-communication length `E_APA[ln max(50, L_p)]` AND nearer-boundary recruitment distance
+    # `E_APA[ln max(35, d_bound(s, L_p))]` across MRE-retaining tandem-APA cleavage isoforms `(L_p >= u_end, w_p)`.
+    cl_cal = (
+        cached_a.site_type_closed_loop_apa_s3_calib.get(st_clean)
         if (
             cached_a is not None
-            and hasattr(cached_a, "site_type_boundary_s3_calib")
-            and st_clean in cached_a.site_type_boundary_s3_calib
-            and len(cached_a.site_type_boundary_s3_calib[st_clean]) == 9
+            and hasattr(cached_a, "site_type_closed_loop_apa_s3_calib")
+            and st_clean in cached_a.site_type_closed_loop_apa_s3_calib
+            and len(cached_a.site_type_closed_loop_apa_s3_calib[st_clean]) == 9
         )
-        else _SITE_TYPE_BOUNDARY_S3_CALIB.get(st_clean)
+        else _SITE_TYPE_CLOSED_LOOP_APA_S3_CALIB.get(st_clean)
     )
-    if bnd_cal is not None:
-        b0_3, b_kd_3, b_lu_3, b_db_3, mean_llu_3, mean_ldb_3, slp_eb, mkd_eb, nmult_eb = bnd_cal
-        kd_eb = float(predicted_ln_kd) if has_valid_kd else float(mkd_eb)
-        ln_lu = math.log(lu_eff)
-        eps_loc = (b0_3 + b_kd_3 * kd_eb + b_lu_3 * ln_lu + b_db_3 * ln_db) - float(unadj_cs)
-        phys_decay = -0.5 * b_lu_3 * (ln_lu - mean_llu_3) - (0.5 * b_lu_3 + b_db_3) * (ln_db - mean_ldb_3)
-        delta_orth = max(-0.22, min(0.45, eps_loc + phys_decay))
-        raw_e_bound = max(0.18, min(1.35, 0.55 + 0.95 * delta_orth))
-        orth_eb = max(0.18, min(1.35, raw_e_bound - slp_eb * (kd_eb - mkd_eb)))
-        return float(rep_scale) * max(0.18, min(1.35, orth_eb * nmult_eb))
+    if cl_cal is not None:
+        b0_c, b_kd_c, b_lu_c, b_db_c, mean_llu_c, mean_ldb_c, slp_ec, mkd_ec, nmult_ec = cl_cal
+        kd_ec = float(predicted_ln_kd) if has_valid_kd else float(mkd_ec)
+        eps_loc_c = (b0_c + b_kd_c * kd_ec + b_lu_c * ln_lu_ref + b_db_c * ln_db) - float(unadj_cs)
+        phys_decay_c = -0.5 * b_lu_c * (ln_lu_apa - mean_llu_c) - (0.5 * b_lu_c + b_db_c) * (ln_db_apa - mean_ldb_c)
+        delta_orth_c = max(-0.22, min(0.45, eps_loc_c + phys_decay_c))
+        raw_e_cl = max(0.18, min(1.35, 0.55 + 0.95 * delta_orth_c))
+        orth_ec = max(0.18, min(1.35, raw_e_cl - slp_ec * (kd_ec - mkd_ec)))
+        return float(rep_scale) * max(0.18, min(1.35, orth_ec * nmult_ec))
     exp_cs_def = _AGARWAL_SEED_AFFINITY_MEAN_CS.get(st_clean, -0.12)
     return float(rep_scale) * max(0.18, min(1.35, 0.55 + 0.95 * max(-0.22, min(0.45, exp_cs_def - float(unadj_cs)))))
 
@@ -349,13 +461,16 @@ def compute_orthogonal_post_binding_efficacy(
     utr_end_1based: float | int | None = None,
     gene_symbol: str | None = None,
     s3_mode: str = DEFAULT_S3_ORTHOGONALIZATION_MODE,
+    apa_cleavage_profile: tuple[tuple[float, float], ...] | list[tuple[float, float]] | None = None,
 ) -> float:
     """De-confounded local 3'UTR post-binding decay efficacy (`S3` — `pure_context_orthogonal`, `P1-1` & `P3-1`).
 
-    - Canonical `v1.25.2` (`s3_mode="boundary_distance_physical_decay"`): removes both `ln K_D` and global `L_UTR`
-      confounding via unsupervised bivariate OLS (`0` RNA-seq labels) and multiplies by physical stop-codon / poly(A)
-      boundary distance `d_bound = min(utr_start, max(1, L_UTR - utr_end))` recruitment attenuation (`|Spearman(eff, ln K_D)| < 0.005`).
-    - Historical immutable modes (`P2-5`, `P1-4`): `"kd_orthogonal_physical_utr_decay_v1_25_1"`, `"bivariate_utr_flat_v1_25_0"`, `"kd_only_v1_24"`.
+    - Canonical `v1.25.3` (`s3_mode="pure_boundary_distance_apa_decay"`): removes both `ln K_D` and global `L_UTR`
+      confounding via unsupervised 3-predictor OLS (`0` RNA-seq labels) with **0% residual global `ln L_UTR` penalty**
+      in `phys_decay`, evaluating stop-codon / poly(A) boundary distance across canonical or tandem-APA cleavage isoforms
+      (`|Spearman(eff, ln K_D)| < 0.005`, `mean == 0.55`).
+    - Historical immutable modes (`P2-5`, `P1-4`): `"boundary_distance_physical_decay_v1_25_2"`,
+      `"kd_orthogonal_physical_utr_decay_v1_25_1"`, `"bivariate_utr_flat_v1_25_0"`, `"kd_only_v1_24"`.
     - Thread-safe via C-implemented `@functools.lru_cache(maxsize=262144)` (`P3-1`).
     """
     cached_a = _atlas_sidecar_mod._CACHED_ATLAS
@@ -373,6 +488,13 @@ def compute_orthogonal_post_binding_efficacy(
     ul_key = round(float(eff_utr_len), 1) if eff_utr_len is not None else None
     us_key = round(float(utr_start_1based), 1) if (utr_start_1based is not None and float(utr_start_1based) > 0.0) else None
     ue_key = round(float(utr_end_1based), 1) if (utr_end_1based is not None and float(utr_end_1based) > 0.0) else None
+    apa_key: tuple[tuple[float, float], ...] | None = None
+    if apa_cleavage_profile:
+        apa_key = tuple(
+            (round(float(lp), 1), round(float(wp), 6))
+            for lp, wp in apa_cleavage_profile
+            if float(lp) > 0.0 and float(wp) > 0.0
+        ) or None
     return _cached_orthogonal_post_binding_efficacy(
         atlas_sha,
         round(float(unadj_cs), 6),
@@ -383,6 +505,7 @@ def compute_orthogonal_post_binding_efficacy(
         us_key,
         ue_key,
         s3_norm,
+        apa_key,
     )
 
 
@@ -655,11 +778,7 @@ def cooperative_boltzmann_factor(
     """
     eff_mode = str(close_site_mode) if close_site_mode is not None else str(mode)
     if steric_gap_nt is not None:
-        clash_nt = (
-            min(int(steric_gap_nt), DEFAULT_COOP_STERIC_CLASH_NT)
-            if eff_mode in {"boltzmann_cooperative_13nt", "boltzmann_cooperative"}
-            else int(steric_gap_nt)
-        )
+        clash_nt = resolve_effective_steric_clash_gap_nt(int(steric_gap_nt), eff_mode)
         if _is_steric_clash_gap(gap_nt, clash_nt):
             return 0.0
     if eff_mode not in _COOP_MODES:
@@ -687,12 +806,12 @@ def resolve_effective_steric_clash_gap_nt(steric_gap_nt: int, close_site_mode: s
     """Resolve physical hard-core clash exclusion gap (blocking `gap <= clash_gap_nt`, i.e., `end_q + clash_gap_nt >= start_r`).
 
     Under cooperative modes (`boltzmann_cooperative_13nt`, `boltzmann_cooperative`, `proximate_cooperative`),
-    default `steric_gap_nt in {6, 7, 13}` blocks physical clash `gap <= 7 nt` while preserving the smooth
-    Grimson `[8, 12] nt` onset ramp up to the `[13, 26] nt` optimal TNRC6 plateau (`P1-01`). Custom caller
-    overrides outside `{6, 7, 13}` (or pure `ago2_footprint_steric`) apply `steric_gap_nt` verbatim.
+    canonical `steric_gap_nt in {6, 7}` blocks physical clash `gap <= 7 nt` while preserving the smooth
+    Grimson `[8, 12] nt` onset ramp up to the `[13, 26] nt` optimal TNRC6 plateau (`P1-01`). Explicit historical
+    `steric_gap_nt = 13` (`paper_benchmark_v1_24_0` / `v1_24_1` / `v1_23`) or custom overrides apply `steric_gap_nt` verbatim (`P1-2`).
     """
     g = max(0, int(steric_gap_nt))
-    if close_site_mode in _COOP_MODES and g in {6, DEFAULT_COOP_STERIC_CLASH_NT, DEFAULT_AGO2_FOOTPRINT_NT}:
+    if close_site_mode in _COOP_MODES and g in {6, DEFAULT_COOP_STERIC_CLASH_NT}:
         return DEFAULT_COOP_STERIC_CLASH_NT
     return g
 
@@ -863,7 +982,7 @@ def eval_cooperative_transfer_matrix_with_adjacent_pairs(
     spans: list[tuple[int, int]],
     z_vals: list[float],
     *,
-    steric_gap_nt: int = DEFAULT_AGO2_FOOTPRINT_NT,
+    steric_gap_nt: int = DEFAULT_COOP_STERIC_CLASH_NT,
     close_site_mode: str = "boltzmann_cooperative_13nt",
     compute_cov: bool = False,
     compute_adjacent_pairs: bool = True,
@@ -1185,7 +1304,7 @@ def eval_cooperative_transfer_matrix(
     spans: list[tuple[int, int]],
     z_vals: list[float],
     *,
-    steric_gap_nt: int = DEFAULT_AGO2_FOOTPRINT_NT,
+    steric_gap_nt: int = DEFAULT_COOP_STERIC_CLASH_NT,
     close_site_mode: str = "boltzmann_cooperative_13nt",
     compute_cov: bool = False,
     precompiled_topology: dict[str, Any] | None = None,
@@ -1207,7 +1326,7 @@ def eval_subpop_all_marginal_ba_ratios(
     spans: list[tuple[int, int]],
     z_vals: list[float],
     *,
-    steric_gap_nt: int = DEFAULT_AGO2_FOOTPRINT_NT,
+    steric_gap_nt: int = DEFAULT_COOP_STERIC_CLASH_NT,
     close_site_mode: str = "boltzmann_cooperative_13nt",
     precompiled_topology: dict[str, Any] | None = None,
 ) -> list[float]:
@@ -1470,14 +1589,17 @@ def calibrate_perturbation_log2fc(
     endogenous_displacement_log2fc: float | None = None,
     tf_cascade_log2fc: float = 0.0,
     max_post_transcriptional_headroom_log2fc: float | None = None,
+    raw_post_transcriptional_headroom_log2fc: float | None = None,
 ) -> float:
-    """Synthesis-ceiling-bounded, channel-continuous intracellular amplitude projection (`P1-03`).
+    """Synthesis-ceiling-bounded, channel-continuous intracellular amplitude projection (`P1-03`, `P1-2`).
 
     - Honors `calibration_mode`: returns `raw_log2fc` unscaled when `calibration_mode in {'none', 'off', 'uncalibrated'}`.
     - Eliminates the `1.82` vs `2.10` discontinuity at `K_a -> 0+` by scaling direct (`perturbed_mirna_log2fc`) and
       competition-displacement (`endogenous_displacement_log2fc`) channels continuously when decomposed channels are supplied.
-    - Enforces mRNA synthesis conservation: positive post-transcriptional RISC derepression never exceeds the physical
-      unrepressed steady-state synthesis ceiling `log2(R_g) = max_post_transcriptional_headroom_log2fc`.
+    - Under `rate_space_kinetic_calibrated` (`v1.25.3`, `P1-2`), evaluates positive post-transcriptional derepression in
+      exact steady-state kinetic rate space bounded by `H_g^(A,kin) = log2(1 + gamma_ind * (2^H_g^(A,raw) - 1))` and bounds
+      extreme high-occupancy (`>50%` AGO2-IP) knockdown by finite cellular TNRC6/CCR4-NOT deadenylase saturation (`2.35 log2FC`),
+      while preserving historical `nested_cv_calibrated` (`v1.25.2`) bit-for-bit.
     """
     _ = baseline_occupancy
     if not math.isfinite(raw_log2fc) or abs(raw_log2fc) <= 1e-12:
@@ -1507,14 +1629,45 @@ def calibrate_perturbation_log2fc(
         gain = direct_gain if is_direct_target else indirect_gain
         scaled_post = raw_post * gain
 
-    # Soft global tanh saturation preventing non-physical runaway beyond `saturation_cap_log2fc`
+    if mode_norm == "rate_space_kinetic_calibrated":
+        # 1) Exact kinetic rate-space post-transcriptional derepression (`scaled_post > 0`, `P1-2`):
+        #    S_A_kin = 1 / (1 + g_ind * (2^H_raw - 1)), S_B_kin = 1 / (1 + g_ind * (2^max(0, H_raw - u_eff) - 1))
+        if scaled_post > 0.0 and (
+            raw_post_transcriptional_headroom_log2fc is not None or max_post_transcriptional_headroom_log2fc is not None
+        ):
+            g_ind_eff = max(1e-6, float(indirect_gain))
+            if raw_post_transcriptional_headroom_log2fc is not None:
+                h_raw = max(0.0, min(15.0, float(raw_post_transcriptional_headroom_log2fc)))
+            else:
+                h_cal_in = max(0.0, min(20.0, float(max_post_transcriptional_headroom_log2fc or 0.0)))
+                h_raw = math.log2(1.0 + max(0.0, (math.pow(2.0, h_cal_in) - 1.0) / g_ind_eff))
+            h_kin_ceil = math.log2(1.0 + g_ind_eff * (math.pow(2.0, h_raw) - 1.0))
+            if max_post_transcriptional_headroom_log2fc is not None:
+                h_kin_ceil = min(h_kin_ceil, max(0.0, float(max_post_transcriptional_headroom_log2fc)))
+            if scaled_post > 1.2:
+                rem_up = max(1e-6, float(saturation_cap_log2fc) - 1.2)
+                scaled_post = 1.2 + rem_up * math.tanh((scaled_post - 1.2) / rem_up)
+            if h_kin_ceil <= 1e-12:
+                scaled_post = 0.0
+            elif scaled_post > 0.85 * h_kin_ceil:
+                knee_k = 0.85 * h_kin_ceil
+                head_k = max(1e-9, h_kin_ceil - knee_k)
+                scaled_post = min(h_kin_ceil, knee_k + head_k * math.tanh((scaled_post - knee_k) / head_k))
+        elif scaled_post < -1.2:
+            # 2) Finite cellular TNRC6/CCR4-NOT deadenylase saturation (`TNRC6:AGO ~ 1:3`) above `-1.2 log2FC` at 24h harvest
+            eff_sat_cap = min(float(saturation_cap_log2fc), 2.35)
+            excess = abs(scaled_post) - 1.2
+            rem = max(1e-6, eff_sat_cap - 1.2)
+            scaled_post = -(1.2 + rem * math.tanh(excess / rem))
+        return scaled_post + tf_part
+
+    # Historical `nested_cv_calibrated` (`v1.25.2` immutable trajectory)
     if abs(scaled_post) > 1.2:
         sign_s = 1.0 if scaled_post >= 0.0 else -1.0
         excess = abs(scaled_post) - 1.2
         rem = max(1e-6, saturation_cap_log2fc - 1.2)
         scaled_post = sign_s * (1.2 + rem * math.tanh(excess / rem))
 
-    # Physical unrepressed synthesis ceiling (`S_B <= 1 <=> log2(S_B / S_A) <= -log2(S_A)`) for positive post-transcriptional derepression (`P1-2`, `R-07`)
     if scaled_post > 0.0 and max_post_transcriptional_headroom_log2fc is not None:
         eff_ceil = max(0.0, float(max_post_transcriptional_headroom_log2fc))
         if eff_ceil <= 1e-12:
@@ -1601,7 +1754,7 @@ def calibrate_gene_channels(
     baseline_occupancy: float = 0.0,
     baseline_survival_a: float | None = None,
     correction_r_fallback: float | None = None,
-    calibration_mode: str = "nested_cv_calibrated",
+    calibration_mode: str = "rate_space_kinetic_calibrated",
     perturbed_mirna_log2fc: float | None = None,
     endogenous_displacement_log2fc: float | None = None,
     sibling_family_log2fc: float = 0.0,
@@ -1610,22 +1763,37 @@ def calibrate_gene_channels(
     tf_cascade_log2fc: float = 0.0,
     direct_gain: float = CALIBRATED_DEGRADATION_GAIN,
     indirect_gain: float = CALIBRATED_INDIRECT_GAIN,
+    effective_stoichiometry_ratio: float | None = None,
 ) -> tuple[float, float, dict[str, float]]:
-    """Single shared channel-continuous, synthesis-ceiling-bounded gene calibrator across perturbation, Shapley, and dose sweeps (`P1-4`, `P0-2`).
+    """Single shared channel-continuous, synthesis-ceiling-bounded gene calibrator across perturbation, Shapley, and dose sweeps (`P1-4`, `P0-2`, `P1-2`, `P1-3`).
 
-    Returns `(calibrated_total_log2fc, calibrated_headroom_log2fc, calibrated_channels_dict)` where
-    `calibrated_channels_dict` also carries `"baseline_repression_headroom_raw_log2fc"` and
-    `"calibrated_repression_headroom_log2fc"` in consistent dimensional units (`H_g^(A,cal) = g_ind * H_g^(A,raw)`).
+    - Under `"rate_space_kinetic_calibrated"` (`v1.25.3`), computes exact kinetic rate-space zero-RISC headroom
+      `H_g^(A,kin) = log2(1 + g_ind * (2^H_g^(A,raw) - 1))` and couples `effective_stoichiometry_ratio` when provided.
+    - Under `"nested_cv_calibrated"` (`v1.25.2`), preserves linear `H_g^(A,cal) = g_ind * H_g^(A,raw)` (`R35-02`).
     """
     s_a = float(baseline_survival_a) if (baseline_survival_a is not None and 0.0 < float(baseline_survival_a) <= 1.0) else 0.0
     if not (0.0 < s_a <= 1.0):
         corr_fb = max(1.0, float(correction_r_fallback or 1.0))
         s_a = 1.0 / corr_fb
     raw_headroom_lfc = -math.log2(max(1e-6, min(1.0, s_a)))
-    mode_norm = str(calibration_mode or "nested_cv_calibrated").strip().lower()
+    mode_norm = str(calibration_mode or "rate_space_kinetic_calibrated").strip().lower()
     is_uncal = mode_norm in {"off", "none", "uncalibrated", "raw_biophysical"}
-    eff_ind_gain = 1.0 if is_uncal else max(0.0, float(indirect_gain))
-    cal_headroom_lfc = eff_ind_gain * raw_headroom_lfc
+    stoich_mult = 1.0
+    if (
+        not is_uncal
+        and mode_norm == "rate_space_kinetic_calibrated"
+        and effective_stoichiometry_ratio is not None
+        and float(effective_stoichiometry_ratio) > 0.0
+    ):
+        stoich_mult = max(0.78, min(1.28, math.pow(float(effective_stoichiometry_ratio) / 0.048, 0.25)))
+    eff_dir_gain = 1.0 if is_uncal else max(0.0, float(direct_gain))
+    eff_ind_gain = 1.0 if is_uncal else max(0.0, float(indirect_gain) * stoich_mult)
+    if is_uncal:
+        cal_headroom_lfc = raw_headroom_lfc
+    elif mode_norm == "rate_space_kinetic_calibrated":
+        cal_headroom_lfc = math.log2(1.0 + eff_ind_gain * (math.pow(2.0, min(15.0, raw_headroom_lfc)) - 1.0))
+    else:
+        cal_headroom_lfc = eff_ind_gain * raw_headroom_lfc
     eff_disp = (
         float(endogenous_displacement_log2fc)
         if endogenous_displacement_log2fc is not None
@@ -1639,13 +1807,14 @@ def calibrate_gene_channels(
         raw_log2fc,
         is_direct_target=is_direct_target,
         baseline_occupancy=baseline_occupancy,
-        direct_gain=direct_gain,
-        indirect_gain=indirect_gain,
+        direct_gain=eff_dir_gain,
+        indirect_gain=eff_ind_gain,
         calibration_mode=calibration_mode,
         perturbed_mirna_log2fc=perturbed_mirna_log2fc,
         endogenous_displacement_log2fc=eff_disp,
         tf_cascade_log2fc=tf_cascade_log2fc,
         max_post_transcriptional_headroom_log2fc=cal_headroom_lfc,
+        raw_post_transcriptional_headroom_log2fc=raw_headroom_lfc,
     )
     chs = decompose_calibrated_channels(
         calibrated_total_log2fc=cal_tot,
@@ -1654,7 +1823,7 @@ def calibrate_gene_channels(
         other_mirnas_log2fc=float(other_mirnas_log2fc),
         nonlinear_interaction_log2fc=float(nonlinear_interaction_log2fc),
         tf_cascade_log2fc=float(tf_cascade_log2fc),
-        direct_gain=1.0 if is_uncal else direct_gain,
+        direct_gain=eff_dir_gain,
         indirect_gain=eff_ind_gain,
     )
     chs["baseline_repression_headroom_raw_log2fc"] = raw_headroom_lfc
@@ -1777,6 +1946,8 @@ def evaluate_two_stage_biophysical_audit(
     contrast_records: list[dict[str, Any]] | None = None,
     gene_occupancy_rows: list[dict[str, Any]] | None = None,
     observed_rip_enrichment: dict[str, float] | None = None,
+    batch_records: list[dict[str, Any]] | None = None,
+    leave_one_batch_out_means: list[float] | None = None,
 ) -> dict[str, Any]:
     """Two-Stage Orthogonal Biophysical Validation separating Stage-1 Occupancy (`theta`) from Stage-2 Decay Efficacy (`e_r`) (`R2-P7`).
 
@@ -1827,13 +1998,26 @@ def evaluate_two_stage_biophysical_audit(
     )
     coop_occ_gain = th_coop[0] - th_indep[0]
 
-    # Stage-A2: Length-normalized AGO2 density & RIP/eCLIP partial Spearman (falls back to sidecar public HeLa AGO2-RIP reference, `P1-6`)
-    eff_rip_ref = observed_rip_enrichment
-    if not isinstance(eff_rip_ref, dict) or not eff_rip_ref:
-        cached_a_rip = _atlas_sidecar_mod._CACHED_ATLAS or _atlas_sidecar_mod.get_biophysical_sidecar_atlas()
-        eff_rip_ref = getattr(cached_a_rip, "hela_ago2_rip_enrichment", None) or _atlas_sidecar_mod.CURATED_HELA_AGO2_RIP_LOG2_ENRICHMENT
+    # Stage-A2: Length-normalized AGO2 density & RIP/eCLIP partial Spearman (strictly zero 0.55 AU imputation!)
+    using_default_hela_rip = not (isinstance(observed_rip_enrichment, dict) and observed_rip_enrichment)
+    cached_a_rip = _atlas_sidecar_mod._CACHED_ATLAS or _atlas_sidecar_mod.get_biophysical_sidecar_atlas()
+    eff_rip_ref = (
+        (getattr(cached_a_rip, "hela_ago2_rip_enrichment", None) or _atlas_sidecar_mod.CURATED_HELA_AGO2_RIP_LOG2_ENRICHMENT)
+        if using_default_hela_rip
+        else observed_rip_enrichment
+    )
+    sidecar_au_map: dict[str, float] = (
+        dict(getattr(cached_a_rip, "gene_utr_au_fraction", None) or _atlas_sidecar_mod.CURATED_HELA_AGO2_RIP_UTR3_AU_FRACTION)
+        if using_default_hela_rip
+        else {}
+    )
+    rip_raw_spearman: float | None = None
+    rip_partial_tpm_only: float | None = None
     rip_partial_spearman: float | None = None
     rip_matched_genes = 0
+    rip_excluded_missing_au = 0
+    au_std_val = 0.0
+    au_non_constant = False
     density_preview: list[dict[str, Any]] = []
     if isinstance(gene_occupancy_rows, list) and gene_occupancy_rows:
         rhos_g: list[float] = []
@@ -1851,18 +2035,40 @@ def evaluate_two_stage_biophysical_audit(
                     {"geneSymbol": gs, "ago2BoundPerMrna": round(bound_per_mrna, 6), "ago2DensityPerKb3Utr": round(rho_kb, 6)}
                 )
                 if isinstance(eff_rip_ref, dict) and gs in eff_rip_ref:
+                    raw_au_v = gr.get("local_au_fraction")
+                    if raw_au_v is None:
+                        raw_au_v = gr.get("localAuFraction")
+                    if raw_au_v is None and gs in sidecar_au_map:
+                        raw_au_v = sidecar_au_map[gs]
+                    if raw_au_v is None or not math.isfinite(float(raw_au_v)):
+                        rip_excluded_missing_au += 1
+                        continue
                     rhos_g.append(rho_kb)
                     obs_rip_l.append(float(eff_rip_ref[gs]))
                     log_tpms.append(math.log2(tpm_v + 1.0))
-                    au_fracs.append(float(gr.get("local_au_fraction") or 0.55))
+                    au_fracs.append(float(raw_au_v))
         density_preview.sort(key=lambda d: (-d["ago2DensityPerKb3Utr"], d["geneSymbol"]))
         if len(obs_rip_l) >= 6:
             rip_matched_genes = len(obs_rip_l)
-            r_rho = _ols_residualize_1d(_rank_average_ties(rhos_g), [_rank_average_ties(log_tpms), _rank_average_ties(au_fracs)])
-            r_obs = _ols_residualize_1d(_rank_average_ties(obs_rip_l), [_rank_average_ties(log_tpms), _rank_average_ties(au_fracs)])
-            rip_partial_spearman = round(_pearson_corr_1d(r_rho, r_obs), 6)
+            rip_raw_spearman = round(_spearman_corr_1d(rhos_g, obs_rip_l), 6)
+            rk_rho = _rank_average_ties(rhos_g)
+            rk_obs = _rank_average_ties(obs_rip_l)
+            rk_tpm = _rank_average_ties(log_tpms)
+            r_rho_tpm = _ols_residualize_1d(rk_rho, [rk_tpm])
+            r_obs_tpm = _ols_residualize_1d(rk_obs, [rk_tpm])
+            rip_partial_tpm_only = round(_pearson_corr_1d(r_rho_tpm, r_obs_tpm), 6)
+            mean_au = math.fsum(au_fracs) / len(au_fracs)
+            au_std_val = math.sqrt(math.fsum((v - mean_au) ** 2 for v in au_fracs) / max(1, len(au_fracs) - 1))
+            au_non_constant = au_std_val > 1e-6
+            if au_non_constant:
+                rk_au = _rank_average_ties(au_fracs)
+                r_rho = _ols_residualize_1d(rk_rho, [rk_tpm, rk_au])
+                r_obs = _ols_residualize_1d(rk_obs, [rk_tpm, rk_au])
+                rip_partial_spearman = round(_pearson_corr_1d(r_rho, r_obs), 6)
+            else:
+                rip_partial_spearman = None
 
-    # Stage-B: FWL Occupancy-Conditioned Post-Binding Efficacy Audit + Contrast-Level Cluster Sign-Flip Inference
+    # Stage-B: FWL Occupancy-Conditioned Post-Binding Efficacy Audit + Disjoint Batch-Block / Cluster Sign-Flip Inference
     per_contrast_corrs: list[dict[str, Any]] = []
     spearman_list: list[float] = []
     for c_rec in (contrast_records or []):
@@ -1894,8 +2100,8 @@ def evaluate_two_stage_biophysical_audit(
 
     k_cnt = len(spearman_list)
     mean_sp: float | None = None
-    p_signflip: float | None = None
-    ci95: list[float] | None = None
+    naive_p_signflip: float | None = None
+    naive_ci95: list[float] | None = None
     pos_cnt = sum(1 for v in spearman_list if v > 0.0)
     if k_cnt >= 1:
         mean_sp = round(math.fsum(spearman_list) / k_cnt, 6)
@@ -1910,11 +2116,10 @@ def evaluate_two_stage_biophysical_audit(
                     s_val += spearman_list[idx_b] if ((mask >> idx_b) & 1) else -spearman_list[idx_b]
                 if abs(s_val / k_cnt) >= obs_abs - 1e-15:
                     ge_cnt += 1
-            p_signflip = round(ge_cnt / float(tot_p), 6)
+            naive_p_signflip = round(ge_cnt / float(tot_p), 6)
         else:
-            # Deterministic Halton/LCG Rademacher 4096-draw sign-flip permutation
             n_draws = 4096
-            ge_cnt = 1  # include identity sign vector
+            ge_cnt = 1
             state_u = 0x9E3779B97F4A7C15
             for _ in range(n_draws - 1):
                 s_val = 0.0
@@ -1924,14 +2129,97 @@ def evaluate_two_stage_biophysical_audit(
                     s_val += sgn * spearman_list[idx_b]
                 if abs(s_val / k_cnt) >= obs_abs - 1e-15:
                     ge_cnt += 1
-            p_signflip = round(ge_cnt / float(n_draws), 6)
+            naive_p_signflip = round(ge_cnt / float(n_draws), 6)
         sd_sp = math.sqrt(math.fsum((v - mean_sp) ** 2 for v in spearman_list) / float(k_cnt - 1))
         se_sp = sd_sp / math.sqrt(float(k_cnt))
         t_mult = 2.052 if k_cnt >= 28 else (2.262 if k_cnt >= 10 else 2.776)
-        ci95 = [round(mean_sp - t_mult * se_sp, 6), round(mean_sp + t_mult * se_sp, 6)]
+        naive_ci95 = [round(mean_sp - t_mult * se_sp, 6), round(mean_sp + t_mult * se_sp, 6)]
+
+    # Disjoint experimental batch-block inference (preserving within-batch shared-control correlation structure)
+    per_batch_corrs: list[dict[str, Any]] = []
+    batch_contrib_vals: list[float] = []
+    batch_within_vals: list[float] = []
+    for b_rec in (batch_records or []):
+        bid = str(b_rec.get("batchId") or f"batch_{len(per_batch_corrs)+1}")
+        if "batchContributionToGrandMean" in b_rec and b_rec.get("batchContributionToGrandMean") is not None:
+            w_b = float(b_rec["batchContributionToGrandMean"])
+            z_b = float(b_rec.get("withinBatchMeanFwlSpearman", w_b))
+            n_cb = int(b_rec.get("nReplicateContrasts", 0))
+        else:
+            b_triples_list = b_rec.get("contrastTriples") or []
+            b_sps: list[float] = []
+            for bt in b_triples_list:
+                vt = [(float(t[0]), float(t[1]), float(t[2])) for t in bt if len(t) >= 3 and all(math.isfinite(float(x)) for x in t[:3])]
+                if len(vt) >= 8:
+                    rp = _ols_residualize_1d([t[1] for t in vt], [[t[0] for t in vt]])
+                    ro = _ols_residualize_1d([t[2] for t in vt], [[t[0] for t in vt]])
+                    b_sps.append(_spearman_corr_1d(rp, ro))
+            if not b_sps:
+                continue
+            z_b = math.fsum(b_sps) / len(b_sps)
+            w_b = z_b
+            n_cb = len(b_sps)
+        batch_contrib_vals.append(w_b)
+        batch_within_vals.append(z_b)
+        per_batch_corrs.append(
+            {
+                "batchId": bid,
+                "nReplicateContrasts": n_cb,
+                "withinBatchMeanFwlSpearman": round(z_b, 6),
+                "batchProjectionContribution": round(w_b, 6),
+            }
+        )
+
+    g_batches = len(batch_contrib_vals)
+    batch_p_signflip: float | None = None
+    batch_jk_se: float | None = None
+    batch_jk_ci95: list[float] | None = None
+    pos_batch_cnt = sum(1 for v in batch_within_vals if v > 0.0)
+    if g_batches >= 2:
+        obs_b_sum = abs(math.fsum(batch_contrib_vals))
+        if g_batches <= 16:
+            tot_bp = 1 << g_batches
+            ge_bcnt = 0
+            for mask in range(tot_bp):
+                sb = 0.0
+                for idx_g in range(g_batches):
+                    sb += batch_contrib_vals[idx_g] if ((mask >> idx_g) & 1) else -batch_contrib_vals[idx_g]
+                if abs(sb) >= obs_b_sum - 1e-15:
+                    ge_bcnt += 1
+            batch_p_signflip = round(ge_bcnt / float(tot_bp), 7)
+        if isinstance(leave_one_batch_out_means, list) and len(leave_one_batch_out_means) == g_batches and mean_sp is not None:
+            lob_vals = [float(x) for x in leave_one_batch_out_means]
+            lob_bar = math.fsum(lob_vals) / g_batches
+            jk_var = ((g_batches - 1.0) / float(g_batches)) * math.fsum((v - lob_bar) ** 2 for v in lob_vals)
+            batch_jk_se = math.sqrt(max(0.0, jk_var))
+        else:
+            # Delete-1-batch jackknife over batch projection contributions `sum_{g != b} U_g * (G / (G - 1))`
+            tot_u = math.fsum(batch_contrib_vals)
+            lob_est = [(tot_u - u_g) * (float(g_batches) / float(g_batches - 1)) for u_g in batch_contrib_vals]
+            lob_bar = math.fsum(lob_est) / g_batches
+            jk_var = ((g_batches - 1.0) / float(g_batches)) * math.fsum((v - lob_bar) ** 2 for v in lob_est)
+            batch_jk_se = math.sqrt(max(0.0, jk_var))
+        t_crit_map = {2: 12.706, 3: 4.303, 4: 3.182, 5: 2.776, 6: 2.571, 7: 2.447, 8: 2.3646, 9: 2.306, 10: 2.262}
+        t_b = t_crit_map.get(g_batches, 2.201)
+        center_b = mean_sp if mean_sp is not None else (math.fsum(batch_within_vals) / g_batches)
+        batch_jk_ci95 = [round(center_b - t_b * batch_jk_se, 6), round(center_b + t_b * batch_jk_se, 6)]
+
+    use_batch_primary = g_batches >= 2 and batch_p_signflip is not None and batch_jk_ci95 is not None
+    primary_p = batch_p_signflip if use_batch_primary else naive_p_signflip
+    primary_ci = batch_jk_ci95 if use_batch_primary else naive_ci95
+    inf_unit = (
+        f"disjoint_experimental_batch_block_sign_flip_2pow{g_batches}_{1 << g_batches}"
+        if use_batch_primary
+        else "independent_perturbation_contrast_cluster_sign_flip"
+    )
+    qualification = (
+        "exploratory_in_series_shared_control_batch_cluster_residual_not_confirmatory"
+        if use_batch_primary
+        else "synthetic_or_unclustered_contrast_level_sign_flip"
+    )
 
     return {
-        "auditSchema": "mirage_two_stage_biophysical_audit_v1_24_0",
+        "auditSchema": "mirage_two_stage_biophysical_audit_v1_25_4",
         "stage1OccupancyAudit": {
             "rbnsCanonicalSeedHierarchyVerified": rbns_monotone,
             "probeOccupanciesAtReferenceFreeGuide": {k: round(v, 6) for k, v in occ_by_seed.items()},
@@ -1941,17 +2229,29 @@ def evaluate_two_stage_biophysical_audit(
             "coOccupancyProbabilityGap7nt": round(max(0.0, p_co_clash7), 12),
             "tnrc6CooperativityOccupancyGainGap18nt": round(coop_occ_gain, 6),
             "tnrc6CooperativityVerifiedPositive": coop_occ_gain > 1e-4 and padj_coop.get((0, 1), 0.0) > 0.0,
+            "ripRawSpearman": rip_raw_spearman,
+            "ripPartialSpearmanControllingTpmOnly": rip_partial_tpm_only,
             "ripPartialSpearmanControllingTpmAndAu": rip_partial_spearman,
+            "auControlVerifiedNonConstant": au_non_constant,
+            "auControlSampleStd": round(au_std_val, 6),
             "ripMatchedGeneCount": rip_matched_genes,
+            "ripExcludedMissingAuCount": rip_excluded_missing_au,
             "topAgo2DensityGenesPreview": density_preview[:10],
         },
         "stage2PostBindingOrthogonalAudit": {
-            "inferenceUnit": "independent_perturbation_contrast_cluster_sign_flip",
+            "inferenceUnit": inf_unit,
+            "evidenceQualification": qualification,
             "evaluatedContrastCount": k_cnt,
             "positiveResidualContrastCount": pos_cnt,
+            "evaluatedDisjointBatchCount": g_batches if use_batch_primary else None,
+            "positiveDisjointBatchCount": pos_batch_cnt if use_batch_primary else None,
             "meanOccupancyOrthogonalResidualSpearman": mean_sp,
-            "residualSpearman95PctCi": ci95,
-            "clusterSignFlipTwoSidedPValue": p_signflip,
+            "residualSpearman95PctCi": primary_ci,
+            "clusterSignFlipTwoSidedPValue": primary_p,
+            "batchBlockJackknifeSe": round(batch_jk_se, 6) if batch_jk_se is not None else None,
+            "naiveUnclustered28ContrastSignFlipPValue": naive_p_signflip if use_batch_primary else None,
+            "naiveUnclustered28Contrast95PctCi": naive_ci95 if use_batch_primary else None,
+            "perBatchClusterAudit": per_batch_corrs if use_batch_primary else None,
             "perContrastAudit": per_contrast_corrs,
         },
     }

@@ -15,8 +15,10 @@ const state = {
   complexity: "simple",
   workflow: "forward",
   reverseInputMode: "expression_table",
-  selectedPresetId: "paper_benchmark_v1_25_2",
+  selectedPresetId: "paper_benchmark_v1_25_4",
   candidateTab: "all",
+  lastStep1Payload: null,
+  lastStep2Payload: null,
 };
 
 const els = {
@@ -452,13 +454,16 @@ function detectCurrentPresetId() {
     (els.siteOverlapMode?.value || "competitive") === "competitive" &&
     (els.continuousSurvivalFormula?.value || "additive_log_efficacy") === "coupled_steady_state_kinetic" &&
     (effPostBindVal === "pure_context_orthogonal" ||
+      effPostBindVal === "pure_context_orthogonal_v1_25_3" ||
+      effPostBindVal === "pure_context_orthogonal_v1_25_2" ||
+      effPostBindVal === "pure_context_orthogonal_v1_25_1" ||
       effPostBindVal === "pure_context_orthogonal_v1_25_0" ||
       effPostBindVal === "pure_context_orthogonal_v1_24") &&
     (els.closeSiteInteractionMode?.value || "none") === "boltzmann_cooperative_13nt" &&
     Math.abs(apoRatio - 2.5) < 1e-6 &&
     Math.abs(cdsFrac - 0.30) < 1e-6 &&
     Math.abs(spongeFrac - 0.25) < 1e-6 &&
-    ampCalMode === "nested_cv_calibrated" &&
+    (ampCalMode === "rate_space_kinetic_calibrated" || ampCalMode === "nested_cv_calibrated") &&
     locAccMode === "off";
   const isCanonicalBase =
     modeVal === "continuous_langmuir" &&
@@ -467,6 +472,12 @@ function detectCurrentPresetId() {
     (loadMode === "calibrated" || (els.inputType?.value === "aqseq" && loadMode === "5nt_linear")) &&
     isCanonicalSidecarCore;
   if (isCanonicalBase && stoichMode === "lineage_and_ago_mrna_calibrated") {
+    if (effPostBindVal === "pure_context_orthogonal_v1_25_3") {
+      return "paper_benchmark_v1_25_3_lineage_stoich";
+    }
+    if (effPostBindVal === "pure_context_orthogonal_v1_25_2") {
+      return "paper_benchmark_v1_25_2_lineage_stoich";
+    }
     if (effPostBindVal === "pure_context_orthogonal_v1_25_1") {
       return "paper_benchmark_v1_25_1_lineage_stoich";
     }
@@ -477,6 +488,8 @@ function detectCurrentPresetId() {
       return "paper_benchmark_v1_24_1_lineage_stoich";
     }
     if (
+      state.selectedPresetId === "paper_benchmark_v1_25_4_lineage_stoich" ||
+      state.selectedPresetId === "paper_benchmark_v1_25_3_lineage_stoich" ||
       state.selectedPresetId === "paper_benchmark_v1_25_2_lineage_stoich" ||
       state.selectedPresetId === "paper_benchmark_v1_25_1_lineage_stoich" ||
       state.selectedPresetId === "paper_benchmark_v1_25_0_lineage_stoich" ||
@@ -484,9 +497,15 @@ function detectCurrentPresetId() {
     ) {
       return state.selectedPresetId;
     }
-    return "paper_benchmark_v1_25_2_lineage_stoich";
+    return "paper_benchmark_v1_25_4_lineage_stoich";
   }
   if (isCanonicalBase && stoichMode === "fixed_canonical") {
+    if (effPostBindVal === "pure_context_orthogonal_v1_25_3") {
+      return "paper_benchmark_v1_25_3";
+    }
+    if (effPostBindVal === "pure_context_orthogonal_v1_25_2") {
+      return "paper_benchmark_v1_25_2";
+    }
     if (effPostBindVal === "pure_context_orthogonal_v1_25_1") {
       return "paper_benchmark_v1_25_1";
     }
@@ -501,6 +520,8 @@ function detectCurrentPresetId() {
         : "paper_benchmark_v1_24_1";
     }
     if (
+      state.selectedPresetId === "paper_benchmark_v1_25_4" ||
+      state.selectedPresetId === "paper_benchmark_v1_25_3" ||
       state.selectedPresetId === "paper_benchmark_v1_25_2" ||
       state.selectedPresetId === "paper_benchmark_v1_25_1" ||
       state.selectedPresetId === "paper_benchmark_v1_25_0" ||
@@ -511,7 +532,7 @@ function detectCurrentPresetId() {
     ) {
       return state.selectedPresetId;
     }
-    return "paper_benchmark_v1_25_2";
+    return "paper_benchmark_v1_25_4";
   }
   const isV123 =
     (els.siteOverlapMode?.value || "competitive") === "competitive" &&
@@ -549,10 +570,18 @@ function detectCurrentPresetId() {
 const PRESET_TASK_NOTES = {
   discrete_stable_da:
     "離散1:1安定マッチング設定：単一分子単位の対応関係・境界較正係数 R・占有上限を明示追跡する基本設定です。",
+  paper_benchmark_v1_25_4:
+    "v1.25.4 完全検証標準：7-nt AGO2立体排除＋8–35 nt TNRC6協同転送行列・摂動RNA-seqラベル0個のTandem-APA閉ループ×部位境界距離減衰S3・速度空間合成天井×TNRC6飽和校正を統合した推奨標準プリセットです。",
+  paper_benchmark_v1_25_4_lineage_stoich:
+    "v1.25.4 細胞系譜×AGO1-4/mRNA較正 (L9)：HeLa/HEK293T等の実測分子比事前値と試料RNA-seq内AGO1-4/TNRC6A発現量から経験ベイズ収縮で実効量比 ρ を自動較正します。",
+  paper_benchmark_v1_25_3:
+    "v1.25.3 完全検証標準：7-nt AGO2立体排除＋8–35 nt TNRC6協同転送行列・全長L_UTR残差0%の純粋部位境界距離×タンデムAPA減衰S3・速度空間合成天井×TNRC6飽和校正・ゼロ自由パラメータ80S/Turner-McCaskill L8を統合した推奨標準プリセットです。",
+  paper_benchmark_v1_25_3_lineage_stoich:
+    "v1.25.3 細胞系譜×AGO1-4/mRNA較正 (L9)：HeLa/HEK293T等の実測分子比事前値と試料RNA-seq内AGO1-4/TNRC6A発現量から経験ベイズ収縮で実効量比 ρ を自動較正します。",
   paper_benchmark_v1_25_2:
-    "v1.25.2 完全検証標準：7-nt AGO2立体排除＋8–35 nt TNRC6協同転送行列・教師なしKD直交×物理部位境界距離(d_bound)減衰S3・ゼロ自由パラメータ80S/Turner-McCaskill L8・次元整合3量脱抑制契約を統合した推奨標準プリセットです。",
+    "v1.25.2 過去再現固定プリセット：7-nt AGO2立体排除＋幾何平均部位境界距離S3・線形ネストCV天井校正の互換比較設定です。",
   paper_benchmark_v1_25_2_lineage_stoich:
-    "v1.25.2 細胞系譜×AGO1-4/mRNA較正 (L9)：HeLa/HEK293T等の実測分子比事前値と試料RNA-seq内AGO1-4/TNRC6A発現量から経験ベイズ収縮で実効量比 ρ を自動較正します。",
+    "v1.25.2 L9互換プリセット：v1.25.2 幾何平均部位境界距離S3上で細胞系譜×AGO1-4/mRNA化学量論を較正する比較設定です。",
   paper_benchmark_v1_25_1:
     "v1.25.1 過去再現固定プリセット：7-nt AGO2立体排除＋教師なしKD直交×全長3′UTR距離減衰S3・3量脱抑制契約の互換比較設定です。",
   paper_benchmark_v1_25_1_lineage_stoich:
@@ -618,11 +647,17 @@ const PRESET_TASK_NOTES = {
 function applyPresetProfile(presetId) {
   state.selectedPresetId = presetId || null;
   const isLineageStoichPreset =
+    presetId === "paper_benchmark_v1_25_4_lineage_stoich" ||
+    presetId === "paper_benchmark_v1_25_3_lineage_stoich" ||
     presetId === "paper_benchmark_v1_25_2_lineage_stoich" ||
     presetId === "paper_benchmark_v1_25_1_lineage_stoich" ||
     presetId === "paper_benchmark_v1_25_0_lineage_stoich" ||
     presetId === "paper_benchmark_v1_24_1_lineage_stoich";
   if (
+    presetId === "paper_benchmark_v1_25_4" ||
+    presetId === "paper_benchmark_v1_25_4_lineage_stoich" ||
+    presetId === "paper_benchmark_v1_25_3" ||
+    presetId === "paper_benchmark_v1_25_3_lineage_stoich" ||
     presetId === "paper_benchmark_v1_25_2" ||
     presetId === "paper_benchmark_v1_25_2_lineage_stoich" ||
     presetId === "paper_benchmark_v1_25_1" ||
@@ -639,7 +674,11 @@ function applyPresetProfile(presetId) {
     if (els.siteOverlapMode) els.siteOverlapMode.value = "competitive";
     if (els.continuousSurvivalFormula) els.continuousSurvivalFormula.value = "coupled_steady_state_kinetic";
     if (els.postBindingEfficacyMode) {
-      if (presetId === "paper_benchmark_v1_25_1" || presetId === "paper_benchmark_v1_25_1_lineage_stoich") {
+      if (presetId === "paper_benchmark_v1_25_3" || presetId === "paper_benchmark_v1_25_3_lineage_stoich") {
+        els.postBindingEfficacyMode.value = "pure_context_orthogonal_v1_25_3";
+      } else if (presetId === "paper_benchmark_v1_25_2" || presetId === "paper_benchmark_v1_25_2_lineage_stoich") {
+        els.postBindingEfficacyMode.value = "pure_context_orthogonal_v1_25_2";
+      } else if (presetId === "paper_benchmark_v1_25_1" || presetId === "paper_benchmark_v1_25_1_lineage_stoich") {
         els.postBindingEfficacyMode.value = "pure_context_orthogonal_v1_25_1";
       } else if (presetId === "paper_benchmark_v1_25_0" || presetId === "paper_benchmark_v1_25_0_lineage_stoich") {
         els.postBindingEfficacyMode.value = "pure_context_orthogonal_v1_25_0";
@@ -660,7 +699,15 @@ function applyPresetProfile(presetId) {
     if (els.apoAgo2TurnoverRatio) els.apoAgo2TurnoverRatio.value = "2.5";
     if (els.cdsDecoyDemandFraction) els.cdsDecoyDemandFraction.value = "0.30";
     if (els.nonconservedSeedSpongeFraction) els.nonconservedSeedSpongeFraction.value = "0.25";
-    if (els.amplitudeCalibrationMode) els.amplitudeCalibrationMode.value = "nested_cv_calibrated";
+    if (els.amplitudeCalibrationMode) {
+      els.amplitudeCalibrationMode.value =
+        presetId === "paper_benchmark_v1_25_4" ||
+        presetId === "paper_benchmark_v1_25_4_lineage_stoich" ||
+        presetId === "paper_benchmark_v1_25_3" ||
+        presetId === "paper_benchmark_v1_25_3_lineage_stoich"
+          ? "rate_space_kinetic_calibrated"
+          : "nested_cv_calibrated";
+    }
     if (els.stoichiometryMode) {
       els.stoichiometryMode.value = isLineageStoichPreset ? "lineage_and_ago_mrna_calibrated" : "fixed_canonical";
     }
@@ -1661,12 +1708,16 @@ function renderAnalysisStamp(result) {
         : "区間排他競合";
   const presetIdSaved = summary.presetProfile;
   const presetLabelShort =
+    presetIdSaved === "paper_benchmark_v1_25_4_lineage_stoich" ||
+    presetIdSaved === "paper_benchmark_v1_25_3_lineage_stoich" ||
     presetIdSaved === "paper_benchmark_v1_25_2_lineage_stoich" ||
     presetIdSaved === "paper_benchmark_v1_25_1_lineage_stoich" ||
     presetIdSaved === "paper_benchmark_v1_25_0_lineage_stoich" ||
     presetIdSaved === "paper_benchmark_v1_24_1_lineage_stoich"
       ? "完全機構モデル (L9系譜化学量論較正)"
       : presetIdSaved === "paper_benchmark" ||
+          presetIdSaved === "paper_benchmark_v1_25_4" ||
+          presetIdSaved === "paper_benchmark_v1_25_3" ||
           presetIdSaved === "paper_benchmark_v1_25_2" ||
           presetIdSaved === "paper_benchmark_v1_25_1" ||
           presetIdSaved === "paper_benchmark_v1_25_0" ||
@@ -2224,38 +2275,105 @@ function buildReverseDriversSvgCard(result) {
 
 function buildReproducibilityScriptText(pc, result) {
   const jobId = state.currentJobId || "YOUR_JOB_ID";
-  const mir = pc?.perturbedMirna || result?.mirna || els.optionMirna?.value || "hsa-miR-155-5p";
-  const eff = result?.effect || els.optionEffect?.value || "mimic_35pct";
+  const s1 = state.lastStep1Payload || {};
+  const s2 = state.lastStep2Payload?.payload || {};
+  const mir = pc?.perturbedMirna || result?.mirna || s2.mirna || els.optionMirna?.value || "hsa-miR-155-5p";
+  const eff = result?.effect || s2.effect || els.optionEffect?.value || "mimic_35pct";
   const tgt = pc?.primaryValidationTarget || "TARGET_GENE";
-  const tissue = state.lastResult?.summary?.tissue || els.tissue?.value || "liver";
-  const cond = state.lastResult?.summary?.condition || els.condition?.value || "normal";
-  return [
+  const tissue = state.lastResult?.summary?.tissue || s1.tissue || els.tissue?.value || "liver";
+  const cond = state.lastResult?.summary?.condition || s1.condition || els.condition?.value || "normal";
+  const inpType = state.lastResult?.inputType || s1.inputType || els.inputType?.value || "ngs";
+  const presetId =
+    state.lastResult?.summary?.presetProfile ||
+    s1.options?.presetProfile ||
+    els.presetProfileSelect?.value ||
+    "paper_benchmark_v1_25_4";
+  const tfMode = result?.tfCascadeMode || s2.tfCascadeMode || els.tfCascadeMode?.value || "auto";
+  const assayHrs = result?.assayDurationHours ?? s2.assayDurationHours ?? null;
+  const perturbFam = Boolean(result?.perturbFamily ?? s2.perturbFamily ?? false);
+  const expectedHash = result?.effectiveModelConfigHash || state.lastResult?.effectiveModelConfigHash || null;
+  const pyJsonLoadsExpr = (obj) => `json.loads(${JSON.stringify(JSON.stringify(obj))})`;
+  const extraOpts = {};
+  if (s1.options && typeof s1.options === "object") {
+    for (const [ok, ov] of Object.entries(s1.options)) {
+      if (ok !== "presetProfile" && ov !== undefined && ov !== "") {
+        extraOpts[ok] = ov;
+      }
+    }
+  }
+  for (const rnaOptKey of ["baselineInputUnit", "baselineValueColumn", "baselineLengthColumn", "baselineGeneColumn"]) {
+    if (s1[rnaOptKey] !== undefined && s1[rnaOptKey] !== "") {
+      extraOpts[rnaOptKey] = s1[rnaOptKey];
+    }
+  }
+  const s2Reserved = new Set(["jobId", "mirna", "effect", "tfCascadeMode", "perturbFamily", "assayDurationHours"]);
+  const s2ExtraOpts = {};
+  if (s2 && typeof s2 === "object") {
+    for (const [sk, sv] of Object.entries(s2)) {
+      if (!s2Reserved.has(sk) && sv !== undefined && sv !== "") {
+        s2ExtraOpts[sk] = sv;
+      }
+    }
+  }
+  const mirnaSrcExpr = s1.serverFilePath
+    ? `Path(${JSON.stringify(s1.serverFilePath)})`
+    : s1.fileName && !s1.fileText
+      ? `Path(${JSON.stringify(s1.fileName)})  # Place uploaded small-RNA file in working directory`
+      : JSON.stringify(s1.fileText || els.pastedText?.value || `miRNA,count\n${mir},250\nhsa-let-7a-5p,750\n`);
+  const baseRnaLines = [];
+  const baseRnaFile = s1.baselineRnaFileName || els.baselineRnaFile?.files?.[0]?.name || "";
+  if (s1.baselineRnaText) {
+    baseRnaLines.push(`        baseline_rna=${JSON.stringify(s1.baselineRnaText)},`);
+  } else if (baseRnaFile) {
+    baseRnaLines.push(`        baseline_rna=Path(${JSON.stringify(baseRnaFile)}),`);
+  }
+  const lines = [
     "#!/usr/bin/env python3",
-    `"""MiRAGE v${state.config?.modelVersion || "1.25.2"} Reproducible Analysis & Orthogonal Arm-4 Rescue Script."""`,
+    `"""MiRAGE v${state.config?.modelVersion || "1.25.4"} Bit-Exact Reproducible Session & Orthogonal Arm-4 Rescue Script."""`,
+    "import json",
+    "from pathlib import Path",
     "from mirage_core import MirageEngine, build_wetlab_protocol_card",
     "",
-    "engine = MirageEngine()",
-    `# Replay Step 2 perturbation & orthogonal Arm-4 rescue design for ${mir} -> ${tgt} (tissue=${tissue}/${cond}, refJob=${jobId})`,
-    "baseline = engine.fit_baseline(",
-    `    mirna_counts={${JSON.stringify(mir)}: 250.0, "hsa-let-7a-5p": 750.0},`,
-    `    tissue=${JSON.stringify(tissue)},`,
-    `    condition=${JSON.stringify(cond)},`,
-    `    preset=${JSON.stringify(els.presetProfileSelect?.value || "paper_benchmark_v1_25_2")},`,
-    ")",
-    "perturbation = engine.predict_perturbation(",
-    "    baseline['jobId'],",
-    `    mirna=${JSON.stringify(mir)},`,
-    `    effect=${JSON.stringify(eff)},`,
-    ")",
-    "protocol = perturbation.get('wetlabProtocolCard') or build_wetlab_protocol_card(",
-    `    perturbed_mirna=${JSON.stringify(mir)},`,
-    `    target_gene=${JSON.stringify(tgt)},`,
-    ")",
+    `# Exact replay of Web UI session for ${mir} -> ${tgt} (tissue=${tissue}/${cond}, input_type=${inpType}, refJob=${jobId})`,
+    "with MirageEngine() as engine:",
+    "    baseline = engine.fit_baseline(",
+    `        mirna_counts=${mirnaSrcExpr},`,
+    ...baseRnaLines,
+    `        tissue=${JSON.stringify(tissue)},`,
+    `        condition=${JSON.stringify(cond)},`,
+    `        input_type=${JSON.stringify(inpType)},`,
+    `        preset=${JSON.stringify(presetId)},`,
+    ...(Object.keys(extraOpts).length ? [`        extra_options=${pyJsonLoadsExpr(extraOpts)},`] : []),
+    "    )",
+    "    perturbation = engine.predict_perturbation(",
+    "        baseline['jobId'],",
+    `        mirna=${JSON.stringify(mir)},`,
+    `        effect=${JSON.stringify(eff)},`,
+    `        tf_cascade_mode=${JSON.stringify(tfMode)},`,
+    `        perturb_family=${perturbFam ? "True" : "False"},`,
+    ...(assayHrs !== null && assayHrs !== undefined ? [`        assay_duration_hours=${Number(assayHrs)},`] : []),
+    ...(Object.keys(s2ExtraOpts).length ? [`        extra_options=${pyJsonLoadsExpr(s2ExtraOpts)},`] : []),
+    "    )",
+    "    protocol = perturbation.get('wetlabProtocolCard') or engine.protocol_card(",
+    `        perturbed_mirna=${JSON.stringify(mir)},`,
+    `        target_gene=${JSON.stringify(tgt)},`,
+    "    )",
+  ];
+  if (expectedHash) {
+    lines.push(
+      `assert perturbation.get("effectiveModelConfigHash") == ${JSON.stringify(expectedHash)}, (`,
+      `    f"Config hash mismatch: {perturbation.get('effectiveModelConfigHash')} != ${expectedHash}"`,
+      ")",
+    );
+  }
+  lines.push(
+    "print('Verified effectiveModelConfigHash:', perturbation.get('effectiveModelConfigHash'))",
     "print('Changed >=1.5x genes:', perturbation['summary']['changed1_5x'])",
     "print('Arm-4 Orthogonality Certificate:', protocol.get('arm4OrthogonalityCertificate'))",
     "print(protocol['markdownProtocol'])",
     "",
-  ].join("\n");
+  );
+  return lines.join("\n");
 }
 
 function buildProtocolCardElement(pc, fallbackResult) {
@@ -2400,7 +2518,7 @@ function buildTargetScanSplitViewCard(result) {
 
   const head = document.createElement("div");
   head.className = "ts-split-header";
-  const verLabel = `v${state.config?.modelVersion || "1.25.2"}`;
+  const verLabel = `v${state.config?.modelVersion || "1.25.3"}`;
   const h = document.createElement("h4");
   h.textContent =
     `TargetScan 8.0 (開放系・静的スコア) vs MiRAGE ${verLabel} (閉鎖系・有限AGO2平衡) 対比スプリットビュー — 4大非線形現象の直接可視化`;
@@ -3655,10 +3773,13 @@ function buildDiscordanceQuadrantSvgCard(result) {
   const q1Cnt = dq.q1_saturated_high_affinity_count ?? (Array.isArray(dq.endogenousSaturationMaskedDirect) ? dq.endogenousSaturationMaskedDirect.length : 0);
   const q3Cnt = dq.q3_concordant_direct_repressed_count ?? (Array.isArray(dq.concordantDirectRepression1_5x) ? dq.concordantDirectRepression1_5x.length : 0);
   const q4Cnt = dq.q4_apa_shortening_vulnerable_count ?? (Array.isArray(dq.apaShorteningVulnerableDirect) ? dq.apaShorteningVulnerableDirect.length : 0);
+  const tugCnt =
+    dq.tug_of_war_cancellation_count ??
+    (result.topChanges || []).filter((r) => Boolean(r.antagonistic_direct_vs_eviction_cancellation)).length;
   cap.className = "viz-caption";
   cap.textContent =
     `Q2 静的=0・AGO2競合脱抑制 (≥1.5×↑): ${q2Cnt}件 · ` +
-    `Q1 高親和性既飽和 (偽陽性罠): ${q1Cnt}件 · ` +
+    `Q1 高親和性既飽和/綱引き相殺: ${q1Cnt}件 (相殺=${tugCnt}件) · ` +
     `Q3 整合直接抑制: ${q3Cnt}件 · ` +
     `Q4 APA脆弱/背景: ${q4Cnt}件`;
 
@@ -3734,28 +3855,37 @@ function buildDiscordanceQuadrantSvgCard(result) {
         mech: r.mechanism_class || "-",
       }));
 
+  const tugSet = new Set(
+    (result.topChanges || [])
+      .filter((r) => Boolean(r.antagonistic_direct_vs_eviction_cancellation))
+      .map((r) => r.Gene_Symbol),
+  );
   for (const pt of rawPts) {
     const wcsVal = Number(pt.staticWcs ?? pt.wcs ?? 0);
     const lfcRaw = Number(pt.calibratedLog2FC ?? pt.yCal ?? pt.rawLog2FC ?? pt.y ?? 0);
     const mechVal = pt.mech ?? pt.m ?? "-";
+    const isTug = Boolean(pt.tugOfWar || (pt.g && tugSet.has(pt.g)));
     const lfc = Math.max(-2.0, Math.min(2.0, lfcRaw));
     const staticStrength = Math.min(1.0, Math.max(0.0, Math.abs(wcsVal) / 1.0));
     const cx = padL + staticStrength * plotW;
     const cy = zeroY - (lfc / 2.0) * (plotH * 0.45);
     let dotCls = "dot-inert";
-    if (pt.q === "Q1" || (staticStrength >= 0.25 && Math.abs(lfc) < 0.25)) {
+    const isInhibMode = result?.direction === "down";
+    if (isTug) {
+      dotCls = "dot-tug";
+    } else if (pt.q === "Q1" || (staticStrength >= 0.25 && Math.abs(lfc) < 0.25)) {
       dotCls = "dot-sat";
-    } else if (pt.q === "Q2" || lfc >= 0.25) {
-      dotCls = "dot-comp";
-    } else if (pt.q === "Q3" || lfc <= -0.25) {
+    } else if (pt.q === "Q3" || (isInhibMode ? staticStrength >= 0.25 && lfc >= 0.25 : lfc <= -0.25)) {
       dotCls = "dot-direct";
+    } else if (pt.q === "Q2" || (!isInhibMode && lfc >= 0.25) || (isInhibMode && staticStrength < 0.25 && lfc <= -0.25)) {
+      dotCls = "dot-comp";
     }
-    const c = svgEl("circle", { cx: cx.toFixed(1), cy: cy.toFixed(1), r: "3.4", class: dotCls });
+    const c = svgEl("circle", { cx: cx.toFixed(1), cy: cy.toFixed(1), r: isTug ? "4.2" : "3.4", class: dotCls });
     c.append(
       svgEl(
         "title",
         {},
-        `${pt.g} [${pt.q || "-"}] | Static TargetScan WCS=${wcsVal.toFixed(3)} | MiRAGE log2FC=${lfcRaw.toFixed(3)} (${mechVal}) — クリックで直交Arm-4検証プロトコル生成`,
+        `${pt.g} [${isTug ? "綱引き相殺 (直接↓ vs 脱抑制↑)" : (pt.q || "-")}] | Static TargetScan WCS=${wcsVal.toFixed(3)} | MiRAGE log2FC=${lfcRaw.toFixed(3)} (${mechVal}) — クリックで直交Arm-4検証プロトコル生成`,
       ),
     );
     if (pt.g) {
@@ -3873,50 +4003,98 @@ function buildAgo2PhaseDiagramSvgCard(result) {
 
 function buildGeneChannelWaterfallSvg(item) {
   const svg = svgEl("svg", {
-    viewBox: "0 0 340 94",
+    viewBox: "0 0 360 126",
     class: "viz-svg",
     role: "img",
-    "aria-label": `${item.Gene_Symbol || "Gene"} counterfactual channel attribution waterfall chart`,
+    "aria-label": `${item.Gene_Symbol || "Gene"} open-vs-closed Δlog2FC channel waterfall and static TargetScan WCS badge`,
   });
   const hasCal = typeof item.calibrated_log2_fold_change === "number";
-  const channels = [
-    ["操作", Number((hasCal ? item.calibrated_perturbed_mirna_log2fc : item.perturbed_mirna_log2fc) ?? item.perturbed_mirna_log2fc ?? 0)],
-    ["同族", Number((hasCal ? item.calibrated_sibling_family_log2fc : item.sibling_family_log2fc) ?? item.sibling_family_log2fc ?? 0)],
-    ["他miR", Number((hasCal ? item.calibrated_other_mirnas_log2fc : item.other_mirnas_log2fc) ?? item.other_mirnas_log2fc ?? 0)],
-    ["非線形", Number((hasCal ? item.calibrated_nonlinear_interaction_log2fc : item.nonlinear_interaction_log2fc) ?? item.nonlinear_interaction_log2fc ?? 0)],
-    ["TF", Number((hasCal ? item.calibrated_tf_cascade_log2fc : item.tf_cascade_log2fc) ?? item.tf_cascade_log2fc ?? 0)],
-    ["合計", Number((hasCal ? item.calibrated_log2_fold_change : item.log2_fold_change) ?? item.log2_fold_change ?? 0)],
+  const pick = (calK, rawK) =>
+    Number((hasCal && typeof item[calK] === "number" ? item[calK] : item[rawK]) ?? item[rawK] ?? 0);
+  const pCh = pick("calibrated_perturbed_mirna_log2fc", "perturbed_mirna_log2fc");
+  const sCh = pick("calibrated_sibling_family_log2fc", "sibling_family_log2fc");
+  const oCh = pick("calibrated_other_mirnas_log2fc", "other_mirnas_log2fc");
+  const nlCh = pick("calibrated_nonlinear_interaction_log2fc", "nonlinear_interaction_log2fc");
+  const tfCh = pick("calibrated_tf_cascade_log2fc", "tf_cascade_log2fc");
+  const totCh = pick("calibrated_log2_fold_change", "log2_fold_change");
+  const openDirectCh = pCh;
+  const rawWcs = item.static_weighted_context_score;
+  const hasWcs = typeof rawWcs === "number" && Number.isFinite(rawWcs) && Math.abs(rawWcs) > 1e-4;
+  const wcsText = hasWcs ? `静的TS WCS ${Number(rawWcs).toFixed(2)} (無次元)` : "静的TS WCS 0.00 (部位なし)";
+
+  // Header strip: Δlog2FC axis label + dimensionless static TargetScan WCS badge (strictly decoupled from Δlog2FC axis)
+  svg.append(
+    svgEl("text", { x: "6", y: "13", class: "svg-label" }, "開放系vs閉鎖系 (Δlog₂FC)"),
+    svgEl("rect", { x: "204", y: "3", width: "150", height: "14", rx: "4", class: "wf-wcs-badge-bg" }),
+    svgEl("text", { x: "279", y: "13", "text-anchor": "middle", class: "wf-wcs-badge-text" }, wcsText),
+  );
+
+  const stepDefs = [
+    ["①操作直接", pCh],
+    ["②同族補償", sCh],
+    ["③他miR競合", oCh],
+    ["④非線形協調", nlCh],
+    ["⑤TF二次", tfCh],
   ];
-  const maxSpan = Math.max(0.25, ...channels.map(([, v]) => Math.abs(v)));
-  const zeroX = 185;
-  const scale = 120 / maxSpan;
-  const zLine = document.createElementNS(SVG_NS, "line");
-  zLine.setAttribute("x1", String(zeroX));
-  zLine.setAttribute("y1", "6");
-  zLine.setAttribute("x2", String(zeroX));
-  zLine.setAttribute("y2", "88");
-  zLine.setAttribute("class", "svg-zero");
-  svg.append(zLine);
+  let cum = 0;
+  const rows = [{ lbl: "開放系単独", v: openDirectCh, x0: 0, x1: openDirectCh, kind: "open" }];
+  for (const [lbl, dv] of stepDefs) {
+    const next = cum + dv;
+    rows.push({ lbl, v: dv, x0: cum, x1: next, kind: "step" });
+    cum = next;
+  }
+  rows.push({ lbl: "閉鎖系合計", v: totCh, x0: 0, x1: totCh, kind: "net" });
 
-  channels.forEach(([lbl, val], idx) => {
-    const y = 8 + idx * 14;
-    const t = document.createElementNS(SVG_NS, "text");
-    t.setAttribute("x", "6");
-    t.setAttribute("y", String(y + 9));
-    t.setAttribute("class", "svg-label");
-    t.textContent = `${lbl} (${val >= 0 ? "+" : ""}${val.toFixed(2)})`;
-    svg.append(t);
+  const maxSpan = Math.max(
+    0.25,
+    ...rows.flatMap((r) => [Math.abs(r.x0), Math.abs(r.x1), Math.abs(r.v)]),
+  );
+  const zeroX = 205;
+  const scale = 138 / maxSpan;
+  const mapX = (val) => zeroX + val * scale;
 
-    const w = Math.max(1.5, Math.abs(val) * scale);
-    const x = val >= 0 ? zeroX : zeroX - w;
-    const rect = document.createElementNS(SVG_NS, "rect");
-    rect.setAttribute("x", x.toFixed(1));
-    rect.setAttribute("y", String(y + 1));
-    rect.setAttribute("width", w.toFixed(1));
-    rect.setAttribute("height", "9");
-    rect.setAttribute("rx", "2");
-    rect.setAttribute("class", idx === 5 ? "wf-bar-net" : val >= 0 ? "wf-bar-pos" : "wf-bar-neg");
-    svg.append(rect);
+  svg.append(svgEl("line", { x1: String(zeroX), y1: "20", x2: String(zeroX), y2: "122", class: "svg-zero" }));
+
+  rows.forEach((r, idx) => {
+    const y = 22 + idx * 14.5;
+    const signStr = r.v >= 0 ? "+" : "";
+    svg.append(
+      svgEl("text", { x: "6", y: (y + 9).toFixed(1), class: "svg-label" }, `${r.lbl} (${signStr}${r.v.toFixed(2)})`),
+    );
+    const px0 = mapX(r.x0);
+    const px1 = mapX(r.x1);
+    const left = Math.min(px0, px1);
+    const w = Math.max(1.5, Math.abs(px1 - px0));
+    const barX = Math.abs(px1 - px0) < 1.5 && r.v < 0 ? px0 - 1.5 : left;
+    const cls =
+      r.kind === "open"
+        ? "wf-bar-static"
+        : r.kind === "net"
+          ? "wf-bar-net"
+          : r.v >= 0
+            ? "wf-bar-pos"
+            : "wf-bar-neg";
+    svg.append(
+      svgEl("rect", {
+        x: barX.toFixed(1),
+        y: (y + 1).toFixed(1),
+        width: w.toFixed(1),
+        height: "9",
+        rx: "2",
+        class: cls,
+      }),
+    );
+    if (r.kind === "step" && idx + 1 < rows.length && rows[idx + 1].kind === "step") {
+      svg.append(
+        svgEl("line", {
+          x1: px1.toFixed(1),
+          y1: (y + 10).toFixed(1),
+          x2: px1.toFixed(1),
+          y2: (y + 15.5).toFixed(1),
+          class: "wf-step-guide",
+        }),
+      );
+    }
   });
   return svg;
 }
@@ -4676,6 +4854,7 @@ async function postOption(url, payload) {
   }
   setOptionBusy(true);
   try {
+    state.lastStep2Payload = { url, payload: JSON.parse(JSON.stringify(payload)) };
     const asyncType = OPTION_URL_TO_ASYNC_JOB_TYPE[url] || "";
     const data = await runJsonJobWithAsyncQueue(url, asyncType, payload, "Step 2 摂動・逆推論", els.optionMessages);
     renderOptionResult(data);
@@ -4718,6 +4897,7 @@ async function submitAnalysis(event) {
       filePayload.fileText = els.pastedText.value;
     }
     if (baselineFile && !state.demoInput) {
+      filePayload.baselineRnaFileName = baselineFile.name;
       filePayload.baselineRnaToken = await stageBaselineRnaFile(baselineFile);
       if (els.baselineInputUnit?.value) filePayload.baselineInputUnit = els.baselineInputUnit.value;
       if (els.baselineValueColumn?.value) filePayload.baselineValueColumn = els.baselineValueColumn.value;
@@ -4775,6 +4955,10 @@ async function submitAnalysis(event) {
       ...filePayload,
       options: optionsObj,
     };
+    state.lastStep1Payload = JSON.parse(JSON.stringify(payload));
+    if (els.pastedText?.value && !state.lastStep1Payload.fileText && !file) {
+      state.lastStep1Payload.fileText = els.pastedText.value;
+    }
     let data;
     if (file && !state.demoInput && !serverFilePath) {
       const response = await fetch("/api/analyze-upload", {

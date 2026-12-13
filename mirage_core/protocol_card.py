@@ -31,6 +31,82 @@ _TLR78_IMMUNE_MOTIFS: tuple[str, ...] = ("UGUGU", "GUCCUUCAA", "GUCCUUCA", "UGUU
 _CANONICAL_PAS_DNA: frozenset[str] = frozenset({"AATAAA", "ATTAAA"})
 
 
+_ADDGENE_174038_U6_CORE_PROMOTER = (
+    "GAGGGCCTATTTCCCATGATTCCTTCATATTTGCATATACGATACAAGGCTGTTAGAGAGATAATTGGAATTAATTTGACTGTAAACACAAAGATATTAG"
+    "TACAAAATACGTGACGTAGAAAGTAATAATTTCTTGGGTAGTTTGCAGTTTTAAAATTATGTTTTAAAATGGACTATCATATGCTTACCGTAACTTGAAA"
+    "GTATTTCGATTTCTTGGCTTTATATATCTTGTGGAAAGGACGAAACACC"
+)
+_ADDGENE_174038_FE_SCAFFOLD_86NT = "GTTTAAGAGCTATGCTGGAAACAGCATAGCAAGTTTAAATAAGGCTAGTCCGTTATCAACTTGAAAAAGTGGCACCGAGTCGGTGC"
+_ADDGENE_174038_TEVOPREQ1_37NT = "CGCGGTTCTATCTAGTTACGCGTTAAACCAACTAGAA"
+
+
+def verify_in_silico_bsai_golden_gate_assembly(
+    *,
+    spacer_sense_5to3: str,
+    spacer_antisense_5to3: str,
+    scaffold_sense_5to3: str,
+    scaffold_antisense_5to3: str,
+    extension_sense_5to3: str,
+    extension_antisense_5to3: str,
+    expected_u6_spacer: str,
+    expected_extension_plus_linker_and_tevopreq1: str,
+) -> dict[str, Any]:
+    """Verify 4-junction 3-insert (6-oligo) BsaI Golden Gate circularization into `Addgene #174038` (`D-06`, `R37-01`)."""
+    sp_s = str(spacer_sense_5to3 or "").replace("/5Phos/", "").strip().upper()
+    sp_a = str(spacer_antisense_5to3 or "").replace("/5Phos/", "").strip().upper()
+    sc_s = str(scaffold_sense_5to3 or "").replace("/5Phos/", "").strip().upper()
+    sc_a = str(scaffold_antisense_5to3 or "").replace("/5Phos/", "").strip().upper()
+    ex_s = str(extension_sense_5to3 or "").replace("/5Phos/", "").strip().upper()
+    ex_a = str(extension_antisense_5to3 or "").replace("/5Phos/", "").strip().upper()
+    u6_sp = str(expected_u6_spacer or "").strip().upper()
+    ext_lnk_tevo = str(expected_extension_plus_linker_and_tevopreq1 or "").strip().upper()
+
+    j1_ok = len(sp_s) >= 4 and sp_s[:4] == "CACC" and sp_s[:4] == _dna_revcomp("GGTG")
+    j2_ok = len(sc_s) >= 4 and len(sp_a) >= 4 and sc_s[:4] == "GTTT" and sc_s[:4] == _dna_revcomp(sp_a[:4])
+    j3_ok = len(ex_s) >= 4 and len(sc_a) >= 4 and ex_s[:4] == "GTGC" and ex_s[:4] == _dna_revcomp(sc_a[:4])
+    j4_ok = len(ex_a) >= 4 and _ADDGENE_174038_TEVOPREQ1_37NT[:4] == "CGCG" and _ADDGENE_174038_TEVOPREQ1_37NT[:4] == _dna_revcomp(ex_a[:4])
+
+    duplex1_ok = len(sp_s) > 4 and len(sp_a) == len(sp_s) and sp_s[4:] == _dna_revcomp(sp_a[4:])
+    duplex2_ok = len(sc_s) == 82 and len(sc_a) == 82 and sc_s[4:] == _dna_revcomp(sc_a[4:])
+    duplex3_ok = len(ex_s) > 4 and len(ex_a) == len(ex_s) and ex_s[4:] == _dna_revcomp(ex_a[4:])
+
+    assembled_top = _ADDGENE_174038_U6_CORE_PROMOTER[:-4] + sp_s + sc_s + ex_s + _ADDGENE_174038_TEVOPREQ1_37NT
+    assembled_bot_5to3 = (
+        _dna_revcomp(_ADDGENE_174038_TEVOPREQ1_37NT[4:])
+        + ex_a
+        + sc_a
+        + sp_a
+        + _dna_revcomp(_ADDGENE_174038_U6_CORE_PROMOTER)
+    )
+    expected_full_top = _ADDGENE_174038_U6_CORE_PROMOTER + u6_sp + _ADDGENE_174038_FE_SCAFFOLD_86NT + ext_lnk_tevo
+    assembled_insert = sp_s + sc_s + ex_s + _ADDGENE_174038_TEVOPREQ1_37NT[:12]
+    residual_bsai = sum(assembled_insert.count(m) for m in ("GGTCTC", "GAGACC"))
+    residual_bsmbi = sum(assembled_insert.count(m) for m in ("CGTCTC", "GAGACG"))
+    verified = bool(
+        j1_ok
+        and j2_ok
+        and j3_ok
+        and j4_ok
+        and duplex1_ok
+        and duplex2_ok
+        and duplex3_ok
+        and bool(u6_sp)
+        and bool(ext_lnk_tevo)
+        and assembled_top == expected_full_top
+        and _dna_revcomp(assembled_bot_5to3) == assembled_top
+        and residual_bsai == 0
+    )
+    return {
+        "circularAssemblyVerified": verified,
+        "junctionOverhangs4bp": ["CACC/GGTG", "GTTT/AAAC", "GTGC/GCAC", "CGCG/CGCG"],
+        "junctionsVerified": {"u6ToSpacer_CACC": j1_ok, "spacerToScaffold_GTTT": j2_ok, "scaffoldToExtension_GTGC": j3_ok, "extensionToTevopreQ1_CGCG": j4_ok},
+        "duplexComplementarityVerified": {"spacer": duplex1_ok, "feScaffold82nt": duplex2_ok, "extensionPlusLinker": duplex3_ok},
+        "residualBsaISitesInAssembledInsert": residual_bsai,
+        "residualBsmBISitesInAssembledInsert": residual_bsmbi,
+        "assembledCassetteLengthBp": len(assembled_top),
+    }
+
+
 def _dna_revcomp(seq_dna: str) -> str:
     return "".join(_DNA_COMP.get(ch, "N") for ch in reversed(seq_dna.upper()))
 
@@ -230,8 +306,24 @@ def design_orthogonal_arm4_rescue_system(
 
                     dist_edit = st_edit_first - nick_i
                     spacer_20 = wt_track[p_i - 20 : p_i]
-                    u6_spacer = spacer_20 if spacer_20.startswith("G") else ("G" + spacer_20)
+                    if spacer_20.startswith("G"):
+                        u6_spacer = spacer_20
+                        u6_tier = 0  # Native 20-nt `GN19` U6 `+1 G` (optimal PE2/SpG/SpRY activity)
+                    elif p_i >= 21 and wt_track[p_i - 21] == "G":
+                        u6_spacer = wt_track[p_i - 21 : p_i]
+                        u6_tier = 1  # Genomic-matched 21-nt `GN20` (zero 5'-mismatch penalty)
+                    else:
+                        u6_spacer = "G" + spacer_20
+                        u6_tier = 2  # Fallback prepended 21-nt `gN20`
                     spacer_has_tttt = "TTTT" in u6_spacer
+                    gg_sp_s_cand = "CACC" + u6_spacer
+                    gg_sp_a_cand = "AAAC" + _dna_revcomp(u6_spacer)
+                    u6_sp_junc_cand = "GGACGAAACACC" + u6_spacer + "GTTTAAGAG"
+                    spacer_has_gg_cut = any(
+                        m_cut in sq_sp
+                        for m_cut in ("GGTCTC", "GAGACC", "CGTCTC", "GAGACG")
+                        for sq_sp in (u6_spacer, gg_sp_s_cand, gg_sp_a_cand, u6_sp_junc_cand)
+                    )
 
                     # Determine whether DeltaMRE already disrupts the PAM or PAM-proximal 8-nt Cas9 protospacer seed
                     if strand_label == "+":
@@ -242,8 +334,9 @@ def design_orthogonal_arm4_rescue_system(
                         )
 
                     shield_choices: list[tuple[int, str | None]] = []
-                    if is_ngg and not mre_touches_seed_or_pam:
-                        for sh_off in (1, 2):
+                    if (is_ngg or pam_tier == 1) and not mre_touches_seed_or_pam:
+                        sh_offsets = (1, 2) if is_ngg else (1,)
+                        for sh_off in sh_offsets:
                             sh_pos_nick = p_i + sh_off
                             if sh_pos_nick >= n_flank:
                                 continue
@@ -252,6 +345,9 @@ def design_orthogonal_arm4_rescue_system(
                                 continue
                             cur_b = mut_track_base[sh_pos_nick]
                             for alt_b in ("C", "T", "A"):
+                                # Forbid `NGG -> NAG` (`sh_off == 1, alt_b == "A"`), which retains ~20-30% secondary SpCas9 PAM activity!
+                                if is_ngg and sh_off == 1 and alt_b == "A":
+                                    continue
                                 if alt_b != cur_b:
                                     shield_choices.append((sh_off, alt_b))
                     if not shield_choices:
@@ -298,13 +394,23 @@ def design_orthogonal_arm4_rescue_system(
                                 peg_rtt_cur = _dna_revcomp(rtt_nick_s)
                                 peg_ext_cur = peg_rtt_cur + peg_pbs_cur
                                 ext_has_tttt = "TTTT" in peg_ext_cur
+                                gg_ext_junc_cand = "AGTCGGTGC" + peg_ext_cur
+                                gg_ext_rc_cand = _dna_revcomp(peg_ext_cur) + "GCAC"
+                                ext_has_gg_cut = any(
+                                    m_cut in sq_ex
+                                    for m_cut in ("GGTCTC", "GAGACC", "CGTCTC", "GAGACG")
+                                    for sq_ex in (peg_ext_cur, gg_ext_junc_cand, gg_ext_rc_cand)
+                                )
                                 pol3_pen = (1 if spacer_has_tttt else 0) + (1 if ext_has_tttt else 0)
+                                gg_pen = (1 if spacer_has_gg_cut else 0) + (1 if ext_has_gg_cut else 0)
                                 tail_pen = 0 if rtt_tail == 10 else abs(rtt_tail - 10)
                                 pe_key = (
                                     ins_mre7,
                                     ins_pas,
                                     pol3_pen,
+                                    gg_pen,
                                     pam_tier,
+                                    u6_tier,
                                     pbs_len_pen,
                                     dist_edit,
                                     tail_pen,
@@ -323,6 +429,8 @@ def design_orthogonal_arm4_rescue_system(
                                             "insitu_mre7": ins_mre7,
                                             "insitu_pas": ins_pas,
                                             "pol3_pen": pol3_pen,
+                                            "gg_pen": gg_pen,
+                                            "u6_tier": u6_tier,
                                             "pam_tier": pam_tier,
                                             "pam_class": pam_cls,
                                             "pam_strand": strand_label,
@@ -339,9 +447,9 @@ def design_orthogonal_arm4_rescue_system(
                                             "mut_sense_final": mut_sense_s,
                                         },
                                     )
-                                if pol3_pen == 0:
+                                if pol3_pen == 0 and gg_pen == 0:
                                     break
-                            if best_pe is not None and best_pe[0][:5] == (0, 0, 0, pam_tier, 0):
+                            if best_pe is not None and best_pe[0][:7] == (0, 0, 0, 0, pam_tier, 0, 0):
                                 break
 
         if best_pe is not None:
@@ -751,12 +859,89 @@ def design_orthogonal_arm4_rescue_system(
             peg_pbs_13nt = str(pe_chosen["peg_pbs_13nt_5to3"])
             peg_rtt_5to3 = str(pe_chosen["peg_rtt_5to3"])
             peg_ext_5to3 = str(pe_chosen["peg_ext_5to3"])
-            # Nelson et al. (Nat Biotechnol 2022) epegRNA: U6 `+1 G`-verified spacer + F+E SpCas9 scaffold + RTT + PBS + 8-nt linker + 37-nt tevopreQ1
+            # Nelson et al. (Nat Biotechnol 2022) epegRNA (`pegLIT` non-autoinhibitory linker + 3-insert / 6-oligo Addgene #174038 BsaI Golden Gate):
             fe_scaffold = "GTTTAAGAGCTATGCTGGAAACAGCATAGCAAGTTTAAATAAGGCTAGTCCGTTATCAACTTGAAAAAGTGGCACCGAGTCGGTGC"
             tevopreq1 = "CGCGGTTCTATCTAGTTACGCGTTAAACCAACTAGAA"
-            epeg_full_dna = u6_spacer + fe_scaffold + peg_ext_5to3 + "CCTAACAA" + tevopreq1
-            pol3_clean = ("TTTT" not in u6_spacer) and ("TTTT" not in peg_ext_5to3)
+            human_u6_core_promoter = (
+                "GAGGGCCTATTTCCCATGATTCCTTCATATTTGCATATACGATACAAGGCTGTTAGAGAGATAATTGGAATTAATTTGACTGTAAACACAAAGATATTAG"
+                "TACAAAATACGTGACGTAGAAAGTAATAATTTCTTGGGTAGTTTGCAGTTTTAAAATTATGTTTTAAAATGGACTATCATATGCTTACCGTAACTTGAAA"
+                "GTATTTCGATTTCTTGGCTTTATATATCTTGTGGAAAGGACGAAACACC"
+            )
+            linker_pool = (
+                "CCTAACAA", "CTCAACAA", "CACAACAA", "CCAAACAA", "TCTAACAA", "ACCAACAA", "CTAAACAA", "TCAAACAA",
+                "CATCACAA", "CCTCACAA", "ACTCACAA", "TCTCACAA", "CAACACAA", "CCACACAA", "ACACACAA", "TCACACAA",
+                "CCAATCAA", "CTAATCAA", "CAAATCAA", "TCAATCAA", "CCTATCAA", "ACTATCAA", "CATATCAA", "ACAATCAA",
+            )
+            ext_rc_check = _dna_revcomp(peg_ext_5to3)
+            gg_forbidden = ("GGTCTC", "GAGACC", "CGTCTC", "GAGACG")
+            gg_scaf_sense_raw = fe_scaffold[:-4]  # 82 nt: 5'-GTTT overhang + 78-nt F+E core
+            gg_scaf_antisense_raw = _dna_revcomp(fe_scaffold[4:])  # 82 nt: 5'-GCAC overhang + 78-nt F+E core revcomp
+            gg_scaf_sense_5phos = "/5Phos/" + gg_scaf_sense_raw
+            gg_scaf_antisense_5phos = "/5Phos/" + gg_scaf_antisense_raw
+            chosen_linker = "CCTAACAA"
+            best_lnk_score: tuple[int, int] | None = None
+            for lnk_c in linker_pool:
+                cand_full = human_u6_core_promoter[-12:] + u6_spacer + fe_scaffold + peg_ext_5to3 + lnk_c + tevopreq1[:12]
+                gg_sp_s = "CACC" + u6_spacer
+                gg_sp_a = "AAAC" + _dna_revcomp(u6_spacer)
+                gg_ext_s = "GTGC" + peg_ext_5to3 + lnk_c
+                gg_ext_a = "CGCG" + _dna_revcomp(peg_ext_5to3 + lnk_c)
+                has_gg_or_t4 = (
+                    ("TTTT" in (peg_ext_5to3[-3:] + lnk_c + tevopreq1[:3]))
+                    or any(
+                        m_g in sq_c
+                        for m_g in gg_forbidden
+                        for sq_c in (cand_full, gg_sp_s, gg_sp_a, gg_scaf_sense_raw, gg_scaf_antisense_raw, gg_ext_s, gg_ext_a)
+                    )
+                )
+                # Count 4-mer Watson-Crick self-complementarity hits between linker and RTT+PBS (`pegLIT` autoinhibition proxy)
+                comp_hits_4 = sum(1 for k4 in range(len(lnk_c) - 3) if lnk_c[k4 : k4 + 4] in ext_rc_check)
+                sc_lnk = (1 if has_gg_or_t4 else 0, comp_hits_4)
+                if best_lnk_score is None or sc_lnk < best_lnk_score:
+                    best_lnk_score = sc_lnk
+                    chosen_linker = lnk_c
+                    if sc_lnk == (0, 0):
+                        break
+            epeg_full_dna = u6_spacer + fe_scaffold + peg_ext_5to3 + chosen_linker + tevopreq1
+            u6_eblock_cassette = human_u6_core_promoter + epeg_full_dna + "TTTTTTT"
+            gg_spacer_sense = "CACC" + u6_spacer
+            gg_spacer_antisense = "AAAC" + _dna_revcomp(u6_spacer)
+            gg_ext_sense = "GTGC" + peg_ext_5to3 + chosen_linker
+            gg_ext_antisense = "CGCG" + _dna_revcomp(peg_ext_5to3 + chosen_linker)
+            full_junction_cassette = human_u6_core_promoter[-12:] + epeg_full_dna
+            gg_clean = not any(
+                m_g in sq_g
+                for m_g in gg_forbidden
+                for sq_g in (
+                    full_junction_cassette,
+                    gg_spacer_sense,
+                    gg_spacer_antisense,
+                    gg_scaf_sense_raw,
+                    gg_scaf_antisense_raw,
+                    gg_ext_sense,
+                    gg_ext_antisense,
+                )
+            )
+            # In silico 4-junction BsaI Golden Gate circularization check (`Addgene #174038`: U6...AAACACC[spacer]GTTT...[core78]...GTGC[ext+lnk]CGCG[tevopreQ1...]):
+            ext_plus_lnk_and_tevo = peg_ext_5to3 + chosen_linker + tevopreq1
+            gg_ver = verify_in_silico_bsai_golden_gate_assembly(
+                spacer_sense_5to3=gg_spacer_sense,
+                spacer_antisense_5to3=gg_spacer_antisense,
+                scaffold_sense_5to3=gg_scaf_sense_raw,
+                scaffold_antisense_5to3=gg_scaf_antisense_raw,
+                extension_sense_5to3=gg_ext_sense,
+                extension_antisense_5to3=gg_ext_antisense,
+                expected_u6_spacer=u6_spacer,
+                expected_extension_plus_linker_and_tevopreq1=ext_plus_lnk_and_tevo,
+            )
+            insilico_circularized_ok = bool(gg_ver["circularAssemblyVerified"])
+            ext_nt_len = len(gg_ext_sense)
+            ext_idt_scale = "25nm" if ext_nt_len <= 60 else ("100nm" if ext_nt_len <= 90 else "4nmU")
+            max_target_oligo_len = max(len(gg_spacer_sense), ext_nt_len)
+            max_all_oligo_len = max(max_target_oligo_len, len(gg_scaf_sense_raw))
+            pol3_clean = ("TTTT" not in u6_spacer) and ("TTTT" not in (peg_ext_5to3 + chosen_linker))
             u6_plus1_ok = u6_spacer.startswith("G")
+            u6_tier_val = int(pe_chosen.get("u6_tier", 0 if spacer_20.startswith("G") else 2))
             rec_promoter = "U6_PolIII" if pol3_clean else "T7_IVT_or_PolII_CMV_Csy4_ribozyme"
             ins_mre7_c = int(pe_chosen["insitu_mre7"])
             ins_pas_c = int(pe_chosen["insitu_pas"])
@@ -770,12 +955,17 @@ def design_orthogonal_arm4_rescue_system(
                 "pol3TerminatorFree": pol3_clean,
                 "u6Pol3TtttFree": pol3_clean,
                 "u6Plus1GVerified": u6_plus1_ok,
-                "u6Plus1GPrepended": not spacer_20.startswith("G"),
+                "u6Plus1GPrepended": u6_tier_val == 2,
+                "u6InitiationMatchTier": (
+                    "native_20nt_GN19" if u6_tier_val == 0 else ("genomic_matched_21nt_GN20" if u6_tier_val == 1 else "prepended_21nt_gN20")
+                ),
+                "pegLitLinker8nt5to3": chosen_linker,
+                "goldenGateBsaIBsmBIClean": gg_clean,
                 "recommendedExpressionPromoter": rec_promoter,
                 "inSituNovelMirnome7merCollisions": ins_mre7_c,
                 "inSituMirnome7merCollision": ins_mre7_c,
                 "inSituNovelPasCollisions": ins_pas_c,
-                "restrictionSitesClean": cloning_clean,
+                "restrictionSitesClean": bool(cloning_clean and gg_clean),
                 "pegRnaSpacer20nt5to3": spacer_20,
                 "u6ReadySpacer5to3": u6_spacer,
                 "hdrSsodnSenseDna5to3": ssodn_sense,
@@ -786,13 +976,45 @@ def design_orthogonal_arm4_rescue_system(
                 "primeEditingPbsLengthNt": len(peg_pbs_5to3),
                 "primeEditingRtt5to3": peg_rtt_5to3,
                 "pegRna3PrimeExtension5to3": peg_ext_5to3,
+                "pegrna3PrimeExtensionWithLinkerAndTevopreq15to3": ext_plus_lnk_and_tevo,
                 "epegRnaTevopreQ1FullDna5to3": epeg_full_dna,
+                "u6EblockExpressionCassette5to3": u6_eblock_cassette,
+                "goldenGateAddgene174038Oligos": {
+                    "acceptorVector": "pU6-tevopreQ1-GG-acceptor (Addgene #174038, 3-insert / 6-oligo BsaI Golden Gate)",
+                    "completeThreeInsertKit": True,
+                    "assemblyFragmentCount": 3,
+                    "oligoCount": 6,
+                    "spacerSense5to3": gg_spacer_sense,
+                    "spacerAntisense5to3": gg_spacer_antisense,
+                    "spacerIdtScale": "25nm",
+                    "scaffoldSense5to3": gg_scaf_sense_5phos,
+                    "scaffoldAntisense5to3": gg_scaf_antisense_5phos,
+                    "feScaffoldSenseIdtSequence": gg_scaf_sense_5phos,
+                    "feScaffoldAntisenseIdtSequence": gg_scaf_antisense_5phos,
+                    "feScaffoldSense5to3": gg_scaf_sense_raw,
+                    "feScaffoldAntisense5to3": gg_scaf_antisense_raw,
+                    "scaffoldRawSense5to3": gg_scaf_sense_raw,
+                    "scaffoldRawAntisense5to3": gg_scaf_antisense_raw,
+                    "scaffoldIdtScale": "100nm",
+                    "feScaffoldIdtMinScale": "100nm",
+                    "scaffold5PrimePhosphorylated": True,
+                    "extensionSense5to3": gg_ext_sense,
+                    "extensionAntisense5to3": gg_ext_antisense,
+                    "extensionIdtScale": ext_idt_scale,
+                    "recommendedCloningRoute": "bsai_3insert_golden_gate" if (gg_clean and insilico_circularized_ok) else "idt_eblocks_u6_cassette",
+                    "inSilicoGoldenGateCircularizedVerified": insilico_circularized_ok,
+                    "maxTargetSpecificOligoLengthNt": max_target_oligo_len,
+                    "maxStandardOligoLengthNt": max_all_oligo_len,
+                    "idt25nmStdSynthesisAccepted": max_target_oligo_len <= 60,
+                    "idtStandardScaleAccepted": max_all_oligo_len <= 90,
+                },
                 "molecularSafetyCertification": {
                     "inSituMirnome7merCollision": ins_mre7_c,
                     "inSituNovelPasCollisions": ins_pas_c,
                     "u6Pol3TtttFree": pol3_clean,
                     "u6Plus1GVerified": u6_plus1_ok,
-                    "restrictionSitesClean": cloning_clean,
+                    "goldenGateBsaIBsmBIClean": gg_clean,
+                    "restrictionSitesClean": bool(cloning_clean and gg_clean),
                     "recommendedExpressionPromoter": rec_promoter,
                 },
             }

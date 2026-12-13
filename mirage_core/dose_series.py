@@ -96,6 +96,7 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
         steric_exclusion_gap_nt = ctx_dr["steric_exclusion_gap_nt"]
         unindexed_guide_bg_sink = float(ctx_dr["unindexed_guide_bg_sink"])
         unindexed_guide_bg_sink_mode = str(ctx_dr["unindexed_guide_bg_sink_mode"])
+        cds_sponge_overlap_mode_dr = str(ctx_dr.get("cds_sponge_overlap_mode", "non_overlapping_r07"))
         gene_isoform_ratios = ctx_dr["gene_isoform_ratios"]
         utr_isoform_profiles = ctx_dr["utr_isoform_profiles"]
         site_isoform_ratios = ctx_dr["site_isoform_ratios"]
@@ -318,6 +319,7 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
                 apo_ago2_turnover_ratio=float(ctx_dr.get("apo_ago2_turnover_ratio", _ec.DEFAULT_APO_AGO2_TURNOVER_RATIO)),
                 cds_decoy_demand_fraction=float(ctx_dr.get("cds_decoy_demand_fraction", 0.0)),
                 nonconserved_seed_sponge_fraction=float(ctx_dr.get("nonconserved_seed_sponge_fraction", 0.0)),
+                cds_sponge_overlap_mode=cds_sponge_overlap_mode_dr,
                 precomputed_mrna_profile_and_ranks=precomp_dr_mrna,
                 tissue_code=str(state.get("tissue") or "") or None,
                 local_accessibility_mode=str(eff_cfg_dr.get("localAccessibilityMode") or "off"),
@@ -412,7 +414,15 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
             mean_direct_derep_fold = math.pow(2.0, mean_direct_derep_log2)
             # Emergent CVaR Lagrangian Specificity Index `S_lambda(c) = |E_direct_CVaR25| - lambda * E_hijack_CVaR05`
             # strictly free of circular `max(0, occ - 0.30)` hinge penalties (`Reviewer A`) and sharing `calibrate_gene_channels` (`P1-4`)!
-            cal_mode_dr = str(ctx_dr.get("amplitude_calibration_mode") or "nested_cv_calibrated")
+            cal_mode_dr = str(ctx_dr.get("amplitude_calibration_mode") or "rate_space_kinetic_calibrated")
+            cal_direct_gain_dr = float(ctx_dr.get("calibration_direct_gain", _ec.CALIBRATED_DEGRADATION_GAIN))
+            cal_indirect_gain_dr = float(ctx_dr.get("calibration_indirect_gain", _ec.CALIBRATED_INDIRECT_GAIN))
+            stoich_mode_dr = str(ctx_dr.get("stoichiometry_mode", "fixed_canonical")).strip().lower()
+            eff_stoich_cal_dr = (
+                (float(eff_nmir_dr) / max(1.0, float(eff_nmrna_dr)))
+                if stoich_mode_dr not in {"fixed_canonical", "fixed", "canonical", "off"}
+                else None
+            )
             rep_by_gm_b_dr = sim.get("repression_by_gene_mirna") or {}
             direct_pot_vals: list[float] = []
             hijack_bur_vals: list[float] = []
@@ -454,6 +464,9 @@ def run_option_mimic_dose_response(db_path: Path, payload: dict[str, Any], resul
                     calibration_mode=cal_mode_dr,
                     perturbed_mirna_log2fc=pert_ch_cv,
                     endogenous_displacement_log2fc=disp_ch_cv,
+                    direct_gain=cal_direct_gain_dr,
+                    indirect_gain=cal_indirect_gain_dr,
+                    effective_stoichiometry_ratio=eff_stoich_cal_dr,
                 )
                 if is_dir_cv:
                     direct_pot_vals.append(max(0.0, cal_cv if is_inhibitor_dr else -cal_cv))

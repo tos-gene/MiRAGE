@@ -1,8 +1,8 @@
 {
   "sidecarFormatVersion": 4,
-  "sidecarFile": "mirage_biophysical_atlas_v1_25_2.npz",
-  "sidecarSha256": "4c6d58d9ecee39d37ad80f7b7db1855fbfbb4bb75ca1bddb3caef0f26c74458d",
-  "sidecarBytes": 243230,
+  "sidecarFile": "mirage_biophysical_atlas_v1_25_4.npz",
+  "sidecarSha256": "327771afd2d3c872e8d819e0ddb364adfa0a9797b83a4e272598d7339cb6785c",
+  "sidecarBytes": 248108,
   "allowPickle": false,
   "referenceDbContentHash": "sha256:39c7fc2661f1d31f9c32994beac611d7644768e95ddfce7849f0845314f76a51",
   "referenceDbFileSha256VerifiedUnchanged": "17c1f6adf9c2a98a090df71edc77f1185ca71149374f27ef9c965dd6c8bc04d8",
@@ -50,6 +50,29 @@
       "meanContextScore": -0.242087,
       "meanPredictedLnKd": -4.446774
     }
+  },
+  "siteTypeClosedLoopBoundaryApaS3V1254": {
+    "referenceBoundaryDistanceNt": 404.39,
+    "boundaryDistanceDecayExponent": 0.04,
+    "staticUnresponsiveGlobalLnUtrPenaltyFraction": 0.0,
+    "dynamicTandemApaClosedLoopAndBoundaryCoupled": true,
+    "pooledGuideSiteCount": 225953,
+    "pooledSpearmanEfficacyVsLnKd": 0.004231,
+    "pooledSpearmanEfficacyVsLnBoundaryDist": -0.430323,
+    "pooledSpearmanEfficacyVsLnUtr": -0.308856,
+    "pooledMeanEfficacy": 0.55,
+    "perturbationRnaSeqLabelsUsed": 0
+  },
+  "siteTypePureBoundaryDistanceS3V1253": {
+    "referenceBoundaryDistanceNt": 404.39,
+    "boundaryDistanceDecayExponent": 0.04,
+    "residualGlobalLnUtrPenaltyFraction": 0.0,
+    "pooledGuideSiteCount": 225953,
+    "pooledSpearmanEfficacyVsLnKd": 0.002595,
+    "pooledSpearmanEfficacyVsLnBoundaryDist": -0.377474,
+    "pooledSpearmanEfficacyVsLnUtr": -0.199321,
+    "pooledMeanEfficacy": 0.55,
+    "perturbationRnaSeqLabelsUsed": 0
   },
   "siteTypeBoundaryDistanceS3V1252": {
     "referenceBoundaryDistanceNt": 404.39,
@@ -121,6 +144,7 @@
     "canonicalEnsembl3UtrSequenceCount": 79,
     "precomputedTurnerMcCaskillSiteCount": 967,
     "helaAgo2RipReferenceGeneCount": 60,
+    "helaAgo2RipSequenceDerivedAuCount": 60,
     "curatedSignedTfEdgeCount": 1688,
     "curatedDistinctTfCount": 261
   },

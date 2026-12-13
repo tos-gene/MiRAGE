@@ -127,6 +127,8 @@ class BrandingTests(unittest.TestCase):
         self.assertIn('id="versionPill"', html)
         self.assertIn(f"v{MODEL_VERSION}", html)
         self.assertNotIn("v2.0.0", html)
+        self.assertIn('value="paper_benchmark_v1_25_4"', html)
+        self.assertIn('value="paper_benchmark_v1_25_3"', html)
         self.assertIn('value="paper_benchmark_v1_25_2"', html)
         self.assertIn('value="paper_benchmark_v1_25_1"', html)
         self.assertIn('value="paper_benchmark_v1_25_0"', html)
@@ -16262,8 +16264,8 @@ class TestRound24Loop2MediationDoseGuiBenchmark(unittest.TestCase):
     """Round 24 Loop 2 (provisional MiRAGE v1.22.0 -> v1.22.1, schema 23) regression suite covering virtual 5' isomiRs, FWL deconvolution, mediation, dose calibration, GUI & benchmark parity."""
 
     def test_r24_l2_01_v1_22_1_schema_and_virtual_5p_isomir_5nt_linear_bias(self) -> None:
-        self.assertEqual(analysis_mod.MODEL_VERSION, "1.25.2")
-        self.assertEqual(analysis_mod.CODE_PROVENANCE_VERSION, "MiRAGE-1.25.2")
+        self.assertEqual(analysis_mod.MODEL_VERSION, "1.25.4")
+        self.assertEqual(analysis_mod.CODE_PROVENANCE_VERSION, "MiRAGE-1.25.4")
         self.assertEqual(analysis_mod.ANALYSIS_STATE_SCHEMA_VERSION, 31)
         real_db = Path(__file__).resolve().parents[1] / "data" / "reference.sqlite"
         if not real_db.is_file():
@@ -17047,17 +17049,19 @@ class Round27V1231ComprehensiveSuite(unittest.TestCase):
         )
         from mirage_core.equilibrium import woodbury_rank1_free_guide_shift
 
-        # P1-01: Steric clash <= 7 nt blocked, smooth Grimson [8, 12] nt onset > 1.0, [13, 26] nt plateau
-        self.assertEqual(cooperative_boltzmann_factor(6, steric_gap_nt=13, close_site_mode="boltzmann_cooperative_13nt"), 0.0)
-        w10 = cooperative_boltzmann_factor(10, steric_gap_nt=13, close_site_mode="boltzmann_cooperative_13nt")
-        w18 = cooperative_boltzmann_factor(18, steric_gap_nt=13, close_site_mode="boltzmann_cooperative_13nt")
+        # P1-01: Steric clash <= 7 nt blocked (canonical 7-nt clash), smooth Grimson [8, 12] nt onset > 1.0, [13, 26] nt plateau;
+        # explicit steric_gap_nt=13 honors historical 13-nt clash (`v1.24.0`/`v1.24.1` fidelity).
+        self.assertEqual(cooperative_boltzmann_factor(6, steric_gap_nt=7, close_site_mode="boltzmann_cooperative_13nt"), 0.0)
+        self.assertEqual(cooperative_boltzmann_factor(10, steric_gap_nt=13, close_site_mode="boltzmann_cooperative_13nt"), 0.0)
+        w10 = cooperative_boltzmann_factor(10, steric_gap_nt=7, close_site_mode="boltzmann_cooperative_13nt")
+        w18 = cooperative_boltzmann_factor(18, steric_gap_nt=7, close_site_mode="boltzmann_cooperative_13nt")
         self.assertGreater(w10, 1.05)
         self.assertGreater(w18, w10)
 
         # Single-Hamiltonian adjacent empty-interior pair probabilities & O(m^2) covariance symmetry
         spans = [(50, 57), (68, 75), (140, 147)]  # gap 10 nt (cooperative) and gap 64 nt (independent)
         lnz, thetas, cov, adj = eval_cooperative_transfer_matrix_with_adjacent_pairs(
-            spans, [0.8, 0.8, 0.6], steric_gap_nt=13, close_site_mode="boltzmann_cooperative_13nt", compute_cov=True
+            spans, [0.8, 0.8, 0.6], steric_gap_nt=7, close_site_mode="boltzmann_cooperative_13nt", compute_cov=True
         )
         self.assertGreater(lnz, 0.0)
         self.assertIn((0, 1), adj)

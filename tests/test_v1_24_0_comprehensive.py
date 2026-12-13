@@ -144,10 +144,10 @@ class TestMirageV1240Comprehensive(unittest.TestCase):
     """Full verification of MiRAGE v1.24.0 scientific originality, statistical rigor, and modular architecture."""
 
     def test_01_version_schema_preset_and_sidecar_v1_24_0(self) -> None:
-        self.assertEqual(MODEL_VERSION, "1.25.2")
+        self.assertEqual(MODEL_VERSION, "1.25.4")
         self.assertEqual(CODE_PROVENANCE_VERSION, f"MiRAGE-{MODEL_VERSION}")
         self.assertEqual(ANALYSIS_STATE_SCHEMA_VERSION, 31)
-        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_2")
+        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_4")
         p_opts = resolve_preset_options(DEFAULT_CANONICAL_PRESET_ID)
         self.assertEqual(p_opts["stoichiometryMode"], "fixed_canonical")
         self.assertEqual(p_opts["localAccessibilityMode"], "off")
@@ -156,7 +156,7 @@ class TestMirageV1240Comprehensive(unittest.TestCase):
 
         sc_p = default_sidecar_npz_path()
         self.assertTrue(sc_p.is_file())
-        self.assertEqual(sc_p.name, "mirage_biophysical_atlas_v1_25_2.npz")
+        self.assertEqual(sc_p.name, "mirage_biophysical_atlas_v1_25_4.npz")
         raw_arrays = load_npz_arrays_dual_backend(sc_p)
         self.assertIn("site_type_orth_names", raw_arrays)
         self.assertIn("site_type_orth_slope", raw_arrays)

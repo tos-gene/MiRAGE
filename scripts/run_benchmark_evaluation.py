@@ -44,7 +44,8 @@ try:
 except ImportError:  # pragma: no cover - allows importing pure-Python helpers when numpy is disabled
     np = None  # type: ignore[assignment]
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+_SCRIPT_DIR = Path(__file__).resolve().parent
+REPO_ROOT = _SCRIPT_DIR.parents[1] if _SCRIPT_DIR.name == "_scripts" else _SCRIPT_DIR.parent
 EXTERNAL_EVIDENCE_SCHEMA_VERSION = 3
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
@@ -59,10 +60,15 @@ from mirage_core.presets import (  # noqa: E402
     build_ablation_solve_plan,
     resolve_preset_options,
 )
-from scripts import benchmark_rank_contrast  # noqa: E402
-from scripts.init_db import add_binding_site, apply_schema, seed_demo_data, seed_tissues  # noqa: E402
-from server import analysis as analysis_mod  # noqa: E402
-from server.analysis import (  # noqa: E402
+try:
+    from scripts import benchmark_rank_contrast  # noqa: E402
+    from scripts.init_db import add_binding_site, apply_schema, seed_demo_data, seed_tissues  # noqa: E402
+    from server import analysis as analysis_mod  # noqa: E402
+except ModuleNotFoundError:  # pragma: no cover - installed PEP 517 wheel fallback
+    from mirage_core._scripts import benchmark_rank_contrast  # type: ignore[no-redef]  # noqa: E402
+    from mirage_core._scripts.init_db import add_binding_site, apply_schema, seed_demo_data, seed_tissues  # type: ignore[no-redef]  # noqa: E402
+    from mirage_core._server import analysis as analysis_mod  # type: ignore[no-redef]  # noqa: E402
+from mirage_core.engine_core import (  # noqa: E402
     ANALYSIS_STATE_SCHEMA_VERSION,
     CODE_PROVENANCE_VERSION,
     DEFAULT_UNINDEXED_GUIDE_BACKGROUND_SINK_CAPACITY,
@@ -6025,9 +6031,16 @@ def _ext_mock_ablation_spec_worker(task: dict[str, Any]) -> dict[str, Any]:
     cds_e = float(s_opts_e.get("cdsDecoyDemandFraction", 0.0))
     s3_e = str(s_opts_e.get("postBindingEfficacyMode", "pure_context_orthogonal"))
     sp_e = float(s_opts_e.get("nonconservedSeedSpongeFraction", 0.0))
-    amp_e = str(s_opts_e.get("amplitudeCalibrationMode", "nested_cv_calibrated"))
+    amp_e = str(s_opts_e.get("amplitudeCalibrationMode", "rate_space_kinetic_calibrated"))
     loc_e = str(s_opts_e.get("localAccessibilityMode", "off"))
     sto_e = str(s_opts_e.get("stoichiometryMode") or "fixed_canonical")
+    act_e = float(s_opts_e.get("activeMirnaFraction", V1_24_1_CANONICAL_PRESET["activeMirnaFraction"]))
+    apo_e = float(s_opts_e.get("apoAgo2TurnoverRatio", V1_24_1_CANONICAL_PRESET["apoAgo2TurnoverRatio"]))
+    ov_e = str(s_opts_e.get("cdsSpongeOverlapMode", "non_overlapping_r07"))
+    dg_e = float(s_opts_e.get("calibrationDirectGain", 1.84))
+    ig_e = float(s_opts_e.get("calibrationIndirectGain", 2.25))
+    cs_m_e = str(s_opts_e.get("closeSiteInteractionMode", "boltzmann_cooperative_13nt"))
+    sf_m_e = str(s_opts_e.get("continuousSurvivalFormula", "coupled_steady_state_kinetic"))
     mock_sig_e = tuple(task["mock_sig"])
     cell_line_override_e = task.get("cell_line_override")
     cohort_items = task.get("cohorts")
@@ -6045,6 +6058,13 @@ def _ext_mock_ablation_spec_worker(task: dict[str, Any]) -> dict[str, Any]:
         amp_e,
         loc_e,
         sto_e,
+        round(act_e, 6),
+        round(apo_e, 6),
+        ov_e,
+        round(dg_e, 6),
+        round(ig_e, 6),
+        cs_m_e,
+        sf_m_e,
         cell_line_override_e or "",
     )
     out_by_idx: dict[int, dict[str, Any]] = {}
@@ -6063,17 +6083,20 @@ def _ext_mock_ablation_spec_worker(task: dict[str, Any]) -> dict[str, Any]:
                 dict(task["competition_tpm"]),
                 matching_mode="continuous_langmuir",
                 cached_db_hash=str(task["cached_db_hash"]),
-                close_site_interaction_mode="boltzmann_cooperative_13nt",
+                close_site_interaction_mode=cs_m_e,
                 steric_exclusion_gap_nt=gap_e,
-                continuous_survival_formula="coupled_steady_state_kinetic",
-                active_mirna_fraction=float(V1_24_1_CANONICAL_PRESET["activeMirnaFraction"]),
-                apo_ago2_turnover_ratio=float(V1_24_1_CANONICAL_PRESET["apoAgo2TurnoverRatio"]),
+                continuous_survival_formula=sf_m_e,
+                active_mirna_fraction=act_e,
+                apo_ago2_turnover_ratio=apo_e,
                 cds_decoy_demand_fraction=cds_e,
                 post_binding_efficacy_mode=s3_e,
                 nonconserved_seed_sponge_fraction=sp_e,
                 amplitude_calibration_mode=amp_e,
                 local_accessibility_mode=loc_e,
                 stoichiometry_mode=sto_e,
+                calibration_direct_gain=dg_e,
+                calibration_indirect_gain=ig_e,
+                cds_sponge_overlap_mode=ov_e,
                 tissue_code_override=cell_line_override_e,
                 persist_disk=False,
             )
@@ -6095,17 +6118,20 @@ def _ext_mock_ablation_spec_worker(task: dict[str, Any]) -> dict[str, Any]:
                     "_returnInMemoryRows": True,
                     "_skipSibOthChannels": True,
                     "isoformCooccurrenceAssumption": str(c_it.get("isoform_assumption") or task["isoform_assumption"]),
-                    "closeSiteInteractionMode": "boltzmann_cooperative_13nt",
+                    "closeSiteInteractionMode": cs_m_e,
                     "stericExclusionGapNt": gap_e,
-                    "continuousSurvivalFormula": "coupled_steady_state_kinetic",
-                    "activeMirnaFraction": float(V1_24_1_CANONICAL_PRESET["activeMirnaFraction"]),
-                    "apoAgo2TurnoverRatio": float(V1_24_1_CANONICAL_PRESET["apoAgo2TurnoverRatio"]),
+                    "continuousSurvivalFormula": sf_m_e,
+                    "activeMirnaFraction": act_e,
+                    "apoAgo2TurnoverRatio": apo_e,
                     "cdsDecoyDemandFraction": cds_e,
                     "postBindingEfficacyMode": s3_e,
                     "nonconservedSeedSpongeFraction": sp_e,
                     "amplitudeCalibrationMode": amp_e,
                     "localAccessibilityMode": loc_e,
                     "stoichiometryMode": sto_e,
+                    "calibrationDirectGain": dg_e,
+                    "calibrationIndirectGain": ig_e,
+                    "cdsSpongeOverlapMode": ov_e,
                 },
                 tmp_p,
             )
@@ -7305,7 +7331,8 @@ def evaluate_external_mock_validation_manifest(
         )
         internal_mb_audit = {
             **(aligned_mb_meta.get("threeWayInputAlignmentAudit") or {}),
-            "solverImplementation": "internal_python_reimplementation_not_official_r_package",
+            "solverImplementation": "internal_python_weill2015_mass_action_baseline_not_upstream_c_mirbooking_cli",
+            "officialUpstreamCCliExecuted": False,
             "status": aligned_mb_meta["status"],
             "massBalanceAudit": aligned_mb_meta["massBalanceAudit"],
             "appliedPerturbationEffect": eff_code_e,
@@ -7525,9 +7552,11 @@ def evaluate_external_mock_validation_manifest(
                         ev_cm = evaluate_perturbation_metrics_v14(obs_e, p_cal_ev, dset_e, set(), fc_thr, is_calibrated_lfc=True)
                         m_scores_e[cm_n] = ev_cm
                         ext_ablation_scores[cm_n] = {k_m: ev_cm.get(k_m) for k_m in keep_ext_keys}
-                    if bool(ab_out["recordCanonicalOccupancy"]) or stag_e == "s_l6_l7":
+                    if bool(ab_out["recordCanonicalOccupancy"]):
                         ev_v124_cal = (
-                            m_scores_e.get("continuous_langmuir_v1_25_2")
+                            m_scores_e.get("continuous_langmuir_v1_25_4")
+                            or m_scores_e.get("continuous_langmuir_v1_25_3")
+                            or m_scores_e.get("continuous_langmuir_v1_25_2")
                             or m_scores_e.get("continuous_langmuir_v1_25_1")
                             or m_scores_e.get("continuous_langmuir_v1_25_0")
                             or m_scores_e.get("continuous_langmuir_v1_24_1")
@@ -7535,19 +7564,21 @@ def evaluate_external_mock_validation_manifest(
                             or ev_cm
                         )
                         ev_v124_raw = evaluate_perturbation_metrics_v14(obs_e, p_raw_ev, dset_e, set(), fc_thr, is_calibrated_lfc=False)
-                        m_scores_e["continuous_langmuir_v1_23_5"] = ev_v124_cal
-                        m_scores_e["continuous_langmuir_v1_23_5_raw"] = ev_v124_raw
-                        m_scores_e["continuous_langmuir_v1_24_0_raw"] = ev_v124_raw
-                        m_scores_e["continuous_langmuir_v1_24_1_raw"] = ev_v124_raw
-                        m_scores_e["continuous_langmuir_v1_25_0_raw"] = ev_v124_raw
-                        m_scores_e["continuous_langmuir_v1_25_1_raw"] = ev_v124_raw
-                        m_scores_e["continuous_langmuir_v1_25_2_raw"] = ev_v124_raw
+                        m_scores_e.setdefault("continuous_langmuir_v1_23_5", ev_v124_cal)
+                        m_scores_e.setdefault("continuous_langmuir_v1_23_5_raw", ev_v124_raw)
+                        m_scores_e.setdefault("continuous_langmuir_v1_24_0_raw", ev_v124_raw)
+                        m_scores_e.setdefault("continuous_langmuir_v1_24_1_raw", ev_v124_raw)
+                        m_scores_e.setdefault("continuous_langmuir_v1_25_0_raw", ev_v124_raw)
+                        m_scores_e.setdefault("continuous_langmuir_v1_25_1_raw", ev_v124_raw)
+                        m_scores_e.setdefault("continuous_langmuir_v1_25_2_raw", ev_v124_raw)
+                        m_scores_e.setdefault("continuous_langmuir_v1_25_3_raw", ev_v124_raw)
+                        m_scores_e["continuous_langmuir_v1_25_4_raw"] = ev_v124_raw
                         for sens_d in (paper_preset_v1235_sensitivity, paper_preset_v1240_sensitivity):
                             sens_d["effectiveModelConfigHash"] = ab_out.get("effectiveModelConfigHash")
                             sens_d["nestedCvCalibratedMetrics"] = {k_m: ev_v124_cal.get(k_m) for k_m in keep_ext_keys}
                             sens_d["rawBiophysicalMetrics"] = {k_m: ev_v124_raw.get(k_m) for k_m in keep_ext_keys}
                         if full_model_preset_req:
-                            m_scores_e["legacy_v1_22_uncalibrated_cl"] = m_scores_e["continuous_langmuir"]
+                            m_scores_e.setdefault("legacy_v1_22_uncalibrated_cl", m_scores_e["continuous_langmuir"])
                             m_scores_e["continuous_langmuir"] = ev_v124_cal
                             pred_cl_e = p_cal_ev
                             rank_predictions_e["continuous_langmuir"] = p_cal_ev
@@ -7559,9 +7590,16 @@ def evaluate_external_mock_validation_manifest(
                 cds_e = float(s_opts_e.get("cdsDecoyDemandFraction", 0.0))
                 s3_e = str(s_opts_e.get("postBindingEfficacyMode", "pure_context_orthogonal"))
                 sp_e = float(s_opts_e.get("nonconservedSeedSpongeFraction", 0.0))
-                amp_e = str(s_opts_e.get("amplitudeCalibrationMode", "nested_cv_calibrated"))
+                amp_e = str(s_opts_e.get("amplitudeCalibrationMode", "rate_space_kinetic_calibrated"))
                 loc_e = str(s_opts_e.get("localAccessibilityMode", "off"))
                 sto_e = str(s_opts_e.get("stoichiometryMode") or "fixed_canonical")
+                act_e = float(s_opts_e.get("activeMirnaFraction", V1_24_1_CANONICAL_PRESET["activeMirnaFraction"]))
+                apo_e = float(s_opts_e.get("apoAgo2TurnoverRatio", V1_24_1_CANONICAL_PRESET["apoAgo2TurnoverRatio"]))
+                ov_e = str(s_opts_e.get("cdsSpongeOverlapMode", "non_overlapping_r07"))
+                dg_e = float(s_opts_e.get("calibrationDirectGain", 1.84))
+                ig_e = float(s_opts_e.get("calibrationIndirectGain", 2.25))
+                cs_m_e = str(s_opts_e.get("closeSiteInteractionMode", "boltzmann_cooperative_13nt"))
+                sf_m_e = str(s_opts_e.get("continuousSurvivalFormula", "coupled_steady_state_kinetic"))
                 raw_t_e = tuple(spec_e["rawTargets"])
                 cal_t_e = tuple(spec_e["calTargets"])
                 _bkey_ab = (
@@ -7575,6 +7613,13 @@ def evaluate_external_mock_validation_manifest(
                     amp_e,
                     loc_e,
                     sto_e,
+                    round(act_e, 6),
+                    round(apo_e, 6),
+                    ov_e,
+                    round(dg_e, 6),
+                    round(ig_e, 6),
+                    cs_m_e,
+                    sf_m_e,
                     cell_line_override_e or "",
                 )
                 st_ab_e = _ext_base_cache.get(_bkey_ab)
@@ -7583,17 +7628,20 @@ def evaluate_external_mock_validation_manifest(
                     st_ab_e = _make_state_v14(
                         conn, db_path, tmp_root, jid_ab_e, pid_default, mir_w_e, competition_tpm_e,
                         matching_mode="continuous_langmuir", cached_db_hash=cached_db_hash,
-                        close_site_interaction_mode="boltzmann_cooperative_13nt",
+                        close_site_interaction_mode=cs_m_e,
                         steric_exclusion_gap_nt=gap_e,
-                        continuous_survival_formula="coupled_steady_state_kinetic",
-                        active_mirna_fraction=float(V1_24_1_CANONICAL_PRESET["activeMirnaFraction"]),
-                        apo_ago2_turnover_ratio=float(V1_24_1_CANONICAL_PRESET["apoAgo2TurnoverRatio"]),
+                        continuous_survival_formula=sf_m_e,
+                        active_mirna_fraction=act_e,
+                        apo_ago2_turnover_ratio=apo_e,
                         cds_decoy_demand_fraction=cds_e,
                         post_binding_efficacy_mode=s3_e,
                         nonconserved_seed_sponge_fraction=sp_e,
                         amplitude_calibration_mode=amp_e,
                         local_accessibility_mode=loc_e,
                         stoichiometry_mode=sto_e,
+                        calibration_direct_gain=dg_e,
+                        calibration_indirect_gain=ig_e,
+                        cds_sponge_overlap_mode=ov_e,
                         tissue_code_override=cell_line_override_e,
                         persist_disk=False,
                     )
@@ -7614,17 +7662,20 @@ def evaluate_external_mock_validation_manifest(
                         "_returnInMemoryRows": True,
                         "_skipSibOthChannels": True,
                         "isoformCooccurrenceAssumption": manifest_obj.get("isoformCooccurrenceAssumption", "cooccurrence_unknown"),
-                        "closeSiteInteractionMode": "boltzmann_cooperative_13nt",
+                        "closeSiteInteractionMode": cs_m_e,
                         "stericExclusionGapNt": gap_e,
-                        "continuousSurvivalFormula": "coupled_steady_state_kinetic",
-                        "activeMirnaFraction": float(V1_24_1_CANONICAL_PRESET["activeMirnaFraction"]),
-                        "apoAgo2TurnoverRatio": float(V1_24_1_CANONICAL_PRESET["apoAgo2TurnoverRatio"]),
+                        "continuousSurvivalFormula": sf_m_e,
+                        "activeMirnaFraction": act_e,
+                        "apoAgo2TurnoverRatio": apo_e,
                         "cdsDecoyDemandFraction": cds_e,
                         "postBindingEfficacyMode": s3_e,
                         "nonconservedSeedSpongeFraction": sp_e,
                         "amplitudeCalibrationMode": amp_e,
                         "localAccessibilityMode": loc_e,
                         "stoichiometryMode": sto_e,
+                        "calibrationDirectGain": dg_e,
+                        "calibrationIndirectGain": ig_e,
+                        "cdsSpongeOverlapMode": ov_e,
                     },
                     tmp_root,
                 )
@@ -7649,9 +7700,11 @@ def evaluate_external_mock_validation_manifest(
                     ev_cm = evaluate_perturbation_metrics_v14(obs_e, p_cal_ev, dset_e, set(), fc_thr, is_calibrated_lfc=True)
                     m_scores_e[cm_n] = ev_cm
                     ext_ablation_scores[cm_n] = {k_m: ev_cm.get(k_m) for k_m in keep_ext_keys}
-                if bool(spec_e.get("recordCanonicalOccupancy")) or stag_e == "s_l6_l7":
+                if bool(spec_e.get("recordCanonicalOccupancy")):
                     ev_v124_cal = (
-                        m_scores_e.get("continuous_langmuir_v1_25_2")
+                        m_scores_e.get("continuous_langmuir_v1_25_4")
+                        or m_scores_e.get("continuous_langmuir_v1_25_3")
+                        or m_scores_e.get("continuous_langmuir_v1_25_2")
                         or m_scores_e.get("continuous_langmuir_v1_25_1")
                         or m_scores_e.get("continuous_langmuir_v1_25_0")
                         or m_scores_e.get("continuous_langmuir_v1_24_1")
@@ -7659,19 +7712,21 @@ def evaluate_external_mock_validation_manifest(
                         or ev_cm
                     )
                     ev_v124_raw = evaluate_perturbation_metrics_v14(obs_e, p_raw_ev, dset_e, set(), fc_thr, is_calibrated_lfc=False)
-                    m_scores_e["continuous_langmuir_v1_23_5"] = ev_v124_cal
-                    m_scores_e["continuous_langmuir_v1_23_5_raw"] = ev_v124_raw
-                    m_scores_e["continuous_langmuir_v1_24_0_raw"] = ev_v124_raw
-                    m_scores_e["continuous_langmuir_v1_24_1_raw"] = ev_v124_raw
-                    m_scores_e["continuous_langmuir_v1_25_0_raw"] = ev_v124_raw
-                    m_scores_e["continuous_langmuir_v1_25_1_raw"] = ev_v124_raw
-                    m_scores_e["continuous_langmuir_v1_25_2_raw"] = ev_v124_raw
+                    m_scores_e.setdefault("continuous_langmuir_v1_23_5", ev_v124_cal)
+                    m_scores_e.setdefault("continuous_langmuir_v1_23_5_raw", ev_v124_raw)
+                    m_scores_e.setdefault("continuous_langmuir_v1_24_0_raw", ev_v124_raw)
+                    m_scores_e.setdefault("continuous_langmuir_v1_24_1_raw", ev_v124_raw)
+                    m_scores_e.setdefault("continuous_langmuir_v1_25_0_raw", ev_v124_raw)
+                    m_scores_e.setdefault("continuous_langmuir_v1_25_1_raw", ev_v124_raw)
+                    m_scores_e.setdefault("continuous_langmuir_v1_25_2_raw", ev_v124_raw)
+                    m_scores_e.setdefault("continuous_langmuir_v1_25_3_raw", ev_v124_raw)
+                    m_scores_e["continuous_langmuir_v1_25_4_raw"] = ev_v124_raw
                     for sens_d in (paper_preset_v1235_sensitivity, paper_preset_v1240_sensitivity):
                         sens_d["effectiveModelConfigHash"] = st_ab_e.get("effectiveModelConfigHash")
                         sens_d["nestedCvCalibratedMetrics"] = {k_m: ev_v124_cal.get(k_m) for k_m in keep_ext_keys}
                         sens_d["rawBiophysicalMetrics"] = {k_m: ev_v124_raw.get(k_m) for k_m in keep_ext_keys}
                     if full_model_preset_req:
-                        m_scores_e["legacy_v1_22_uncalibrated_cl"] = m_scores_e["continuous_langmuir"]
+                        m_scores_e.setdefault("legacy_v1_22_uncalibrated_cl", m_scores_e["continuous_langmuir"])
                         m_scores_e["continuous_langmuir"] = ev_v124_cal
                         pred_cl_e = p_cal_ev
                         rank_predictions_e["continuous_langmuir"] = p_cal_ev
@@ -9158,6 +9213,9 @@ def _make_state_v14(
     amplitude_calibration_mode: str = "raw_biophysical",
     stoichiometry_mode: str = "fixed_canonical",
     local_accessibility_mode: str = "off",
+    calibration_direct_gain: float = 1.84,
+    calibration_indirect_gain: float = 2.25,
+    cds_sponge_overlap_mode: str = "non_overlapping_r07",
     tissue_code_override: str | None = None,
     collect_adopted_site_details: bool = False,
     cached_db_hash: str | None = None,
@@ -9236,6 +9294,9 @@ def _make_state_v14(
         amplitude_calibration_mode=amplitude_calibration_mode,
         stoichiometry_mode=stoichiometry_mode,
         local_accessibility_mode=local_accessibility_mode,
+        calibration_direct_gain=calibration_direct_gain,
+        calibration_indirect_gain=calibration_indirect_gain,
+        cds_sponge_overlap_mode=cds_sponge_overlap_mode,
     )
     sim_a = simulate_expression_profile(
         conn,
@@ -9267,6 +9328,7 @@ def _make_state_v14(
         cds_decoy_demand_fraction=cds_decoy_demand_fraction,
         nonconserved_seed_sponge_fraction=nonconserved_seed_sponge_fraction,
         local_accessibility_mode=local_accessibility_mode,
+        cds_sponge_overlap_mode=cds_sponge_overlap_mode,
         tissue_code=t_code_p,
         gene_isoform_ratios=gene_isoform_ratios,
         utr_isoform_profiles=utr_isoform_profiles,
@@ -9326,6 +9388,9 @@ def _make_state_v14(
         "amplitudeCalibrationMode": amplitude_calibration_mode,
         "stoichiometryMode": stoichiometry_mode,
         "localAccessibilityMode": local_accessibility_mode,
+        "calibrationDirectGain": float(calibration_direct_gain),
+        "calibrationIndirectGain": float(calibration_indirect_gain),
+        "cdsSpongeOverlapMode": str(cds_sponge_overlap_mode),
         "repressionStrength": 0.8,
         "repressionMode": repression_mode,
         "ago2LoadingMode": ago2_loading_mode,

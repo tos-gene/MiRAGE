@@ -24,12 +24,17 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+_SCRIPT_DIR = Path(__file__).resolve().parent
+REPO_ROOT = _SCRIPT_DIR.parents[1] if _SCRIPT_DIR.name == "_scripts" else _SCRIPT_DIR.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from server import analysis as analysis_mod  # noqa: E402
-from scripts import run_benchmark_evaluation as bench_mod  # noqa: E402
+try:
+    from server import analysis as analysis_mod  # noqa: E402
+    from scripts import run_benchmark_evaluation as bench_mod  # noqa: E402
+except ModuleNotFoundError:  # pragma: no cover - installed PEP 517 wheel fallback
+    from mirage_core._server import analysis as analysis_mod  # type: ignore[no-redef]  # noqa: E402
+    from mirage_core._scripts import run_benchmark_evaluation as bench_mod  # type: ignore[no-redef]  # noqa: E402
 
 
 def _run_real_db_discrepancy_spot_check(real_db_path: Path) -> dict[str, Any]:

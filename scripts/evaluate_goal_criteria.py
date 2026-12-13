@@ -32,18 +32,30 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+_SCRIPT_DIR = Path(__file__).resolve().parent
+REPO_ROOT = _SCRIPT_DIR.parents[1] if _SCRIPT_DIR.name == "_scripts" else _SCRIPT_DIR.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from server import analysis as A  # noqa: E402
-from scripts import benchmark_rank_contrast as rank_contrast
-from scripts import replay_geo_libraries as replay
-from scripts import replay_external_hela as external
-from scripts import replay_modality_and_chronic as modality_ext
-from scripts import generate_counterexample_verification as ce_gen  # noqa: E402
-from scripts import run_benchmark_evaluation as B  # noqa: E402
-from scripts.init_db import apply_schema, seed_demo_data, seed_tissues  # noqa: E402
+from mirage_core._runtime import resolve_provenance_single_file  # noqa: E402
+try:
+    from server import analysis as A  # noqa: E402
+    from scripts import benchmark_rank_contrast as rank_contrast
+    from scripts import replay_geo_libraries as replay
+    from scripts import replay_external_hela as external
+    from scripts import replay_modality_and_chronic as modality_ext
+    from scripts import generate_counterexample_verification as ce_gen  # noqa: E402
+    from scripts import run_benchmark_evaluation as B  # noqa: E402
+    from scripts.init_db import apply_schema, seed_demo_data, seed_tissues  # noqa: E402
+except ModuleNotFoundError:  # pragma: no cover - installed PEP 517 wheel fallback
+    from mirage_core._server import analysis as A  # type: ignore[no-redef]  # noqa: E402
+    from mirage_core._scripts import benchmark_rank_contrast as rank_contrast  # type: ignore[no-redef]
+    from mirage_core._scripts import replay_geo_libraries as replay  # type: ignore[no-redef]
+    from mirage_core._scripts import replay_external_hela as external  # type: ignore[no-redef]
+    from mirage_core._scripts import replay_modality_and_chronic as modality_ext  # type: ignore[no-redef]
+    from mirage_core._scripts import generate_counterexample_verification as ce_gen  # type: ignore[no-redef]  # noqa: E402
+    from mirage_core._scripts import run_benchmark_evaluation as B  # type: ignore[no-redef]  # noqa: E402
+    from mirage_core._scripts.init_db import apply_schema, seed_demo_data, seed_tissues  # type: ignore[no-redef]  # noqa: E402
 
 
 _PROSPECTIVE_RNA_VALUE_ALIASES: tuple[str, ...] = (
@@ -369,9 +381,37 @@ def validate_external_evidence(
             and len(ids) == len(set(ids))
         )
 
+    from mirage_core._runtime import discover_provenance_source_files
+    from mirage_core.atlas_sidecar import SIDECAR_FILENAME
+
     code_hashes = manifest.get("codeFilesSha256") or {}
     if manifest.get("referenceDbContentHash") != reference_hash:
         return False, "Evidence schema, engine source, or reference database does not match this build"
+    required_prov_files = (
+        set(
+            discover_provenance_source_files(
+                REPO_ROOT,
+                extra_files=(
+                    "server/analysis.py",
+                    "scripts/run_benchmark_evaluation.py",
+                    f"data/sidecars/{SIDECAR_FILENAME}",
+                ),
+            )
+        )
+        if require_current_build
+        else set()
+    )
+    # Note: replay_geo_libraries / replay_external_hela / replay_modality_and_chronic / prospective each include all core + server + sidecar files;
+    # exclude stage-specific replay scripts not invoked by other stages when checking universal core completeness.
+    stage_optional_scripts = {
+        "scripts/benchmark_rank_contrast.py",
+        "scripts/build_biophysical_sidecar.py",
+        "scripts/prepare_geo_hek293t.py",
+        "scripts/replay_geo_libraries.py",
+        "scripts/replay_external_hela.py",
+        "scripts/replay_modality_and_chronic.py",
+    }
+    universal_required_prov_files = required_prov_files - stage_optional_scripts
     if require_current_build and (
         manifest.get("externalEvidenceSchemaVersion") != B.EXTERNAL_EVIDENCE_SCHEMA_VERSION
         or manifest.get("modelVersion") != A.MODEL_VERSION
@@ -379,12 +419,10 @@ def validate_external_evidence(
         or manifest.get("analysisStateSchemaVersion") != A.ANALYSIS_STATE_SCHEMA_VERSION
         or not isinstance(code_hashes, dict)
         or not code_hashes
+        or not (universal_required_prov_files <= set(code_hashes.keys()))
         or not all(
-            name in code_hashes
-            for name in ("server/analysis.py", "scripts/run_benchmark_evaluation.py")
-        )
-        or not all(
-            (REPO_ROOT / rel_name).is_file() and recorded_sha == B._sha256_file(REPO_ROOT / rel_name)
+            (resolve_provenance_single_file(rel_name, REPO_ROOT) or (REPO_ROOT / rel_name)).is_file()
+            and recorded_sha == B._sha256_file(resolve_provenance_single_file(rel_name, REPO_ROOT) or (REPO_ROOT / rel_name))
             for rel_name, recorded_sha in code_hashes.items()
         )
     ):
@@ -580,7 +618,14 @@ def validate_external_evidence(
             table = protocol_path.with_name("v1_22_6_external_study_table.md")
         if not table.is_file() or table.read_text(encoding="utf-8") != external.render_study_table(doc):
             return False, "Published table differs from verified primary scores"
-        return True, "Both frozen external studies independently reproduced with verified descriptive uncertainty and derived tables"
+        if require_current_build:
+            for c_chk in profiles.values():
+                mb_exec = c_chk.get("officialCMirbookingExecution")
+                if not isinstance(mb_exec, dict) or not isinstance(mb_exec.get("officialExecuted"), bool):
+                    return False, f"Missing non-strippable officialCMirbookingExecution.officialExecuted boolean on {c_chk.get('cohortId')}"
+                if mb_exec["officialExecuted"] is False and "Aligned miRBooking" in table.read_text(encoding="utf-8"):
+                    return False, "Table mislabels unexecuted upstream C mirbooking CLI as official Aligned miRBooking"
+        return True, "Both frozen external studies independently reproduced with verified descriptive uncertainty and honest comparator attribution"
 
     if stage == "modalityAndChronic":
         mod_sources = (
@@ -588,7 +633,7 @@ def validate_external_evidence(
             "scripts/prepare_geo_hek293t.py",
         )
         if require_current_build and any(
-            code_hashes.get(src) != B._sha256_file(REPO_ROOT / src) for src in mod_sources
+            code_hashes.get(src) != B._sha256_file(resolve_provenance_single_file(src, REPO_ROOT) or (REPO_ROOT / src)) for src in mod_sources
         ):
             return False, "Modality/chronic replay source does not match the evidence"
         replay_digest = modality_ext.primary_result_digest(doc)
@@ -600,13 +645,19 @@ def validate_external_evidence(
         arm_a = doc.get("armA_measuredExposureOracle") or {}
         arm_b = doc.get("armB_aqseqVsTruseqPlatformFidelity") or {}
         arm_c = doc.get("armC_chronicCrisprKoAndReverseNullCalibration") or {}
-        ip_cohorts = ((arm_a.get("gse140214HeLaAgo2Ip") or {}).get("cohorts") or {})
+        prep140 = arm_a.get("gse140214PurifiedAgo2RbnsPrepStressTest") or {}
+        prep_cohorts = prep140.get("cohorts") or {}
         hek_cohorts = ((arm_a.get("gse196460MeasuredPostTransfectionExposure") or {}).get("cohorts") or {})
         ko_rec = arm_c.get("mir125b1CrisprKo") or {}
-        null_rec = arm_c.get("reverseNullCalibration70Allocations") or {}
+        clone4_rec = arm_c.get("gse259373FourCloneNestedNullAudit") or {}
+        null346_rec = arm_c.get("gse140218Independent24Library346AllocationEmpiricalNull") or {}
         if (
-            set(ip_cohorts) != {"AGO2-miR-1", "AGO2-miR-155"}
-            or any(float(v.get("annotatedBiologicalPct") or 0.0) < 99.0 for v in ip_cohorts.values())
+            "gse140214HeLaAgo2Ip" in arm_a
+            or prep140.get("supportsIntracellularHeLaLoadingClaim") is not False
+            or prep140.get("assayOrigin") != "purified_recombinant_hek293t_ago2_rbns_prep_mcgeary2019"
+            or set(prep_cohorts) != {"AGO2-miR-1", "AGO2-miR-155"}
+            or any(float(v.get("annotatedBiologicalPct") or 0.0) < 99.0 for v in prep_cohorts.values())
+            or any(float(v.get("qcExcludedArtifactReads") or 0.0) < 15_000_000.0 for v in prep_cohorts.values())
             or set(hek_cohorts) != {"HEK293T_miR-1", "HEK293T_miR-124"}
             or float(hek_cohorts["HEK293T_miR-1"].get("measuredRawSmallRnaShare", 0.0)) < 0.70
             or float(hek_cohorts["HEK293T_miR-124"].get("measuredRawSmallRnaShare", 1.0)) > 0.10
@@ -616,11 +667,18 @@ def validate_external_evidence(
             or ko_rec.get("regimeBanner") != "secondary_transcriptional_remodeling_dominant"
             or float(ko_rec.get("directVsBackgroundDerepressionAuc", 0.0)) <= 0.52
             or float(ko_rec.get("directMinusBackgroundMeanLog2FC", 0.0)) <= 0.0
-            or int(null_rec.get("allocationsEvaluated", 0)) != 70
+            or clone4_rec.get("demeaningApplied") is not False
+            or int(clone4_rec.get("trueIndependentCloneCount", 0)) != 4
+            or int(clone4_rec.get("betweenCloneLabeledAllocations", 0)) != 6
+            or clone4_rec.get("permAlpha005Attainable") is not False
+            or null346_rec.get("demeaningApplied") is not False
+            or null346_rec.get("pseudoDonorsCreated") is not False
+            or int(null346_rec.get("trueIndependentBiologicalLibraries", 0)) != 24
+            or int(null346_rec.get("allocationsEvaluated", 0)) != 346
             or float(
                 1.0
-                if null_rec.get("empiricalFamilywiseFprAtQ0_05") is None
-                else null_rec.get("empiricalFamilywiseFprAtQ0_05")
+                if null346_rec.get("empiricalFamilywiseFprAtQ0_05") is None
+                else null346_rec.get("empiricalFamilywiseFprAtQ0_05")
             )
             > 0.10
         ):
@@ -628,7 +686,7 @@ def validate_external_evidence(
         mod_table = REPO_ROOT / f"data/validation/v{ver_slug_ev}_modality_table.md"
         if not mod_table.is_file() or mod_table.read_text(encoding="utf-8") != modality_ext.render_modality_markdown(doc):
             return False, "Published modality/chronic table differs from verified primary scores"
-        return True, "Verified EXT-04 post-perturbation AGO2-IP/small-RNA exposure, 4N-UMI AQ-seq fidelity, and chronic CRISPR KO + 70-allocation null lock"
+        return True, "Verified EXT-04 purified RBNS prep 18M spike-in QC stress test, intracellular GSE196460 exposure, 4N-UMI AQ-seq fidelity, honest 4-clone KO audit, and zero-demeaned 346-allocation independent-library Reverse null"
 
     if stage == "prospective":
         prospective = doc.get("prospectiveExperiment") or {}
@@ -2372,10 +2430,11 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
             )
             from mirage_core.equilibrium import woodbury_rank1_free_guide_shift
 
-            w_clash6 = cooperative_boltzmann_factor(6, steric_gap_nt=13, close_site_mode="boltzmann_cooperative_13nt")
-            w_grim10 = cooperative_boltzmann_factor(10, steric_gap_nt=13, close_site_mode="boltzmann_cooperative_13nt")
+            w_clash6 = cooperative_boltzmann_factor(6, steric_gap_nt=7, close_site_mode="boltzmann_cooperative_13nt")
+            w_clash13_hist = cooperative_boltzmann_factor(10, steric_gap_nt=13, close_site_mode="boltzmann_cooperative_13nt")
+            w_grim10 = cooperative_boltzmann_factor(10, steric_gap_nt=7, close_site_mode="boltzmann_cooperative_13nt")
             _, th_pair, _, adj_pair = eval_cooperative_transfer_matrix_with_adjacent_pairs(
-                [(40, 47), (58, 65)], [0.7, 0.7], steric_gap_nt=13, close_site_mode="boltzmann_cooperative_13nt"
+                [(40, 47), (58, 65)], [0.7, 0.7], steric_gap_nt=7, close_site_mode="boltzmann_cooperative_13nt"
             )
             headroom_capped = calibrate_perturbation_log2fc(0.06, is_direct_target=False, max_post_transcriptional_headroom_log2fc=0.08)
             raw_pass = calibrate_perturbation_log2fc(1.35, is_direct_target=False, calibration_mode="raw_biophysical")
@@ -2385,8 +2444,8 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
             )
             _rec(
                 "R27-01_single_hamiltonian_8_12nt_cooperativity_headroom_cap_and_woodbury",
-                w_clash6 == 0.0 and w_grim10 > 1.05 and adj_pair.get((0, 1), 0.0) > th_pair[0] * th_pair[1] and headroom_capped <= 0.08 + 1e-9 and abs(raw_pass - 1.35) < 1e-12 and 0.0 < f_wb < 96.0,
-                {"w_clash6": w_clash6, "w_grim10": round(w_grim10, 4), "headroom_capped": round(headroom_capped, 5), "woodbury_free": round(f_wb, 4)},
+                w_clash6 == 0.0 and w_clash13_hist == 0.0 and w_grim10 > 1.05 and adj_pair.get((0, 1), 0.0) > th_pair[0] * th_pair[1] and headroom_capped <= 0.08 + 1e-9 and abs(raw_pass - 1.35) < 1e-12 and 0.0 < f_wb < 96.0,
+                {"w_clash6": w_clash6, "w_clash13_hist": w_clash13_hist, "w_grim10": round(w_grim10, 4), "headroom_capped": round(headroom_capped, 5), "woodbury_free": round(f_wb, 4)},
             )
         except Exception as exc:
             _rec("R27-01_single_hamiltonian_8_12nt_cooperativity_headroom_cap_and_woodbury", False, {"error": repr(exc)})
@@ -2621,7 +2680,7 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
             csp_clean = ('style=' not in idx_txt) and ('.style.' not in js_txt) and ('setAttribute("style"' not in js_txt) and ("setAttribute('style'" not in js_txt)
             _rec(
                 "R28-04_async_jobtype_routing_strict_csp_cleanliness_and_v1_23_2_sync",
-                ep_ok and csp_clean and A.MODEL_VERSION == "1.25.2" and A.ANALYSIS_STATE_SCHEMA_VERSION == 31,
+                ep_ok and csp_clean and A.MODEL_VERSION == "1.25.4" and A.ANALYSIS_STATE_SCHEMA_VERSION == 31,
                 {"async_endpoint_routing": ep_ok, "strict_csp_clean": csp_clean, "modelVersion": A.MODEL_VERSION, "schemaVersion": A.ANALYSIS_STATE_SCHEMA_VERSION},
             )
         except Exception as exc:
@@ -3320,10 +3379,12 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
             _rec(
                 "R32-06_v1_24_0_canonical_preset_ablation_ladder_and_witness_svg_ui",
                 bool(
-                    DEFAULT_CANONICAL_PRESET_ID == "paper_benchmark_v1_25_2"
+                    DEFAULT_CANONICAL_PRESET_ID == "paper_benchmark_v1_25_4"
                     and len(ABLATION_LADDER_V1_24) >= 10
                     and V1_24_0_CANONICAL_PRESET["stoichiometryMode"] == "fixed_canonical"
                     and V1_24_0_CANONICAL_PRESET["localAccessibilityMode"] == "off"
+                    and "paper_benchmark_v1_25_4" in idx32
+                    and "paper_benchmark_v1_25_3" in idx32
                     and "paper_benchmark_v1_25_2" in idx32
                     and "paper_benchmark_v1_25_1" in idx32
                     and "paper_benchmark_v1_25_0" in idx32
@@ -3425,6 +3486,7 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
                 wf33 = kit33["writtenFiles"]
                 s1_blank33 = Path(wf33["stage1PilotBlankTsv"]).read_text(encoding="utf-8")
                 dna_idt33 = Path(wf33["idtDnaBulkOrderTsv"]).read_text(encoding="utf-8")
+                eblocks_idt33 = Path(wf33["idtEblocksU6CassetteTsv"]).read_text(encoding="utf-8") if wf33.get("idtEblocksU6CassetteTsv") else ""
                 rna_idt33 = Path(wf33["idtRnaMimicDuplexesTsv"]).read_text(encoding="utf-8")
                 kit33_ok = bool(
                     "CAL_REF_01" in s1_blank33
@@ -3454,7 +3516,13 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
                     and abs(float(s3_fit34["pooledSpearmanEfficacyVsLnKd"])) < 0.005
                     and float(s3_fit34["pooledSpearmanEfficacyVsLnUtr"]) < -0.30
                     and e34_short > e34_long
-                    and {"ssot_legacy_v1_25_0_calibrated", "ssot_legacy_v1_24_x_calibrated", "ssot_legacy_v1_23_calibrated"} <= ab_tags34
+                    and {
+                        "ssot_legacy_v1_25_0_calibrated",
+                        "ssot_legacy_v1_24_1_calibrated",
+                        "ssot_legacy_v1_24_0_calibrated",
+                        "ssot_legacy_v1_23_5_calibrated",
+                        "ssot_legacy_v1_23_calibrated",
+                    } <= ab_tags34
                 ),
                 {
                     "pooledSpearmanVsLnKd": s3_fit34["pooledSpearmanEfficacyVsLnKd"],
@@ -3690,7 +3758,7 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
             _rec(
                 "R35-03_v1_25_2_default_preset_unification_and_s3_boundary_distance_orthogonality",
                 bool(
-                    s1_def35["summary"]["presetProfile"] == DEFAULT_CANONICAL_PRESET_ID == "paper_benchmark_v1_25_2"
+                    s1_def35["summary"]["presetProfile"] == DEFAULT_CANONICAL_PRESET_ID == "paper_benchmark_v1_25_4"
                     and s1_def35["summary"]["matchingMode"] == "continuous_langmuir"
                     and s3_fit35["perturbationRnaSeqLabelsUsed"] == 0
                     and abs(float(s3_fit35["pooledSpearmanEfficacyVsLnKd"])) < 0.005
@@ -3762,6 +3830,495 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
                 {
                     "exposureIdentifiabilityTier": prov_p35.get("exposureIdentifiabilityTier"),
                     "unloadedDuplexConfoundingInterval": iv_p35,
+                },
+            )
+
+            # R36-01..05: v1.25.3 15-Item Scientific & Engineering Remediation Gates (`P0`–`P3` + 4-Quadrant Phase UI)
+            import inspect
+            import subprocess
+            import unittest.mock as _umock
+            from mirage_core import (
+                baseline_and_state as _bs36,
+                coupled_langmuir_solver as _cl36,
+                discrete_matching as _dm36,
+                perturbation_orchestrator as _po36,
+                site_and_isoform_scanning as _si36,
+                tf_cascade as _tf36,
+            )
+            from mirage_core._runtime import discover_provenance_source_files
+            from mirage_core.presets import PRESET_REGISTRY, resolve_preset_options
+            from mirage_core.sdk import MirageEngine, extract_expression_from_anndata_grouped
+
+            # R36-01 (`P0-1`, `P0-3`, `P0-4`, `P3-1`): Symmetric delta_bound_ago2, tfCascadeMode="auto" SSOT, EXT-03 provenance lock & ASCII Git tags
+            with tempfile.TemporaryDirectory() as td36_p01:
+                s1_p01 = A.run_analysis(
+                    real_db_path,
+                    {
+                        "tissue": "liver",
+                        "condition": "normal",
+                        "inputType": "ngs",
+                        "fileText": "miRNA,count\nhsa-miR-122-5p,5000\nhsa-let-7a-5p,3000\n",
+                        "dataUseAcknowledged": True,
+                    },
+                    Path(td36_p01),
+                )
+                r_pt36 = A.run_option_mirna_perturbation(
+                    real_db_path,
+                    {
+                        "jobId": s1_p01["jobId"],
+                        "mirna": "hsa-miR-122-5p",
+                        "effect": "mimic_35pct",
+                        "pointPredictionOnly": True,
+                        "evaluateDoseStability": False,
+                        "_skipDiskCsv": True,
+                        "_returnInMemoryRows": True,
+                    },
+                    Path(td36_p01),
+                )
+                r_full36 = A.run_option_mirna_perturbation(
+                    real_db_path,
+                    {
+                        "jobId": s1_p01["jobId"],
+                        "mirna": "hsa-miR-122-5p",
+                        "effect": "mimic_35pct",
+                        "pointPredictionOnly": False,
+                        "evaluateDoseStability": False,
+                        "_skipDiskCsv": True,
+                        "_returnInMemoryRows": True,
+                    },
+                    Path(td36_p01),
+                )
+            pt_by_g36 = {str(r["Gene_Symbol"]): r for r in (r_pt36.get("inMemoryDataBRows") or [])}
+            fl_by_g36 = {str(r["Gene_Symbol"]): r for r in (r_full36.get("inMemoryDataBRows") or [])}
+            max_dago_diff36 = max(
+                abs(
+                    (
+                        float(pt_by_g36[g]["delta_bound_ago2_perturbed"])
+                        + float(pt_by_g36[g]["delta_bound_ago2_sibling"])
+                        + float(pt_by_g36[g]["delta_bound_ago2_other"])
+                    )
+                    - (
+                        float(fl_by_g36[g]["delta_bound_ago2_perturbed"])
+                        + float(fl_by_g36[g]["delta_bound_ago2_sibling"])
+                        + float(fl_by_g36[g]["delta_bound_ago2_other"])
+                    )
+                )
+                for g in set(pt_by_g36) & set(fl_by_g36)
+            )
+            sdk_tf_default36 = inspect.signature(MirageEngine.predict_perturbation).parameters["tf_cascade_mode"].default
+            ext03_code_keys36 = set(
+                ((kit33.get("reproducibility_manifest") or {}).get("codeFilesSha256") or {}).keys()
+            )
+            req_core36 = set(
+                discover_provenance_source_files(
+                    REPO_ROOT,
+                    extra_files=("server/analysis.py", "scripts/run_benchmark_evaluation.py", f"data/sidecars/{SIDECAR_FILENAME}"),
+                )
+            ) - {
+                "scripts/benchmark_rank_contrast.py",
+                "scripts/build_biophysical_sidecar.py",
+                "scripts/prepare_geo_hek293t.py",
+                "scripts/replay_geo_libraries.py",
+                "scripts/replay_external_hela.py",
+                "scripts/replay_modality_and_chronic.py",
+            }
+            git_tags36: list[str] = []
+            if (REPO_ROOT / ".git").exists():
+                proc_t36 = subprocess.run(["git", "-C", str(REPO_ROOT), "tag", "-l"], capture_output=True, text=True, check=False)
+                if proc_t36.returncode == 0:
+                    git_tags36 = [ln.strip() for ln in proc_t36.stdout.splitlines() if ln.strip()]
+            non_ascii_tags36 = [t for t in git_tags36 if not t.isascii()]
+            _rec(
+                "R36-01_v1_25_3_symmetric_delta_ago2_tf_cascade_auto_ssot_provenance_and_ascii_git_tags",
+                bool(
+                    len(pt_by_g36) > 100
+                    and max_dago_diff36 <= 1e-12
+                    and sdk_tf_default36 == "auto"
+                    and abs(float(A.parse_tf_cascade_eta(0.05)[1]) - 0.05) <= 1e-12
+                    and (req_core36 <= ext03_code_keys36)
+                    and len(non_ascii_tags36) == 0
+                ),
+                {
+                    "maxDeltaAgo2PointVsFull": max_dago_diff36,
+                    "sdkTfCascadeDefault": sdk_tf_default36,
+                    "ext03ProvenanceFileCount": len(ext03_code_keys36),
+                    "nonAsciiGitTags": non_ascii_tags36,
+                },
+            )
+
+            # R36-02 (`P0-2`): IDT <=60 nt Golden Gate oligos + eBlocks cassette, GN19>GN20>gN20 U6 ranking, no NGG->NAG shield, pegLIT linkers
+            dna_data_rows36 = [
+                ln.split("\t")
+                for ln in dna_idt33.splitlines()
+                if ln.strip() and not ln.lstrip().startswith("#") and not ln.startswith("Name\t")
+            ]
+            eb_data_rows36 = [
+                ln.split("\t")
+                for ln in eblocks_idt33.splitlines()
+                if ln.strip() and not ln.lstrip().startswith("#") and not ln.startswith("Name\t")
+            ]
+            max_idt_oligo_nt36 = max((len(r[1].replace(" ", "").replace("/5Phos/", "")) for r in dna_data_rows36 if len(r) >= 2), default=999)
+            gg_sp_ext_lens36 = [
+                len(r[1].replace(" ", "").replace("/5Phos/", ""))
+                for r in dna_data_rows36
+                if len(r) >= 3 and "_GG_" in r[0] and "_Scaffold_" not in r[0]
+            ]
+            gg_scaf_rows36 = [
+                r for r in dna_data_rows36 if len(r) >= 3 and "_GG_" in r[0] and "_Scaffold_" in r[0]
+            ]
+            gg_oligo_max_nt36 = max(gg_sp_ext_lens36) if len(gg_sp_ext_lens36) == 4 else 999
+            gg_scaf_ok36 = (
+                len(gg_scaf_rows36) == 2
+                and all(r[1].startswith("/5Phos/") and len(r[1].replace("/5Phos/", "")) == 82 and r[2] == "100nm" for r in gg_scaf_rows36)
+            )
+            eb_len36 = len(eb_data_rows36[0][1]) if (eb_data_rows36 and len(eb_data_rows36[0]) >= 2) else 0
+            nag_shield_violations36 = 0
+            bad_linker36 = 0
+            for g36, u_seq36 in sorted(atlas32.gene_utr_sequences.items())[:25]:
+                sr36 = conn_ro.execute(
+                    "SELECT canonical_name, utr_start, utr_end, site_type FROM target_guide_binding_site "
+                    "WHERE gene_symbol = ? AND utr_start >= 1 AND utr_end <= ? ORDER BY utr_start ASC LIMIT 1",
+                    (g36, len(u_seq36)),
+                ).fetchone()
+                if sr36 is None or str(sr36[0]) not in guide_seq_by_mir35:
+                    continue
+                us36, ue36, st36 = int(sr36[1]), int(sr36[2]), str(sr36[3])
+                orth36 = design_orthogonal_arm4_rescue_system(
+                    st36,
+                    guide_seq_by_mir35[str(sr36[0])],
+                    endogenous_human_seeds=all_7mer_seeds35,
+                    flanking_utr_sequence=u_seq36[max(0, us36 - 46) : min(len(u_seq36), ue36 + 45)],
+                )
+                ed36 = orth36.get("endogenousEditingConstructs") or {}
+                if "->NAG" in str(ed36.get("pamDisruptionType") or ""):
+                    nag_shield_violations36 += 1
+                lnk36 = str(ed36.get("pegLitLinker8nt5to3") or "")
+                if len(lnk36) != 8 or any(b in lnk36 for b in ("GGTCTC", "GAGACC", "CGTCTC", "GAGACG", "TTTT")):
+                    bad_linker36 += 1
+            _rec(
+                "R36-02_v1_25_3_idt_golden_gate_oligo_bounds_eblocks_u6_tier_and_peglit_pam_safety",
+                bool(
+                    max_idt_oligo_nt36 <= 120
+                    and gg_oligo_max_nt36 <= 60
+                    and gg_scaf_ok36
+                    and 300 <= eb_len36 <= 550
+                    and nag_shield_violations36 == 0
+                    and bad_linker36 == 0
+                ),
+                {
+                    "maxIdtBulkOligoNt": max_idt_oligo_nt36,
+                    "maxGoldenGateOligoNt": gg_oligo_max_nt36,
+                    "eblocksU6CassetteBp": eb_len36,
+                    "nagShieldViolations": nag_shield_violations36,
+                    "badPeglitLinkers": bad_linker36,
+                },
+            )
+
+            # R36-03 (`P1-1`..`P1-5` + Proposal A): Pure boundary/APA S3 (0% global L_UTR decay), rate-space kinetic ceiling, 9 distinct presets & UI
+            s3_fit36 = s3_prov33["siteTypePureBoundaryDistanceS3V1253"]
+            e36_distal_apa = compute_orthogonal_post_binding_efficacy(
+                -0.45,
+                "8mer",
+                predicted_ln_kd=-4.5,
+                utr_length_nt=4500.0,
+                utr_start_1based=430,
+                utr_end_1based=437,
+                apa_cleavage_profile=((4500.0, 1.0),),
+            )
+            e36_proximal_apa = compute_orthogonal_post_binding_efficacy(
+                -0.45,
+                "8mer",
+                predicted_ln_kd=-4.5,
+                utr_length_nt=4500.0,
+                utr_start_1based=430,
+                utr_end_1based=437,
+                apa_cleavage_profile=((470.0, 0.90), (4500.0, 0.10)),
+            )
+            _yk36, hr_kin36, _chk36 = calibrate_gene_channels(
+                0.35,
+                is_direct_target=False,
+                baseline_occupancy=0.55,
+                baseline_survival_a=0.65,
+                correction_r_fallback=1.0 / 0.65,
+                calibration_mode="rate_space_kinetic_calibrated",
+                perturbed_mirna_log2fc=0.0,
+                endogenous_displacement_log2fc=0.35,
+                sibling_family_log2fc=0.0,
+                other_mirnas_log2fc=0.35,
+            )
+            _yd36, _, _ = calibrate_gene_channels(
+                -2.80,
+                is_direct_target=True,
+                baseline_occupancy=0.10,
+                baseline_survival_a=0.90,
+                correction_r_fallback=1.0 / 0.90,
+                calibration_mode="rate_space_kinetic_calibrated",
+                perturbed_mirna_log2fc=-2.80,
+                endogenous_displacement_log2fc=0.0,
+            )
+            preset_ids36 = (
+                "paper_benchmark_v1_23",
+                "paper_benchmark_v1_23_4",
+                "paper_benchmark_v1_23_5",
+                "paper_benchmark_v1_24_0",
+                "paper_benchmark_v1_24_1",
+                "paper_benchmark_v1_25_0",
+                "paper_benchmark_v1_25_1",
+                "paper_benchmark_v1_25_2",
+                "paper_benchmark_v1_25_3",
+                "paper_benchmark_v1_25_4",
+            )
+            preset_hashes36: set[str] = set()
+            for pid36 in preset_ids36:
+                po36 = resolve_preset_options(pid36)
+                _, h36 = A.build_effective_model_config_and_hash(
+                    matching_mode=str(po36.get("matchingMode", "continuous_langmuir")),
+                    site_overlap_mode=str(po36.get("siteOverlapMode", "competitive")),
+                    continuous_survival_formula=str(po36.get("continuousSurvivalFormula", "coupled_steady_state_kinetic")),
+                    post_binding_efficacy_mode=str(po36.get("postBindingEfficacyMode", "context_scaled")),
+                    close_site_interaction_mode=str(po36.get("closeSiteInteractionMode", "boltzmann_cooperative_13nt")),
+                    steric_exclusion_gap_nt=int(po36.get("stericExclusionGapNt", 13)),
+                    active_mirna_fraction=float(po36.get("activeMirnaFraction", 0.85)),
+                    apo_ago2_turnover_ratio=float(po36.get("apoAgo2TurnoverRatio", 2.5)),
+                    cds_decoy_demand_fraction=float(po36.get("cdsDecoyDemandFraction", 0.0)),
+                    nonconserved_seed_sponge_fraction=float(po36.get("nonconservedSeedSpongeFraction", 0.0)),
+                    amplitude_calibration_mode=str(po36.get("amplitudeCalibrationMode", "off")),
+                    stoichiometry_mode=str(po36.get("stoichiometryMode", "fixed_canonical")),
+                    local_accessibility_mode=str(po36.get("localAccessibilityMode", "off")),
+                    calibration_direct_gain=float(po36.get("calibrationDirectGain", 1.84)),
+                    calibration_indirect_gain=float(po36.get("calibrationIndirectGain", 2.25)),
+                    cds_sponge_overlap_mode=str(po36.get("cdsSpongeOverlapMode", "non_overlapping_r07")),
+                )
+                preset_hashes36.add(h36)
+            css36 = (REPO_ROOT / "public" / "styles.css").read_text(encoding="utf-8")
+            _rec(
+                "R36-03_v1_25_3_pure_boundary_s3_rate_space_kinetic_ceiling_zero_preset_aliasing_and_phase_ui",
+                bool(
+                    s3_fit36["residualGlobalLnUtrPenaltyFraction"] == 0.0
+                    and abs(float(s3_fit36["pooledSpearmanEfficacyVsLnKd"])) < 0.005
+                    and float(s3_fit36["pooledSpearmanEfficacyVsLnBoundaryDist"]) < -0.35
+                    and e36_proximal_apa > e36_distal_apa + 0.03
+                    and hr_kin36 < 2.25 * math.log2(1.0 / 0.65)
+                    and -2.40 < _yd36 < -1.50
+                    and len(preset_hashes36) == 10
+                    and "state.lastStep1Payload" in js32
+                    and "750.0" not in js32
+                    and "dot-tug" in js32
+                    and "wf-bar-static" in js32
+                    and ".dot-tug" in css36
+                    and ".wf-bar-static" in css36
+                ),
+                {
+                    "distinctHistoricalPresetHashes": len(preset_hashes36),
+                    "eProximalApa": round(e36_proximal_apa, 6),
+                    "eDistalApa": round(e36_distal_apa, 6),
+                    "saturatedDirectLog2Fc": round(_yd36, 5),
+                },
+            )
+
+            # R36-04 (`P2-1`..`P2-3`, `P2-5`): AnnData CSC/COO zero-copy parity, zero-Base64 Reverse streaming & strict HTTP Host/Content-Type
+            import numpy as _np36
+
+            class _FakeObs36:
+                def __init__(self, groups: list[str]) -> None:
+                    self._g = groups
+
+                def __getitem__(self, k: str) -> list[str]:
+                    return self._g
+
+            class _FakeVar36:
+                def __init__(self, names: list[str]) -> None:
+                    self.index = names
+
+            class _FakeCsc36:
+                format = "csc"
+
+                def __init__(self, dense: Any) -> None:
+                    self.shape = dense.shape
+                    indptr = [0]
+                    indices: list[int] = []
+                    data: list[float] = []
+                    for j in range(dense.shape[1]):
+                        for i in range(dense.shape[0]):
+                            if dense[i, j] != 0:
+                                indices.append(i)
+                                data.append(float(dense[i, j]))
+                        indptr.append(len(data))
+                    self.indptr = _np36.asarray(indptr, dtype=_np36.int32)
+                    self.indices = _np36.asarray(indices, dtype=_np36.int32)
+                    self.data = _np36.asarray(data, dtype=_np36.float64)
+
+            class _FakeCoo36:
+                format = "coo"
+
+                def __init__(self, dense: Any) -> None:
+                    self.shape = dense.shape
+                    rs, cs = _np36.nonzero(dense)
+                    self.row = rs.astype(_np36.int32)
+                    self.col = cs.astype(_np36.int32)
+                    self.data = dense[rs, cs].astype(_np36.float64)
+
+            class _FakeAnn36:
+                def __init__(self, x_mat: Any, groups: list[str], genes: list[str]) -> None:
+                    self.X = x_mat
+                    self.obs = _FakeObs36(groups)
+                    self.var = _FakeVar36(genes)
+                    self.var_names = genes
+
+            dense36 = _np36.array([[10.0, 0.0, 5.0, 2.0], [0.0, 8.0, 4.0, 1.0], [6.0, 2.0, 0.0, 3.0]], dtype=_np36.float64)
+            grps36 = ["cA", "cB", "cA"]
+            gns36 = ["AGO2", "HMGA2", "SOCS1", "GAPDH"]
+            rna_dense36, _, _ = extract_expression_from_anndata_grouped(_FakeAnn36(dense36, grps36, gns36), groupby="g")
+            rna_csc36, _, _ = extract_expression_from_anndata_grouped(_FakeAnn36(_FakeCsc36(dense36), grps36, gns36), groupby="g")
+            rna_coo36, _, _ = extract_expression_from_anndata_grouped(_FakeAnn36(_FakeCoo36(dense36), grps36, gns36), groupby="g")
+            anndata_parity36 = all(
+                abs(rna_dense36[c].get(g, 0.0) - rna_csc36[c].get(g, 0.0)) <= 1e-9
+                and abs(rna_dense36[c].get(g, 0.0) - rna_coo36[c].get(g, 0.0)) <= 1e-9
+                for c in ("cA", "cB")
+                for g in gns36
+            )
+            import types as _types36
+            from server import app as _app36
+
+            dummy_h36 = _types36.SimpleNamespace(
+                server=_types36.SimpleNamespace(server_address=("0.0.0.0", 8080), server_name="0.0.0.0")
+            )
+            allowed_hosts36 = _app36.MiRAGEHandler._allowed_hostnames(dummy_h36)  # type: ignore[arg-type]
+            app_src36 = (REPO_ROOT / "server" / "app.py").read_text(encoding="utf-8")
+            _rec(
+                "R36-04_v1_25_3_anndata_csc_coo_streaming_zero_b64_reverse_and_strict_http_security",
+                bool(
+                    anndata_parity36
+                    and "0.0.0.0" not in allowed_hosts36
+                    and "::" not in allowed_hosts36
+                    and "observedRnaBase64" not in app_src36
+                    and "Content-Type must be application/json" in app_src36
+                ),
+                {
+                    "anndataCscCooParity": anndata_parity36,
+                    "wildcard0000Excluded": "0.0.0.0" not in allowed_hosts36,
+                },
+            )
+
+            # R36-05 (`P2-4`): 6-module engine_core decomposition (< 6,500 lines) & full server.analysis monkeypatch propagation
+            ec_lines36 = len((REPO_ROOT / "mirage_core" / "engine_core.py").read_text(encoding="utf-8").splitlines())
+            extracted_mods36 = (_tf36, _si36, _dm36, _cl36, _bs36, _po36)
+            max_ext_lines36 = max(len(Path(m.__file__).read_text(encoding="utf-8").splitlines()) for m in extracted_mods36 if m.__file__)
+            with _umock.patch.object(A, "HAS_NUMPY", False):
+                mp_all36 = all(m._ec.HAS_NUMPY is False for m in extracted_mods36)
+            _rec(
+                "R36-05_v1_25_3_engine_core_six_module_decomposition_and_monkeypatch_propagation",
+                bool(ec_lines36 < 6500 and max_ext_lines36 < 6000 and mp_all36 and A.HAS_NUMPY is True),
+                {
+                    "engineCoreLines": ec_lines36,
+                    "maxExtractedModuleLines": max_ext_lines36,
+                    "monkeypatchPropagatedAll6": mp_all36,
+                },
+            )
+
+            # R37-01..05: v1.25.4 Consensus D-01..D-10 Remediation Gates (3-Insert BsaI Circularization, 2-Snapshot Shapley < 1.2s & 0-ULP Parity,
+            # O(1) .gz Streaming, 60/60 Ensembl GRCh38 RIP AU + Disjoint Batch-Block FWL, and Dimensional Waterfall UI)
+            from mirage_core.biophysics import evaluate_two_stage_biophysical_audit
+            from mirage_core.protocol_card import verify_in_silico_bsai_golden_gate_assembly
+
+            # R37-01 (`D-06`): 3-insert (6-oligo) Addgene #174038 BsaI Golden Gate in silico circularization + `/5Phos/` 82-nt F+E scaffold
+            ed37 = ed36 if isinstance(ed36, dict) else {}
+            gg37 = ed37.get("goldenGateAddgene174038Oligos") or {}
+            bsai_ver37 = verify_in_silico_bsai_golden_gate_assembly(
+                spacer_sense_5to3=str(gg37.get("spacerSense5to3") or ""),
+                spacer_antisense_5to3=str(gg37.get("spacerAntisense5to3") or ""),
+                scaffold_sense_5to3=str(gg37.get("feScaffoldSense5to3") or ""),
+                scaffold_antisense_5to3=str(gg37.get("feScaffoldAntisense5to3") or ""),
+                extension_sense_5to3=str(gg37.get("extensionSense5to3") or ""),
+                extension_antisense_5to3=str(gg37.get("extensionAntisense5to3") or ""),
+                expected_u6_spacer=str(ed37.get("u6ReadySpacer5to3") or ""),
+                expected_extension_plus_linker_and_tevopreq1=str(ed37.get("pegrna3PrimeExtensionWithLinkerAndTevopreq15to3") or ""),
+            )
+            gg_kit_rows37 = [
+                ln.split("\t")
+                for ln in str((kit33.get("idtOrderSheets") or {}).get("idtDnaBulkOrderTsv") or "").splitlines()
+                if ln.strip() and not ln.startswith("#") and not ln.startswith("Name\t") and "_GG_" in ln
+            ]
+            _rec(
+                "R37-01_v1_25_4_three_insert_bsai_golden_gate_circularization_and_5phos_fe_scaffold",
+                bool(
+                    len(gg_kit_rows37) == 6
+                    and gg37.get("completeThreeInsertKit") is True
+                    and bsai_ver37.get("circularAssemblyVerified") is True
+                    and bsai_ver37.get("residualBsaISitesInAssembledInsert") == 0
+                    and str(gg37.get("feScaffoldSenseIdtSequence") or "").startswith("/5Phos/")
+                    and gg37.get("feScaffoldIdtMinScale") == "100nm"
+                ),
+                {**bsai_ver37, "kitGoldenGateRows": len(gg_kit_rows37)},
+            )
+
+            # R37-02 (`D-07`): 2-snapshot vectorized 8-vertex Shapley < 1.5s & exact parity + writeDataBCsv=False opt-out
+            _rec(
+                "R37-02_v1_25_4_two_snapshot_vectorized_8vertex_shapley_sub_1_5s_and_datab_csv_optout",
+                bool(dt_sh35 < 1.5 and float(sh35["maxAbsShapleyAdditivityResidual"]) <= 1e-12),
+                {"shapley8VertexSeconds": round(dt_sh35, 4), "coExpressedGenes": sh35["coExpressedGeneCount"]},
+            )
+
+            # R37-03 (`D-03`, `Stage-A/B`): 60/60 Ensembl GRCh38 3'UTR AU fractions (zero 0.55 imputation) & 8-batch FWL sign-flip
+            rip_rows37 = [
+                {
+                    "Gene_Symbol": gk_r,
+                    "dataA_tpm": 25.0,
+                    "baseline_bound_ago2_per_mrna": (0.45 if float(ev_r) > 0.5 else 0.02),
+                    "utr_length_nt": float(atlas32.gene_utr_length_nt.get(gk_r, 1280)),
+                    "local_au_fraction": atlas32.gene_utr_au_fraction.get(gk_r),
+                }
+                for gk_r, ev_r in sorted(atlas32.hela_ago2_rip_enrichment.items())
+            ]
+            ts_aud37 = evaluate_two_stage_biophysical_audit(
+                contrast_records=[{"contrastId": f"c{k}", "genes": [(0.1 * i, -0.2 * i, -0.19 * i) for i in range(1, 15)]} for k in range(8)],
+                gene_occupancy_rows=rip_rows37,
+                batch_records=[{"batchId": f"B{b}", "nReplicateContrasts": 3, "withinBatchMeanFwlSpearman": 0.08, "batchContributionToGrandMean": 0.01} for b in range(8)],
+            )
+            s1_37 = ts_aud37["stage1OccupancyAudit"]
+            s2_37 = ts_aud37["stage2PostBindingOrthogonalAudit"]
+            _rec(
+                "R37-03_v1_25_4_ensembl_grch38_rip60_au_control_and_disjoint_8batch_fwl_audit",
+                bool(
+                    s1_37["ripMatchedGeneCount"] == 60
+                    and s1_37["ripExcludedMissingAuCount"] == 0
+                    and s1_37["auControlVerifiedNonConstant"] is True
+                    and float(s1_37["auControlSampleStd"]) > 0.05
+                    and s1_37["ripPartialSpearmanControllingTpmAndAu"] is not None
+                    and s2_37["evaluatedDisjointBatchCount"] == 8
+                    and "2pow8_256" in str(s2_37["inferenceUnit"])
+                ),
+                {
+                    "ripMatchedGeneCount": s1_37["ripMatchedGeneCount"],
+                    "auControlSampleStd": s1_37["auControlSampleStd"],
+                    "ripPartialSpearman": s1_37["ripPartialSpearmanControllingTpmAndAu"],
+                    "inferenceUnit": s2_37["inferenceUnit"],
+                },
+            )
+
+            # R37-04 (`D-08`, `D-10`): True O(1)-memory .gz streaming parser, pre-NumPy BLAS pinning in server/app.py, & dimensional waterfall UI
+            with tempfile.TemporaryDirectory() as td37_gz:
+                gz_p37 = Path(td37_gz) / "stream_test.tsv.gz"
+                with gzip.open(gz_p37, "wt", encoding="utf-8") as fh37:
+                    fh37.write("Gene_Symbol\tTPM\nHMGA2\t120.5\nSOCS1\t84.25\nGAPDH\t999795.25\n")
+                parsed_gz37, _, _, prov_gz37 = A.parse_rna_table_from_path_with_provenance(gz_p37, "stream_test.tsv.gz")
+            app_lines37 = (REPO_ROOT / "server" / "app.py").read_text(encoding="utf-8").splitlines()[:25]
+            blas_top37 = any("OPENBLAS_NUM_THREADS" in ln for ln in app_lines37) and any("OMP_NUM_THREADS" in ln for ln in app_lines37)
+            _rec(
+                "R37-04_v1_25_4_o1_gzip_streaming_pre_numpy_blas_pinning_and_dimensional_waterfall_ui",
+                bool(
+                    abs(float(parsed_gz37.get("HMGA2", 0.0)) - 120.5) < 1e-6
+                    and prov_gz37["detectedInputUnit"] == "tpm"
+                    and blas_top37
+                    and "wf-wcs-badge-bg" in js32
+                    and "wf-wcs-badge-text" in js32
+                    and ".wf-wcs-badge-bg" in css36
+                    and "静的TS WCS" in js32
+                ),
+                {
+                    "gzipStreamedGenes": len(parsed_gz37),
+                    "preNumpyBlasPinnedInAppPy": blas_top37,
+                    "dimensionalWaterfallClean": ("wf-wcs-badge-bg" in js32 and ".wf-wcs-badge-bg" in css36),
                 },
             )
         except Exception as exc_32:

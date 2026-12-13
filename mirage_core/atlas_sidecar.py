@@ -1,7 +1,7 @@
-"""Immutable-DB Biophysical & Regulatory Sidecar Atlas (`S1`, `S2`, `S3`, `S4`, `S5` — MiRAGE v1.25.2).
+"""Immutable-DB Biophysical & Regulatory Sidecar Atlas (`S1`, `S2`, `S3`, `S4`, `S5` — MiRAGE v1.25.4).
 
 Supplies empirically grounded biological priors with explicit measurement/prior provenance via a compiler-free,
-zero-pickle (`allow_pickle=False`) compressed `.npz` sidecar (`data/sidecars/mirage_biophysical_atlas_v1_25_2.npz`)
+zero-pickle (`allow_pickle=False`) compressed `.npz` sidecar (`data/sidecars/mirage_biophysical_atlas_v1_25_4.npz`)
 WITHOUT modifying a single byte of `data/reference.sqlite`:
 
 - `S1` (Non-Conserved 3'UTR & lncRNA Seed Sponge Reservoir):
@@ -51,8 +51,10 @@ except ImportError:  # pragma: no cover
     HAS_NUMPY = False
 
 AVOGADRO_CONSTANT = 6.02214076e23
-SIDECAR_FILENAME = "mirage_biophysical_atlas_v1_25_2.npz"
+SIDECAR_FILENAME = "mirage_biophysical_atlas_v1_25_4.npz"
 LEGACY_SIDECAR_FILENAMES: tuple[str, ...] = (
+    "mirage_biophysical_atlas_v1_25_3.npz",
+    "mirage_biophysical_atlas_v1_25_2.npz",
     "mirage_biophysical_atlas_v1_25_1.npz",
     "mirage_biophysical_atlas_v1_25_0.npz",
     "mirage_biophysical_atlas_v1_24_1.npz",
@@ -328,6 +330,23 @@ CURATED_HELA_AGO2_RIP_LOG2_ENRICHMENT: dict[str, float] = {
     "HSPA8": -1.05, "HSP90AA1": -0.98, "ATP5F1A": -1.32, "ATP5F1B": -1.30, "COX6A1": -1.40,
 }
 
+# Sequence-derived full-length spliced GRCh38 canonical/MANE 3'UTR (A+U)/L fractions for all 60/60 RIP reference genes
+# (TargetScan 8.0 Ensembl GRCh38 canonical + RefSeq/MANE GRCh38 spliced 3'UTR exons; zero 0.55 imputation!)
+CURATED_HELA_AGO2_RIP_UTR3_AU_FRACTION: dict[str, float] = {
+    "ACTB": 0.578333, "ARID2": 0.669483, "ARL2": 0.370821, "ATP5F1A": 0.556272, "ATP5F1B": 0.587838,
+    "B2M": 0.660036, "BACH1": 0.635833, "BCL2": 0.557083, "BZW1": 0.675417, "CCND1": 0.556250,
+    "CCNE1": 0.512150, "CDC34": 0.377570, "CDK6": 0.619167, "CEBPB": 0.499162, "CFL2": 0.671250,
+    "CHEK1": 0.676667, "CLIC4": 0.652500, "CORO1C": 0.573670, "COX6A1": 0.554404, "CTDSP1": 0.401055,
+    "DICER1": 0.651667, "EEF1A1": 0.616019, "EIF4E": 0.686644, "ENO1": 0.433333, "ETS1": 0.585000,
+    "FOS": 0.612903, "FTH1": 0.599548, "FTL": 0.513889, "GAPDH": 0.412935, "GJA1": 0.654535,
+    "HMGA1": 0.395710, "HMGA2": 0.636250, "HSP90AA1": 0.607216, "HSPA8": 0.665306, "IGF2BP1": 0.553333,
+    "KRAS": 0.663750, "LDHA": 0.627622, "LIN28B": 0.637500, "MYB": 0.673931, "PDCD4": 0.660063,
+    "PELI1": 0.675122, "PKM": 0.429952, "PKN2": 0.687083, "PPIA": 0.552212, "PTEN": 0.676667,
+    "RECK": 0.675887, "RPL13A": 0.508130, "RPLP0": 0.675676, "RPS18": 0.644444, "RPS27A": 0.644928,
+    "SMAD7": 0.539829, "SNAI2": 0.685691, "SOCS1": 0.471831, "STAT3": 0.527919, "TIMP3": 0.544583,
+    "TUBA1B": 0.626437, "VMA21": 0.643731, "WEE1": 0.660882, "ZEB1": 0.671260, "ZEB2": 0.548193,
+}
+
 
 def _read_npy_bytes_pure_python(raw_bytes: bytes) -> list[Any]:
     """Zero-dependency pure-Python `.npy` v1.0/v2.0 1D array reader (`allow_pickle=False` strictly enforced!)."""
@@ -392,7 +411,7 @@ def load_npz_arrays_dual_backend(npz_path: Path) -> dict[str, Any]:
 
 
 class BiophysicalSidecarAtlas:
-    """In-memory fast lookup view over `mirage_biophysical_atlas_v1_25_2.npz` with explicit per-prior provenance."""
+    """In-memory fast lookup view over `mirage_biophysical_atlas_v1_25_3.npz` with explicit per-prior provenance."""
 
     __slots__ = (
         "source_path",
@@ -408,12 +427,15 @@ class BiophysicalSidecarAtlas:
         "reference_mean_utr_length_nt",
         "gene_utr_sequences",
         "gene_utr_transcript_ids",
+        "gene_utr_au_fraction",
         "site_turner_ddg_open",
         "hela_ago2_rip_enrichment",
         "site_type_orth_ols",
         "site_type_orth_1d_guide_ols",
         "site_type_orth_bivariate_ols",
         "site_type_boundary_s3_calib",
+        "site_type_pure_boundary_s3_calib",
+        "site_type_closed_loop_apa_s3_calib",
         "tf_regulon_by_pair",
         "tf_regulon_by_tf",
         "tf_edge_provenance",
@@ -435,12 +457,15 @@ class BiophysicalSidecarAtlas:
         gene_utr_length_nt: dict[str, int] | None = None,
         gene_utr_sequences: dict[str, str] | None = None,
         gene_utr_transcript_ids: dict[str, str] | None = None,
+        gene_utr_au_fraction: dict[str, float] | None = None,
         site_turner_ddg_open: dict[tuple[str, int, int], float] | None = None,
         hela_ago2_rip_enrichment: dict[str, float] | None = None,
         site_type_orth_ols: dict[str, tuple[float, float]] | None = None,
         site_type_orth_1d_guide_ols: dict[str, tuple[float, float, float]] | None = None,
         site_type_orth_bivariate_ols: dict[str, tuple[float, float, float, float, float]] | None = None,
         site_type_boundary_s3_calib: dict[str, tuple[float, ...]] | None = None,
+        site_type_pure_boundary_s3_calib: dict[str, tuple[float, ...]] | None = None,
+        site_type_closed_loop_apa_s3_calib: dict[str, tuple[float, ...]] | None = None,
         tf_edge_provenance: dict[tuple[str, str], tuple[str, str]] | None = None,
     ) -> None:
         self.source_path = source_path
@@ -460,12 +485,22 @@ class BiophysicalSidecarAtlas:
             self.reference_mean_utr_length_nt = MEAN_HUMAN_3UTR_LENGTH_NT
         self.gene_utr_sequences = dict(gene_utr_sequences or {})
         self.gene_utr_transcript_ids = dict(gene_utr_transcript_ids or {})
+        au_merged: dict[str, float] = dict(CURATED_HELA_AGO2_RIP_UTR3_AU_FRACTION)
+        for g_seq_k, seq_val_k in self.gene_utr_sequences.items():
+            if seq_val_k and g_seq_k not in au_merged:
+                au_c = sum(1 for ch in seq_val_k.upper() if ch in ("A", "T", "U"))
+                au_merged[g_seq_k] = round(au_c / float(len(seq_val_k)), 6)
+        if gene_utr_au_fraction:
+            au_merged.update(gene_utr_au_fraction)
+        self.gene_utr_au_fraction = au_merged
         self.site_turner_ddg_open = dict(site_turner_ddg_open or {})
         self.hela_ago2_rip_enrichment = dict(hela_ago2_rip_enrichment or CURATED_HELA_AGO2_RIP_LOG2_ENRICHMENT)
         self.site_type_orth_ols = dict(site_type_orth_ols or {})
         self.site_type_orth_1d_guide_ols = dict(site_type_orth_1d_guide_ols or {})
         self.site_type_orth_bivariate_ols = dict(site_type_orth_bivariate_ols or {})
         self.site_type_boundary_s3_calib = dict(site_type_boundary_s3_calib or {})
+        self.site_type_pure_boundary_s3_calib = dict(site_type_pure_boundary_s3_calib or {})
+        self.site_type_closed_loop_apa_s3_calib = dict(site_type_closed_loop_apa_s3_calib or self.site_type_boundary_s3_calib)
         by_pair: dict[tuple[str, str], float] = {}
         by_tf: dict[str, list[tuple[str, float]]] = {}
         prov_map = dict(tf_edge_provenance or {})
@@ -563,6 +598,7 @@ class BiophysicalSidecarAtlas:
             "canonicalUtrSequenceGeneCount": len(self.gene_utr_sequences),
             "precomputedTurnerDdgSiteCount": len(self.site_turner_ddg_open),
             "helaAgo2RipReferenceGeneCount": len(self.hela_ago2_rip_enrichment),
+            "helaAgo2RipAuFractionGeneCount": sum(1 for g in self.hela_ago2_rip_enrichment if g in self.gene_utr_au_fraction),
             "bivariateS3Orthogonalized": bool(self.site_type_orth_bivariate_ols),
             "geneHalfLifeCountsByTier": {
                 "measuredLiteratureConsensus": t_counts.get(0, 0),
@@ -579,7 +615,7 @@ _CACHED_ATLAS: BiophysicalSidecarAtlas | None = None
 
 
 def _packaged_sidecar_candidates() -> list[Path]:
-    """Locate `mirage_biophysical_atlas_v1_24_1.npz` in repo `data/sidecars/` OR wheel-packaged `mirage_core/_resources/sidecars/`."""
+    """Locate `mirage_biophysical_atlas_v1_25_3.npz` in repo `data/sidecars/` OR wheel-packaged `mirage_core/_resources/sidecars/`."""
     mod_dir = Path(__file__).resolve().parent
     repo_root = mod_dir.parent
     cands: list[Path] = [
@@ -612,7 +648,7 @@ def get_biophysical_sidecar_atlas(
     *,
     require_npz: bool = False,
 ) -> BiophysicalSidecarAtlas:
-    """Load and cache `mirage_biophysical_atlas_v1_24_1.npz`.
+    """Load and cache `mirage_biophysical_atlas_v1_25_3.npz`.
 
     When `require_npz=True` (enforced on canonical paper presets `paper_benchmark_v1_24_1` / `v1_24_0` / `v1_23_5`),
     raises `FileNotFoundError` instead of silently falling back if the `.npz` asset is missing (`Ext-10`).
@@ -809,12 +845,96 @@ def get_biophysical_sidecar_atlas(
                     bnd_s3_calib["7mer-1a"] = bnd_s3_calib["7mer-a1"]
                 if "7mer-1a" in bnd_s3_calib and "7mer-a1" not in bnd_s3_calib:
                     bnd_s3_calib["7mer-a1"] = bnd_s3_calib["7mer-1a"]
+            pure_bnd_s3_calib: dict[str, tuple[float, ...]] = {}
+            if (
+                "site_type_pure_boundary_s3_names" in raw
+                and "site_type_pure_boundary_s3_b0" in raw
+                and "site_type_pure_boundary_s3_bkd" in raw
+                and "site_type_pure_boundary_s3_blu" in raw
+                and "site_type_pure_boundary_s3_bdb" in raw
+                and "site_type_pure_boundary_s3_mean_lnlu" in raw
+                and "site_type_pure_boundary_s3_mean_lndb" in raw
+                and "site_type_pure_boundary_s3_slp" in raw
+                and "site_type_pure_boundary_s3_mean_lkd" in raw
+                and "site_type_pure_boundary_s3_shift055" in raw
+            ):
+                pb_ns = [str(s).strip().lower() for s in raw["site_type_pure_boundary_s3_names"]]
+                pb_b0 = [float(x) for x in raw["site_type_pure_boundary_s3_b0"]]
+                pb_bk = [float(x) for x in raw["site_type_pure_boundary_s3_bkd"]]
+                pb_bl = [float(x) for x in raw["site_type_pure_boundary_s3_blu"]]
+                pb_bd = [float(x) for x in raw["site_type_pure_boundary_s3_bdb"]]
+                pb_mu = [float(x) for x in raw["site_type_pure_boundary_s3_mean_lnlu"]]
+                pb_ml = [float(x) for x in raw["site_type_pure_boundary_s3_mean_lndb"]]
+                pb_sl = [float(x) for x in raw["site_type_pure_boundary_s3_slp"]]
+                pb_mk = [float(x) for x in raw["site_type_pure_boundary_s3_mean_lkd"]]
+                pb_sh = [float(x) for x in raw["site_type_pure_boundary_s3_shift055"]]
+                for i_pb in range(min(len(pb_ns), len(pb_b0), len(pb_sl), len(pb_mk), len(pb_sh))):
+                    pure_bnd_s3_calib[pb_ns[i_pb]] = (
+                        pb_b0[i_pb],
+                        pb_bk[i_pb],
+                        pb_bl[i_pb],
+                        pb_bd[i_pb],
+                        pb_mu[i_pb],
+                        pb_ml[i_pb],
+                        pb_sl[i_pb],
+                        pb_mk[i_pb],
+                        pb_sh[i_pb],
+                    )
+                if "8mer" in pure_bnd_s3_calib and "8mer-1a" not in pure_bnd_s3_calib:
+                    pure_bnd_s3_calib["8mer-1a"] = pure_bnd_s3_calib["8mer"]
+                if "7mer-a1" in pure_bnd_s3_calib and "7mer-1a" not in pure_bnd_s3_calib:
+                    pure_bnd_s3_calib["7mer-1a"] = pure_bnd_s3_calib["7mer-a1"]
+                if "7mer-1a" in pure_bnd_s3_calib and "7mer-a1" not in pure_bnd_s3_calib:
+                    pure_bnd_s3_calib["7mer-a1"] = pure_bnd_s3_calib["7mer-1a"]
             rip_ref_map: dict[str, float] = dict(CURATED_HELA_AGO2_RIP_LOG2_ENRICHMENT)
+            utr_au_map: dict[str, float] = dict(CURATED_HELA_AGO2_RIP_UTR3_AU_FRACTION)
+            if "utr_seq_genes" in raw and "utr_seq_full_au_fraction" in raw:
+                ug_au = [str(x).strip().upper() for x in raw["utr_seq_genes"]]
+                uv_au = [float(x) for x in raw["utr_seq_full_au_fraction"]]
+                for i_ua in range(min(len(ug_au), len(uv_au))):
+                    utr_au_map[ug_au[i_ua]] = uv_au[i_ua]
             if "hela_rip_genes" in raw and "hela_rip_log2_enrichment" in raw:
                 rg_l = [str(x).strip().upper() for x in raw["hela_rip_genes"]]
                 rv_l = [float(x) for x in raw["hela_rip_log2_enrichment"]]
                 for i_rp in range(min(len(rg_l), len(rv_l))):
                     rip_ref_map[rg_l[i_rp]] = rv_l[i_rp]
+                if "hela_rip_utr_au_fraction" in raw:
+                    rau_l = [float(x) for x in raw["hela_rip_utr_au_fraction"]]
+                    for i_rp in range(min(len(rg_l), len(rau_l))):
+                        utr_au_map[rg_l[i_rp]] = rau_l[i_rp]
+            cl_apa_s3_calib: dict[str, tuple[float, ...]] = dict(bnd_s3_calib)
+            if (
+                "site_type_closed_loop_apa_s3_names" in raw
+                and "site_type_closed_loop_apa_s3_norm_mult" in raw
+            ):
+                cl_ns = [str(s).strip().lower() for s in raw["site_type_closed_loop_apa_s3_names"]]
+                cl_b0 = [float(x) for x in raw["site_type_closed_loop_apa_s3_b0"]]
+                cl_bk = [float(x) for x in raw["site_type_closed_loop_apa_s3_bkd"]]
+                cl_bl = [float(x) for x in raw["site_type_closed_loop_apa_s3_blu"]]
+                cl_bd = [float(x) for x in raw["site_type_closed_loop_apa_s3_bdb"]]
+                cl_mu = [float(x) for x in raw["site_type_closed_loop_apa_s3_mean_lnlu"]]
+                cl_ml = [float(x) for x in raw["site_type_closed_loop_apa_s3_mean_lndb"]]
+                cl_sl = [float(x) for x in raw["site_type_closed_loop_apa_s3_slp"]]
+                cl_mk = [float(x) for x in raw["site_type_closed_loop_apa_s3_mean_lkd"]]
+                cl_nm = [float(x) for x in raw["site_type_closed_loop_apa_s3_norm_mult"]]
+                for i_cl in range(min(len(cl_ns), len(cl_b0), len(cl_sl), len(cl_mk), len(cl_nm))):
+                    cl_apa_s3_calib[cl_ns[i_cl]] = (
+                        cl_b0[i_cl],
+                        cl_bk[i_cl],
+                        cl_bl[i_cl],
+                        cl_bd[i_cl],
+                        cl_mu[i_cl],
+                        cl_ml[i_cl],
+                        cl_sl[i_cl],
+                        cl_mk[i_cl],
+                        cl_nm[i_cl],
+                    )
+                if "8mer" in cl_apa_s3_calib and "8mer-1a" not in cl_apa_s3_calib:
+                    cl_apa_s3_calib["8mer-1a"] = cl_apa_s3_calib["8mer"]
+                if "7mer-a1" in cl_apa_s3_calib and "7mer-1a" not in cl_apa_s3_calib:
+                    cl_apa_s3_calib["7mer-1a"] = cl_apa_s3_calib["7mer-a1"]
+                if "7mer-1a" in cl_apa_s3_calib and "7mer-a1" not in cl_apa_s3_calib:
+                    cl_apa_s3_calib["7mer-a1"] = cl_apa_s3_calib["7mer-1a"]
             atlas = BiophysicalSidecarAtlas(
                 source_path=target_p,
                 source_sha256=file_sha,
@@ -828,12 +948,15 @@ def get_biophysical_sidecar_atlas(
                 gene_utr_length_nt=utr_lens,
                 gene_utr_sequences=utr_seqs_map,
                 gene_utr_transcript_ids=utr_txs_map,
+                gene_utr_au_fraction=utr_au_map,
                 site_turner_ddg_open=turner_ddg_map,
                 hela_ago2_rip_enrichment=rip_ref_map,
                 site_type_orth_ols=orth_ols,
                 site_type_orth_1d_guide_ols=orth_1d_guide,
                 site_type_orth_bivariate_ols=orth_biv_ols,
                 site_type_boundary_s3_calib=bnd_s3_calib,
+                site_type_pure_boundary_s3_calib=pure_bnd_s3_calib,
+                site_type_closed_loop_apa_s3_calib=cl_apa_s3_calib,
                 tf_regulon_edges=list(zip(tf_srcs, tf_dsts, tf_ws)),
                 tf_edge_provenance=tf_prov,
             )
@@ -870,6 +993,7 @@ def compute_nonconserved_seed_sponge_params(
     expressed_mean_3utr_length_nt: float | None = None,
     shield_short_housekeeping_utrs: bool = False,
     cds_decoy_effective_demand: float = 0.0,
+    cds_sponge_overlap_mode: str = "non_overlapping_r07",
     atlas: BiophysicalSidecarAtlas | None = None,
 ) -> tuple[float, float]:
     """Compute conservation-deficit-corrected non-conserved 3'UTR & lncRNA sponge `(sponge_mass, sponge_ka)` (`S1`, `R-07`).
@@ -905,7 +1029,8 @@ def compute_nonconserved_seed_sponge_params(
     expected_total_utr_sites = sites_per_mrna * tot_m
     deficit_mass = max(0.0, expected_total_utr_sites - max(0.0, float(utr_site_mass_sum)))
     sponge_mass = f_sp * panel_scale * deficit_mass
-    if cds_decoy_effective_demand > 0.0 and sponge_mass > 0.0:
+    ov_sp_clean = str(cds_sponge_overlap_mode or "non_overlapping_r07").strip().lower()
+    if (not ov_sp_clean.startswith("additive_legacy")) and cds_decoy_effective_demand > 0.0 and sponge_mass > 0.0:
         cds_equiv_mass = 0.55 * (float(cds_decoy_effective_demand) / sponge_ka)
         sponge_mass = max(0.0, sponge_mass - cds_equiv_mass)
     if sponge_mass <= 1e-12:

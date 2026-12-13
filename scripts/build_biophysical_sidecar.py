@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the immutable-DB biophysical & regulatory sidecar `.npz` (`mirage_biophysical_atlas_v1_25_2.npz`).
+"""Build the immutable-DB biophysical & regulatory sidecar `.npz` (`mirage_biophysical_atlas_v1_25_4.npz`).
 
 Reads `data/reference.sqlite` strictly in read-only mode (`?mode=ro`, `PRAGMA query_only = ON`) without modifying
 a single byte of the SQLite database, and compiles:
@@ -26,6 +26,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import sys
+import zipfile
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -35,6 +36,7 @@ import numpy as np  # noqa: E402
 
 from mirage_core.atlas_sidecar import (  # noqa: E402
     CURATED_HELA_AGO2_RIP_LOG2_ENRICHMENT,
+    CURATED_HELA_AGO2_RIP_UTR3_AU_FRACTION,
     CURATED_HUMAN_MRNA_HALFLIFE_HOURS,
     CURATED_SIGNED_TF_REGULON_EDGES,
     SIDECAR_FILENAME,
@@ -79,6 +81,13 @@ def _default_ensembl_3utr_candidates() -> list[Path]:
         cands.append(Path(env_utr).expanduser())
     cands.append(REPO_ROOT / "data" / "downloads" / "ensembl_canonical_3utrs_grch38.json")
     cands.append(REPO_ROOT.parent / "data" / "downloads" / "ensembl_canonical_3utrs_grch38.json")
+    return cands
+
+
+def _default_rip60_3utr_au_candidates() -> list[Path]:
+    cands: list[Path] = []
+    cands.append(REPO_ROOT / "data" / "downloads" / "ensembl_hela_rip60_3utr_au_grch38.json")
+    cands.append(REPO_ROOT.parent / "data" / "downloads" / "ensembl_hela_rip60_3utr_au_grch38.json")
     return cands
 
 
@@ -237,10 +246,13 @@ def build_sidecar(
     bnd_s3_slp: list[float] = []
     bnd_s3_mkd: list[float] = []
     bnd_s3_nmult: list[float] = []
+    pure_bnd_s3_slp: list[float] = []
+    pure_bnd_s3_shift055: list[float] = []
     biv_diagnostics: dict[str, dict[str, object]] = {}
     pooled_effs: list[float] = []
     pooled_v1251_effs: list[float] = []
     pooled_v1252_effs: list[float] = []
+    pooled_v1253_effs: list[float] = []
     pooled_lndbounds: list[float] = []
     pooled_lnutrs: list[float] = []
     pooled_lnkds: list[float] = []
@@ -296,6 +308,15 @@ def build_sidecar(
         orth_b3 = np.clip(raw_bnd_e - float(slp_b3) * (x_kd - mkd_b3), 0.18, 1.35)
         nmult_b3 = 0.55 / max(1e-9, float(orth_b3.mean()))
         eff_v1252_arr = np.clip(orth_b3 * nmult_b3, 0.18, 1.35)
+        phys_pure = -(0.5 * b3_lu + b3_db) * (x_ldb - m_ldb)
+        raw_pure_e = np.clip(0.55 + 0.95 * np.clip(eps_loc + phys_pure, -0.22, 0.45), 0.18, 1.35)
+        if len(arr_b) >= 8 and float(np.std(x_kd)) > 1e-9:
+            slp_pb3, _ = np.polyfit(x_kd, raw_pure_e, 1)
+        else:
+            slp_pb3 = 0.0
+        orth_pb3 = np.clip(raw_pure_e - float(slp_pb3) * (x_kd - mkd_b3), 0.18, 1.35)
+        shift_pb3 = 0.55 - float(orth_pb3.mean())
+        eff_v1253_arr = np.clip(orth_pb3 + shift_pb3, 0.18, 1.35)
         bnd_s3_b0.append(b3_0)
         bnd_s3_bkd.append(b3_kd)
         bnd_s3_blu.append(b3_lu)
@@ -305,11 +326,14 @@ def build_sidecar(
         bnd_s3_slp.append(float(slp_b3))
         bnd_s3_mkd.append(mkd_b3)
         bnd_s3_nmult.append(float(nmult_b3))
+        pure_bnd_s3_slp.append(float(slp_pb3))
+        pure_bnd_s3_shift055.append(float(shift_pb3))
         sp_lu = _spearman_corr_1d(eff_arr.tolist(), x_lu.tolist())
         sp_kd = _spearman_corr_1d(eff_arr.tolist(), x_kd.tolist())
         pooled_effs.extend(eff_arr.tolist())
         pooled_v1251_effs.extend(eff_v1251_arr.tolist())
         pooled_v1252_effs.extend(eff_v1252_arr.tolist())
+        pooled_v1253_effs.extend(eff_v1253_arr.tolist())
         pooled_lndbounds.extend(np.log(x_db).tolist())
         pooled_lnutrs.extend(x_lu.tolist())
         pooled_lnkds.extend(x_kd.tolist())
@@ -379,6 +403,7 @@ def build_sidecar(
     utr_json_cand = next((p for p in _default_ensembl_3utr_candidates() if p.is_file()), None)
     utr_seq_genes: list[str] = []
     utr_seq_txs: list[str] = []
+    utr_seq_full_au: list[float] = []
     utr_seq_offsets: list[int] = [0]
     utr_seq_chunks: list[bytes] = []
     utr_by_gene_tx: dict[str, tuple[str, str]] = {}
@@ -399,12 +424,14 @@ def build_sidecar(
             seq_d = "".join(ch for ch in str(rec_u.get("utr3SequenceDna") or "").upper() if ch in "ACGT")
             if len(seq_d) < 40:
                 continue
+            full_au_frac = round(sum(1 for ch in seq_d if ch in ("A", "T")) / float(len(seq_d)), 6)
             tx_base_u = str(rec_u.get("ensemblTranscriptId") or "")
             keep_l = min(len(seq_d), max(950, min(1950, max_end_for_tx.get(g_k, 800) + 140)))
             seq_slice = seq_d[:keep_l]
             b_sl = seq_slice.encode("ascii")
             utr_seq_genes.append(g_k)
             utr_seq_txs.append(tx_base_u)
+            utr_seq_full_au.append(full_au_frac)
             utr_seq_chunks.append(b_sl)
             utr_seq_offsets.append(utr_seq_offsets[-1] + len(b_sl))
             utr_by_gene_tx[g_k] = (tx_base_u, seq_slice)
@@ -434,15 +461,24 @@ def build_sidecar(
             turner_ddg_ends.append(ue_i)
             turner_ddg_vals.append(round(max(-40.0, min(20.0, float(ddg_v))), 4))
 
+    rip60_au_json = next((p for p in _default_rip60_3utr_au_candidates() if p.is_file()), None)
+    rip60_au_lookup: dict[str, float] = dict(CURATED_HELA_AGO2_RIP_UTR3_AU_FRACTION)
+    if rip60_au_json is not None:
+        raw_rip60 = json.loads(rip60_au_json.read_text(encoding="utf-8"))
+        for g_r, rec_r in raw_rip60.items():
+            if isinstance(rec_r, dict) and rec_r.get("utr3AuFraction") is not None:
+                rip60_au_lookup[str(g_r).strip().upper()] = float(rec_r["utr3AuFraction"])
     rip_genes_sorted = sorted(CURATED_HELA_AGO2_RIP_LOG2_ENRICHMENT)
     rip_vals_sorted = [float(CURATED_HELA_AGO2_RIP_LOG2_ENRICHMENT[g]) for g in rip_genes_sorted]
+    rip_au_sorted = [float(rip60_au_lookup[g]) for g in rip_genes_sorted]
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    for stale_f in out_dir.glob("mirage_biophysical_atlas_v1_25_[01].*"):
+    for stale_f in out_dir.glob("mirage_biophysical_atlas_v1_25_[0123].*"):
         stale_f.unlink(missing_ok=True)
     npz_path = out_dir / SIDECAR_FILENAME
+    raw_npz_tmp = out_dir / f".tmp_{SIDECAR_FILENAME}"
     np.savez_compressed(
-        npz_path,
+        raw_npz_tmp,
         seed7_rna=np.asarray(seeds_sorted, dtype="<U8"),
         seed7_utr_sites_per_mrna=np.asarray(seed_dens, dtype=np.float64),
         seed7_sponge_ka_mult=np.asarray(seed_kmult, dtype=np.float64),
@@ -471,6 +507,26 @@ def build_sidecar(
         site_type_boundary_s3_slp=np.asarray(bnd_s3_slp, dtype=np.float64),
         site_type_boundary_s3_mean_lkd=np.asarray(bnd_s3_mkd, dtype=np.float64),
         site_type_boundary_s3_norm_mult=np.asarray(bnd_s3_nmult, dtype=np.float64),
+        site_type_pure_boundary_s3_names=np.asarray(biv_names, dtype="<U16"),
+        site_type_pure_boundary_s3_b0=np.asarray(bnd_s3_b0, dtype=np.float64),
+        site_type_pure_boundary_s3_bkd=np.asarray(bnd_s3_bkd, dtype=np.float64),
+        site_type_pure_boundary_s3_blu=np.asarray(bnd_s3_blu, dtype=np.float64),
+        site_type_pure_boundary_s3_bdb=np.asarray(bnd_s3_bdb, dtype=np.float64),
+        site_type_pure_boundary_s3_mean_lnlu=np.asarray(bnd_s3_mllu, dtype=np.float64),
+        site_type_pure_boundary_s3_mean_lndb=np.asarray(bnd_s3_mldb, dtype=np.float64),
+        site_type_pure_boundary_s3_slp=np.asarray(pure_bnd_s3_slp, dtype=np.float64),
+        site_type_pure_boundary_s3_mean_lkd=np.asarray(bnd_s3_mkd, dtype=np.float64),
+        site_type_pure_boundary_s3_shift055=np.asarray(pure_bnd_s3_shift055, dtype=np.float64),
+        site_type_closed_loop_apa_s3_names=np.asarray(biv_names, dtype="<U16"),
+        site_type_closed_loop_apa_s3_b0=np.asarray(bnd_s3_b0, dtype=np.float64),
+        site_type_closed_loop_apa_s3_bkd=np.asarray(bnd_s3_bkd, dtype=np.float64),
+        site_type_closed_loop_apa_s3_blu=np.asarray(bnd_s3_blu, dtype=np.float64),
+        site_type_closed_loop_apa_s3_bdb=np.asarray(bnd_s3_bdb, dtype=np.float64),
+        site_type_closed_loop_apa_s3_mean_lnlu=np.asarray(bnd_s3_mllu, dtype=np.float64),
+        site_type_closed_loop_apa_s3_mean_lndb=np.asarray(bnd_s3_mldb, dtype=np.float64),
+        site_type_closed_loop_apa_s3_slp=np.asarray(bnd_s3_slp, dtype=np.float64),
+        site_type_closed_loop_apa_s3_mean_lkd=np.asarray(bnd_s3_mkd, dtype=np.float64),
+        site_type_closed_loop_apa_s3_norm_mult=np.asarray(bnd_s3_nmult, dtype=np.float64),
         gene_symbols=np.asarray(genes_sorted, dtype="<U32"),
         gene_basal_halflife_hours=np.asarray(halflives, dtype=np.float32),
         gene_halflife_sd_hours=np.asarray(hl_sds, dtype=np.float32),
@@ -479,6 +535,7 @@ def build_sidecar(
         gene_utr_length_nt=np.asarray(gene_utr_lens, dtype=np.int32),
         utr_seq_genes=np.asarray(utr_seq_genes, dtype="<U24"),
         utr_seq_transcripts=np.asarray(utr_seq_txs, dtype="<U20"),
+        utr_seq_full_au_fraction=np.asarray(utr_seq_full_au, dtype=np.float32),
         utr_seq_offsets=np.asarray(utr_seq_offsets, dtype=np.int32),
         utr_seq_ascii=utr_ascii_arr,
         turner_ddg_genes=np.asarray(turner_ddg_genes, dtype="<U24"),
@@ -487,12 +544,21 @@ def build_sidecar(
         turner_ddg_kcal_mol=np.asarray(turner_ddg_vals, dtype=np.float32),
         hela_rip_genes=np.asarray(rip_genes_sorted, dtype="<U24"),
         hela_rip_log2_enrichment=np.asarray(rip_vals_sorted, dtype=np.float32),
+        hela_rip_utr_au_fraction=np.asarray(rip_au_sorted, dtype=np.float32),
         tf_regulon_src=np.asarray([k[0] for k, _ in sorted_edges], dtype="<U24"),
         tf_regulon_dst=np.asarray([k[1] for k, _ in sorted_edges], dtype="<U32"),
         tf_regulon_signed_weight=np.asarray([v for _, v in sorted_edges], dtype=np.float32),
         tf_regulon_tier=np.asarray(tf_tiers, dtype="<U40"),
         tf_regulon_pmid=np.asarray(tf_pmids, dtype="<U32"),
     )
+    with zipfile.ZipFile(raw_npz_tmp, "r") as zf_in, zipfile.ZipFile(
+        npz_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+    ) as zf_out:
+        for member_name in sorted(zf_in.namelist()):
+            zi = zipfile.ZipInfo(member_name, date_time=(2026, 1, 1, 0, 0, 0))
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            zf_out.writestr(zi, zf_in.read(member_name))
+    raw_npz_tmp.unlink(missing_ok=True)
 
     db_file_sha_after = _sha256_file(db_resolved)
     if db_file_sha_after != db_file_sha_before:
@@ -524,6 +590,29 @@ def build_sidecar(
                 "meanPredictedLnKd": round(st_mean_lkd[i], 6),
             }
             for i in range(len(st_names))
+        },
+        "siteTypeClosedLoopBoundaryApaS3V1254": {
+            "referenceBoundaryDistanceNt": S3_BOUNDARY_DISTANCE_REFERENCE_NT,
+            "boundaryDistanceDecayExponent": S3_BOUNDARY_DISTANCE_DECAY_EXPONENT,
+            "staticUnresponsiveGlobalLnUtrPenaltyFraction": 0.0,
+            "dynamicTandemApaClosedLoopAndBoundaryCoupled": True,
+            "pooledGuideSiteCount": len(pooled_v1252_effs),
+            "pooledSpearmanEfficacyVsLnKd": round(_spearman_corr_1d(pooled_v1252_effs, pooled_lnkds), 6) if pooled_v1252_effs else 0.0,
+            "pooledSpearmanEfficacyVsLnBoundaryDist": round(_spearman_corr_1d(pooled_v1252_effs, pooled_lndbounds), 6) if pooled_v1252_effs else 0.0,
+            "pooledSpearmanEfficacyVsLnUtr": round(_spearman_corr_1d(pooled_v1252_effs, pooled_lnutrs), 6) if pooled_v1252_effs else 0.0,
+            "pooledMeanEfficacy": round(float(np.mean(pooled_v1252_effs)), 6) if pooled_v1252_effs else 0.55,
+            "perturbationRnaSeqLabelsUsed": 0,
+        },
+        "siteTypePureBoundaryDistanceS3V1253": {
+            "referenceBoundaryDistanceNt": S3_BOUNDARY_DISTANCE_REFERENCE_NT,
+            "boundaryDistanceDecayExponent": S3_BOUNDARY_DISTANCE_DECAY_EXPONENT,
+            "residualGlobalLnUtrPenaltyFraction": 0.0,
+            "pooledGuideSiteCount": len(pooled_v1253_effs),
+            "pooledSpearmanEfficacyVsLnKd": round(_spearman_corr_1d(pooled_v1253_effs, pooled_lnkds), 6) if pooled_v1253_effs else 0.0,
+            "pooledSpearmanEfficacyVsLnBoundaryDist": round(_spearman_corr_1d(pooled_v1253_effs, pooled_lndbounds), 6) if pooled_v1253_effs else 0.0,
+            "pooledSpearmanEfficacyVsLnUtr": round(_spearman_corr_1d(pooled_v1253_effs, pooled_lnutrs), 6) if pooled_v1253_effs else 0.0,
+            "pooledMeanEfficacy": round(float(np.mean(pooled_v1253_effs)), 6) if pooled_v1253_effs else 0.55,
+            "perturbationRnaSeqLabelsUsed": 0,
         },
         "siteTypeBoundaryDistanceS3V1252": {
             "referenceBoundaryDistanceNt": S3_BOUNDARY_DISTANCE_REFERENCE_NT,
@@ -561,6 +650,7 @@ def build_sidecar(
             "canonicalEnsembl3UtrSequenceCount": len(utr_seq_genes),
             "precomputedTurnerMcCaskillSiteCount": len(turner_ddg_vals),
             "helaAgo2RipReferenceGeneCount": len(rip_genes_sorted),
+            "helaAgo2RipSequenceDerivedAuCount": len(rip_au_sorted),
             "curatedSignedTfEdgeCount": len(sorted_edges),
             "curatedDistinctTfCount": len({k[0] for k, _ in sorted_edges}),
         },
@@ -579,6 +669,8 @@ def build_sidecar(
         res_root = REPO_ROOT / "mirage_core" / "_resources"
         pkg_res_dir = res_root / "sidecars"
         pkg_res_dir.mkdir(parents=True, exist_ok=True)
+        for stale_pkg_f in pkg_res_dir.glob("mirage_biophysical_atlas_v1_25_[0123].*"):
+            stale_pkg_f.unlink(missing_ok=True)
         shutil.copy2(npz_path, pkg_res_dir / SIDECAR_FILENAME)
         shutil.copy2(manifest_path, pkg_res_dir / manifest_name)
         for sub_d in ("sidecars", "sql", "data", "public"):

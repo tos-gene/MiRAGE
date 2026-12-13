@@ -1,37 +1,47 @@
-# Reproducible Lock Environment for Official `major-lab/mirbooking` R Cross-Validation (`G-15`)
+# Reproducible Lock Environment for Upstream C `major-lab/mirbooking` CLI Cross-Validation (`D-04`, Weill et al., NAR 2015)
+# Note: Upstream `major-lab/mirbooking` (https://github.com/major-lab/mirbooking) is a C/Meson/GLib/GSL CLI implementation,
+# NOT an R package. Whenever this container or host `mirbooking` binary is unexecuted (`officialExecuted: false`),
+# MiRAGE labels its internal solver strictly as `Internal Mass-Action Baseline (Weill 2015 eq.; upstream C CLI unexecuted)`.
+#
 # Usage:
-#   docker build -f docker/Dockerfile.mirbooking_lock -t mirage-mirbooking-lock:1.25.0 .
-#   docker run --rm -v "$PWD:/work" -w /work mirage-mirbooking-lock:1.25.0 \
-#     Rscript scripts/run_official_mirbooking_r.R \
-#     /path/to/mirbooking_control_mirna.tsv \
-#     /path/to/mirbooking_perturbed_mirna.tsv \
-#     /path/to/mirbooking_targets.tsv \
-#     /path/to/official_r_mirbooking_output.json
+#   docker build -f docker/Dockerfile.mirbooking_lock -t mirage-mirbooking-lock:1.25.4 .
+#   docker run --rm -v "$PWD:/work" -w /work mirage-mirbooking-lock:1.25.4 \
+#     python3 scripts/run_official_mirbooking_cli.py \
+#     --control-mirna /path/to/mirbooking_control_mirna.tsv \
+#     --perturbed-mirna /path/to/mirbooking_perturbed_mirna.tsv \
+#     --targets /path/to/mirbooking_targets.tsv \
+#     --target-fasta /path/to/targets_3utr.fa \
+#     --mirna-fasta /path/to/mirbase_mature.fa \
+#     --out-json /path/to/official_c_mirbooking_output.json
 
-FROM rocker/r-ver:4.3.3
+FROM ubuntu:24.04
 
-LABEL org.opencontainers.image.title="MiRAGE v1.25.0 Official miRBooking R Lock" \
-      org.opencontainers.image.version="1.25.0" \
-      org.opencontainers.image.description="Pinned R 4.3.3 + Bioconductor 3.18 + major-lab/mirbooking environment for 3-table stoichiometric parity verification"
+LABEL org.opencontainers.image.title="MiRAGE v1.25.4 Upstream C major-lab/mirbooking CLI Lock" \
+      org.opencontainers.image.version="1.25.4" \
+      org.opencontainers.image.description="Pinned C/Meson/Ninja/GLib-2.0/GSL build of major-lab/mirbooking (Weill et al., NAR 2015) CLI"
 
-ENV DEBIAN_FRONTEND=noninteractive \
-    R_REMOTES_NO_ERRORS_FROM_WARNINGS=true
+ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential \
       ca-certificates \
-      curl \
       git \
-      libcurl4-openssl-dev \
-      libssl-dev \
-      libxml2-dev \
-      zlib1g-dev \
+      libglib2.0-dev \
+      libgsl-dev \
+      liblapacke-dev \
+      libopenblas-dev \
+      meson \
+      ninja-build \
+      pkg-config \
+      python3 \
     && rm -rf /var/lib/apt/lists/*
 
-# Pin CRAN snapshot & Bioconductor 3.18 + major-lab/mirbooking
-RUN Rscript -e 'options(repos = c(CRAN = "https://packagemanager.posit.co/cran/2024-04-01")); \
-  install.packages(c("jsonlite", "data.table", "remotes", "BiocManager")); \
-  BiocManager::install(version = "3.18", ask = FALSE, update = FALSE); \
-  remotes::install_github("major-lab/mirbooking@master", dependencies = TRUE, upgrade = "never")'
+RUN git clone https://github.com/major-lab/mirbooking.git /opt/mirbooking \
+    && cd /opt/mirbooking \
+    && meson setup build --buildtype=release \
+    && ninja -C build \
+    && ninja -C build install \
+    && ldconfig
 
 WORKDIR /work
-CMD ["Rscript", "--version"]
+CMD ["mirbooking", "--version"]
