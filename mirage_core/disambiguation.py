@@ -204,7 +204,9 @@ def build_three_way_blinded_candidate_triage(
             continue
         cal_tot = _finite_float_or_none(row.get("calibrated_log2_fold_change"))
         raw_tot = _finite_float_or_none(row.get("log2_fold_change"))
-        tf_c = _finite_float_or_none(row.get("calibrated_tf_cascade_log2fc")) or _finite_float_or_none(row.get("tf_cascade_log2fc")) or 0.0
+        tf_c = _finite_float_or_none(row.get("calibrated_tf_cascade_log2fc"))
+        if tf_c is None:
+            tf_c = _finite_float_or_none(row.get("tf_cascade_log2fc")) or 0.0
         full_v = (cal_tot if cal_tot is not None else (raw_tot or 0.0)) - tf_c
         cp = _finite_float_or_none(row.get("calibrated_perturbed_mirna_log2fc"))
         cs = _finite_float_or_none(row.get("calibrated_sibling_family_log2fc"))

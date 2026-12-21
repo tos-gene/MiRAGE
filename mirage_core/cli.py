@@ -509,7 +509,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"Target gene(s) {missing_genes} not found in expressed transcriptome ({len(rows_b)} genes); check gene symbol spelling."
             )
         pred_vals = [
-            float(rows_b[g].get("calibrated_log2_fold_change") or rows_b[g].get("log2_fold_change") or 0.0)
+            float(rows_b[g].get("calibrated_log2_fold_change", rows_b[g].get("log2_fold_change")) or 0.0)
             for g in t_genes
         ]
         pred_mean = sum(pred_vals) / len(pred_vals)
@@ -829,7 +829,7 @@ def main(argv: list[str] | None = None) -> int:
                 extra_options={"pointPredictionOnly": True, "_returnInMemoryRows": True, "_skipDiskCsv": True},
             )
             eff_lines = ["Gene_Symbol\tlog2FC"] + [
-                f"{r['Gene_Symbol']}\t{float(r.get('calibrated_log2_fold_change') or r.get('log2_fold_change') or 0.0):.6f}"
+                f"{r['Gene_Symbol']}\t{float(r.get('calibrated_log2_fold_change', r.get('log2_fold_change')) or 0.0):.6f}"
                 for r in (pert_sim.get("inMemoryDataBRows") or [])[:600]
             ]
             rev_sim = eng.reverse_deconvolve(

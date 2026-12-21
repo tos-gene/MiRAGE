@@ -1274,6 +1274,8 @@ def run_analysis(
         "paper_benchmark_v1_25_2_lineage_stoich",
         "paper_benchmark_v1_25_3",
         "paper_benchmark_v1_25_3_lineage_stoich",
+        "paper_benchmark_v1_25_5",
+        "paper_benchmark_v1_25_5_lineage_stoich",
         "paper_benchmark_v1_25_4",
         "paper_benchmark_v1_25_4_lineage_stoich",
         "paper_benchmark_v2_0",
@@ -1282,12 +1284,12 @@ def run_analysis(
     } and _matches_preset(raw_preset):
         resolved_preset_id = raw_preset
         resolved_preset_label = _ec.ANALYSIS_PRESET_PROFILES[raw_preset]["label"]
-    elif _matches_preset("paper_benchmark_v1_25_4"):
-        resolved_preset_id = "paper_benchmark_v1_25_4"
-        resolved_preset_label = _ec.ANALYSIS_PRESET_PROFILES["paper_benchmark_v1_25_4"]["label"]
-    elif _matches_preset("paper_benchmark_v1_25_4_lineage_stoich"):
-        resolved_preset_id = "paper_benchmark_v1_25_4_lineage_stoich"
-        resolved_preset_label = _ec.ANALYSIS_PRESET_PROFILES["paper_benchmark_v1_25_4_lineage_stoich"]["label"]
+    elif _matches_preset("paper_benchmark_v1_25_5"):
+        resolved_preset_id = "paper_benchmark_v1_25_5"
+        resolved_preset_label = _ec.ANALYSIS_PRESET_PROFILES["paper_benchmark_v1_25_5"]["label"]
+    elif _matches_preset("paper_benchmark_v1_25_5_lineage_stoich"):
+        resolved_preset_id = "paper_benchmark_v1_25_5_lineage_stoich"
+        resolved_preset_label = _ec.ANALYSIS_PRESET_PROFILES["paper_benchmark_v1_25_5_lineage_stoich"]["label"]
     elif _matches_preset("paper_benchmark_v1_25_3"):
         resolved_preset_id = "paper_benchmark_v1_25_3"
         resolved_preset_label = _ec.ANALYSIS_PRESET_PROFILES["paper_benchmark_v1_25_3"]["label"]

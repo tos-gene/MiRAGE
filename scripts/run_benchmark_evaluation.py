@@ -462,7 +462,7 @@ def parse_mirbooking_native_pair(
     acc_map = accession_to_gene or {}
 
     def _resolve_gene(raw_acc: str, row: dict[str, str], gene_col: str | None) -> str:
-        if gene_col and row.get(gene_col):
+        if gene_col and str(row.get(gene_col) or "").strip().upper() not in ("", "N/A", "NA", "."):
             gs_direct = normalize_gene_symbol(str(row[gene_col]))
             if gs_direct:
                 return gs_direct
@@ -5846,12 +5846,17 @@ def score_official_mirbooking_identical_inputs(
                 for m_i, g_acc in enumerate(all_guides):
                     fh_m.write(f"{g_acc}\t{mt_vec[m_i]:.17g}\n")
         with (out_dir / "mirbooking_targets.tsv").open("w", encoding="utf-8") as fh_t:
-            fh_t.write("target_accession\ttarget_quantity\tmirna_accession\tscore\tgene_name\n")
-            for s_i, (gs_s, _tx_b, us_s, ue_s, s_t) in enumerate(mre_meta_list):
-                acc_lbl = f"{_tx_b}:{us_s}-{ue_s}"
-                for m_i, ka_v in edges_by_mre[s_i]:
-                    km_pM = 1.0 / max(1e-15, ka_v)
-                    fh_t.write(f"{acc_lbl}\t{s_t:.17g}\t{all_guides[m_i]}\t{km_pM:.6f}\t{gs_s}\n")
+            # The upstream CLI accepts one pM amount per transcript, not
+            # one amount per target-site/guide edge. Include zero-site genes.
+            fh_t.write("target_accession\ttarget_quantity\tgene_name\n")
+            for gene in sorted(baseline_tpm):
+                if baseline_tpm[gene] <= 0:
+                    continue
+                transcripts = sites_by_transcript.get(gene)
+                for tx in sorted(transcripts or [gene]):
+                    share = transcript_fractions[gene, tx] if transcripts else 1.0
+                    amount = total_mrna_pM * float(baseline_tpm[gene]) / tot_tpm * share
+                    fh_t.write(f"{tx}\t{amount:.17g}\t{gene}\n")
         if write_native_pair_tsvs:
             ctrl_p = out_dir / f"{cohort_tag}.control.tsv"
             pert_p = out_dir / f"{cohort_tag}.perturbed.tsv"
@@ -7554,7 +7559,7 @@ def evaluate_external_mock_validation_manifest(
                         ext_ablation_scores[cm_n] = {k_m: ev_cm.get(k_m) for k_m in keep_ext_keys}
                     if bool(ab_out["recordCanonicalOccupancy"]):
                         ev_v124_cal = (
-                            m_scores_e.get("continuous_langmuir_v1_25_4")
+                            m_scores_e.get("continuous_langmuir_v1_25_5")
                             or m_scores_e.get("continuous_langmuir_v1_25_3")
                             or m_scores_e.get("continuous_langmuir_v1_25_2")
                             or m_scores_e.get("continuous_langmuir_v1_25_1")
@@ -7572,7 +7577,7 @@ def evaluate_external_mock_validation_manifest(
                         m_scores_e.setdefault("continuous_langmuir_v1_25_1_raw", ev_v124_raw)
                         m_scores_e.setdefault("continuous_langmuir_v1_25_2_raw", ev_v124_raw)
                         m_scores_e.setdefault("continuous_langmuir_v1_25_3_raw", ev_v124_raw)
-                        m_scores_e["continuous_langmuir_v1_25_4_raw"] = ev_v124_raw
+                        m_scores_e["continuous_langmuir_v1_25_5_raw"] = ev_v124_raw
                         for sens_d in (paper_preset_v1235_sensitivity, paper_preset_v1240_sensitivity):
                             sens_d["effectiveModelConfigHash"] = ab_out.get("effectiveModelConfigHash")
                             sens_d["nestedCvCalibratedMetrics"] = {k_m: ev_v124_cal.get(k_m) for k_m in keep_ext_keys}
@@ -7702,7 +7707,7 @@ def evaluate_external_mock_validation_manifest(
                     ext_ablation_scores[cm_n] = {k_m: ev_cm.get(k_m) for k_m in keep_ext_keys}
                 if bool(spec_e.get("recordCanonicalOccupancy")):
                     ev_v124_cal = (
-                        m_scores_e.get("continuous_langmuir_v1_25_4")
+                        m_scores_e.get("continuous_langmuir_v1_25_5")
                         or m_scores_e.get("continuous_langmuir_v1_25_3")
                         or m_scores_e.get("continuous_langmuir_v1_25_2")
                         or m_scores_e.get("continuous_langmuir_v1_25_1")
@@ -7720,7 +7725,7 @@ def evaluate_external_mock_validation_manifest(
                     m_scores_e.setdefault("continuous_langmuir_v1_25_1_raw", ev_v124_raw)
                     m_scores_e.setdefault("continuous_langmuir_v1_25_2_raw", ev_v124_raw)
                     m_scores_e.setdefault("continuous_langmuir_v1_25_3_raw", ev_v124_raw)
-                    m_scores_e["continuous_langmuir_v1_25_4_raw"] = ev_v124_raw
+                    m_scores_e["continuous_langmuir_v1_25_5_raw"] = ev_v124_raw
                     for sens_d in (paper_preset_v1235_sensitivity, paper_preset_v1240_sensitivity):
                         sens_d["effectiveModelConfigHash"] = st_ab_e.get("effectiveModelConfigHash")
                         sens_d["nestedCvCalibratedMetrics"] = {k_m: ev_v124_cal.get(k_m) for k_m in keep_ext_keys}
@@ -7927,6 +7932,7 @@ def evaluate_external_mock_validation_manifest(
                 "batchAggregationMode": batch_mode_e,
                 "upstreamTrainingOverlapAudit": upstream_overlap_audit,
                 "exportedIdenticalMirbookingInputs": exported_mb_inputs,
+                **({"_pairedObservedLog2FC": obs_e} if manifest_obj.get("_retainPairedObservations") else {}),
                 "paperPresetSensitivityV1_23_5": paper_preset_v1235_sensitivity,
                 "paperPresetSensitivityV1_24_0": paper_preset_v1240_sensitivity,
                 "paperPresetSensitivityV1_24_1": paper_preset_v1240_sensitivity,
@@ -9507,11 +9513,13 @@ def evaluate_perturbation_metrics_v14(
         rec_1_5x_up = None
         zero_cand_up = None
 
+    roc_down_all = compute_tie_aware_roc_auc(neg_pred_list, y_dn_list)
     return {
         "sp_all": _spearman_np(y_pred, y_obs),
         "sp_direct": _spearman_np([y_pred[i] for i in d_idx], [y_obs[i] for i in d_idx]) if len(d_idx) >= 3 else None,
         "sp_coexp_overlap": _spearman_np([y_pred[i] for i in ov_idx], [y_obs[i] for i in ov_idx]) if len(ov_idx) >= 3 else None,
-        "roc_down": compute_tie_aware_roc_auc(neg_pred_list, y_dn_list),
+        "roc_down": roc_down_all,
+        "roc_down_all": roc_down_all,
         "ap_down_all": compute_standard_average_precision(neg_pred_list, y_dn_list),
         "pos_rate_down_all": sum(y_dn_list) / len(y_dn_list) if y_dn_list else None,
         "roc_up_all": compute_tie_aware_roc_auc(pos_pred_list, y_up_list),

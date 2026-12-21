@@ -116,10 +116,10 @@ class TestMirageV1235Comprehensive(unittest.TestCase):
     """End-to-end verification of all MiRAGE v1.23.5 scientific & engineering upgrades."""
 
     def test_version_and_schema_bump_v1_23_5(self) -> None:
-        self.assertEqual(MODEL_VERSION, "1.25.4")
+        self.assertEqual(MODEL_VERSION, "1.25.5")
         self.assertEqual(CODE_PROVENANCE_VERSION, f"MiRAGE-{MODEL_VERSION}")
         self.assertEqual(ANALYSIS_STATE_SCHEMA_VERSION, 31)
-        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_4")
+        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_5")
 
     def test_ext01_prospective_trial_alias_provenance_and_template_rejection(self) -> None:
         # 1. Empty/unmeasured template bundle MUST NOT fabricate -0.35, 10 nM, or fixed timestamps

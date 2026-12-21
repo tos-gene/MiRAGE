@@ -275,6 +275,8 @@ from mirage_core.presets import (
     V1_25_2_LINEAGE_STOICH_PRESET,
     V1_25_3_CANONICAL_PRESET,
     V1_25_3_LINEAGE_STOICH_PRESET,
+    V1_25_5_CANONICAL_PRESET,
+    V1_25_5_LINEAGE_STOICH_PRESET,
     V1_25_4_CANONICAL_PRESET,
     V1_25_4_LINEAGE_STOICH_PRESET,
 )
@@ -425,7 +427,9 @@ VALID_AGO2_IP_REPLICATE_AGGREGATION_MODES: frozenset[str] = frozenset(
 )
 DEFAULT_AGO2_IP_REPLICATE_AGGREGATION_MODE = "biological_replicates"
 ANALYSIS_PRESET_PROFILES: dict[str, dict[str, Any]] = {
-    "paper_benchmark": dict(V1_25_4_CANONICAL_PRESET),
+    "paper_benchmark": dict(V1_25_5_CANONICAL_PRESET),
+    "paper_benchmark_v1_25_5": dict(V1_25_5_CANONICAL_PRESET),
+    "paper_benchmark_v1_25_5_lineage_stoich": dict(V1_25_5_LINEAGE_STOICH_PRESET),
     "paper_benchmark_v1_25_4": dict(V1_25_4_CANONICAL_PRESET),
     "paper_benchmark_v1_25_4_lineage_stoich": dict(V1_25_4_LINEAGE_STOICH_PRESET),
     "paper_benchmark_v1_25_3": dict(V1_25_3_CANONICAL_PRESET),

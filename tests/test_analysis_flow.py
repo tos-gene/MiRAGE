@@ -127,7 +127,7 @@ class BrandingTests(unittest.TestCase):
         self.assertIn('id="versionPill"', html)
         self.assertIn(f"v{MODEL_VERSION}", html)
         self.assertNotIn("v2.0.0", html)
-        self.assertIn('value="paper_benchmark_v1_25_4"', html)
+        self.assertIn('value="paper_benchmark_v1_25_5"', html)
         self.assertIn('value="paper_benchmark_v1_25_3"', html)
         self.assertIn('value="paper_benchmark_v1_25_2"', html)
         self.assertIn('value="paper_benchmark_v1_25_1"', html)
@@ -16264,8 +16264,8 @@ class TestRound24Loop2MediationDoseGuiBenchmark(unittest.TestCase):
     """Round 24 Loop 2 (provisional MiRAGE v1.22.0 -> v1.22.1, schema 23) regression suite covering virtual 5' isomiRs, FWL deconvolution, mediation, dose calibration, GUI & benchmark parity."""
 
     def test_r24_l2_01_v1_22_1_schema_and_virtual_5p_isomir_5nt_linear_bias(self) -> None:
-        self.assertEqual(analysis_mod.MODEL_VERSION, "1.25.4")
-        self.assertEqual(analysis_mod.CODE_PROVENANCE_VERSION, "MiRAGE-1.25.4")
+        self.assertEqual(analysis_mod.MODEL_VERSION, "1.25.5")
+        self.assertEqual(analysis_mod.CODE_PROVENANCE_VERSION, "MiRAGE-1.25.5")
         self.assertEqual(analysis_mod.ANALYSIS_STATE_SCHEMA_VERSION, 31)
         real_db = Path(__file__).resolve().parents[1] / "data" / "reference.sqlite"
         if not real_db.is_file():

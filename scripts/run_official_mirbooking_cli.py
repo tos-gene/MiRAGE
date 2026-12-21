@@ -10,6 +10,8 @@ so unexecuted runs are NEVER mislabeled as official `miRBooking` scores.
 from __future__ import annotations
 
 import argparse
+import csv
+import math
 import hashlib
 import json
 import os
@@ -25,6 +27,26 @@ def _sha256_file(path: Path) -> str:
         for blk in iter(lambda: fh.read(1024 * 1024), b""):
             h.update(blk)
     return h.hexdigest()
+
+
+def _quantity_rows(path: Path, fasta: Path, kind: str) -> dict[str, float]:
+    """Require one finite pM amount per indexed FASTA accession."""
+    with fasta.open(encoding="utf-8") as fa:
+        ids = [line[1:].strip().split()[0] for line in fa if line.startswith(">")]
+    index = set(ids)
+    if len(ids) != len(index):
+        raise ValueError(f"Duplicate {kind} FASTA identifier")
+    result: dict[str, float] = {}
+    with path.open(encoding="utf-8") as stream:
+        for row in csv.DictReader(stream, delimiter="\t"):
+            key = row[f"{kind}_accession"]
+            amount = float(row[f"{kind}_quantity"])
+            if key not in index or key in result or not math.isfinite(amount) or amount < 0:
+                raise ValueError(f"Invalid, repeated or unmapped {kind} accession: {key}")
+            result[key] = amount
+    if not result:
+        raise ValueError(f"No {kind} concentrations")
+    return result
 
 
 def run_upstream_c_mirbooking(
@@ -72,17 +94,23 @@ def run_upstream_c_mirbooking(
 
     ctrl_out = out_dir / "official_c_mb.control.tsv"
     pert_out = out_dir / "official_c_mb.perturbed.tsv"
+    # v2.3+ can resolve the installed seed score table automatically.
+    seed_table = os.environ.get("MIRBOOKING_SEED_SCORES")
+    targets = _quantity_rows(targets_tsv, eff_target_fa, "target")
     for mir_in, dst_out in ((control_mirna_tsv, ctrl_out), (perturbed_mirna_tsv, pert_out)):
-        cmd = [
-            exe,
-            "--targets", str(eff_target_fa),
-            "--mirnas", str(eff_mirna_fa),
-            "--target-quantities", str(targets_tsv),
-            "--mirna-quantities", str(mir_in),
-            "--output", str(dst_out),
-        ]
+        guides = _quantity_rows(mir_in, eff_mirna_fa, "mirna")
+        if targets.keys() & guides.keys():
+            raise ValueError("Overlapping target and guide accessions")
+        combined = dst_out.with_suffix(".quantities.tsv")
+        with combined.open("w", encoding="utf-8") as stream:
+            for key, value in (targets | guides).items():
+                stream.write(f"{key}\t{value:.17g}\n")
+        cmd = [exe, "--targets", str(eff_target_fa), "--mirnas", str(eff_mirna_fa),
+               "--input", str(combined), "--output-format", "tsv", "--output", str(dst_out)]
+        if seed_table:
+            cmd.extend(["--seed-scores", seed_table])
         proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        if proc.returncode != 0 or not dst_out.is_file():
+        if proc.returncode != 0 or not dst_out.is_file() or not dst_out.stat().st_size:
             meta = {
                 "officialExecuted": False,
                 "upstreamRepository": "https://github.com/major-lab/mirbooking",
@@ -100,6 +128,9 @@ def run_upstream_c_mirbooking(
         "upstreamImplementationLanguage": "C_Meson_GLib_CLI",
         "status": "executed_official_c_mirbooking_cli",
         "mirbookingCliVersion": cli_version,
+        "targetFastaSha256": _sha256_file(eff_target_fa),
+        "mirnaFastaSha256": _sha256_file(eff_mirna_fa),
+        "seedScoresSha256": _sha256_file(Path(seed_table)) if seed_table else None,
         "controlOutputTsvSha256": _sha256_file(ctrl_out),
         "perturbedOutputTsvSha256": _sha256_file(pert_out),
     }

@@ -1,6 +1,6 @@
-# MiRAGE `v1.25.4` Online Methods & Mathematical Specification
+# MiRAGE `v1.25.5` Online Methods & Mathematical Specification
 
-MiRAGE (**MicroRNA and RNA matching Algorithm for Global transcriptome evaluator**, `v1.25.4`, state schema `31`, canonical preset `paper_benchmark_v1_25_4`) models post-transcriptional miRNA regulation as a **closed-system intracellular chemical-potential equilibrium** coupled to **1D statistical-mechanical site cooperativity**, **potential-outcomes counterfactual attribution**, **full-rank Frisch–Waugh–Lovell reverse inference**, and **prospective wet-lab experimental design** (see [`DESIGN_DECISIONS_v1_25_4.md`](DESIGN_DECISIONS_v1_25_4.md)).
+MiRAGE (**MicroRNA and RNA matching Algorithm for Global transcriptome evaluator**, `v1.25.5`, state schema `31`, canonical preset `paper_benchmark_v1_25_5`) models post-transcriptional miRNA regulation as a **closed-system intracellular chemical-potential equilibrium** coupled to **1D statistical-mechanical site cooperativity**, **potential-outcomes counterfactual attribution**, **full-rank Frisch–Waugh–Lovell reverse inference**, and **prospective wet-lab experimental design** (see [`DESIGN_DECISIONS_v1_25_4.md`](DESIGN_DECISIONS_v1_25_4.md)).
 
 ---
 
@@ -19,7 +19,7 @@ To keep `data/reference.sqlite` (`120,676` family-level conserved physical MREs 
 
 - **`S1` (Conservation-Deficit 3'UTR Seed Sponge)**: Row-stochastic human 3'UTR dinucleotide Markov transition probabilities ($\sum_j P_{ij} = 1$, stationary $\pi P = \pi$) estimate expected cytoplasmic non-conserved 7mer seed demand across `2,064` seeds per guide, subtracting already-enumerated conserved TargetScan 3'UTR sites so conserved MREs are never double-counted. True longest spliced coding 3'UTR lengths $L_{\mathrm{UTR},g}$ (`18,984` human coding genes from `hg38_refFlat.txt.gz`, clamped reference mean $L_{\mathrm{ref}} = 2507.4\text{ nt}$) normalize per-sample sponge capacity around $L_{\mathrm{ref}}$.
 - **`S2` (Cytoplasmic Molarity & Empirical-Bayes Cell-Line Stoichiometry `L9`)**: Converts dimensionless free-guide fractions into cytoplasmic free-AGO2 concentrations ($\mathrm{pM}$) and, under `stoichiometryMode = "lineage_and_ago_mrna_calibrated"`, shrinks cell-line/tissue `AGO2:mRNA` stoichiometry priors (`HeLa`, `HEK293T`, `HepG2`, `K562`, HPA tissues) smoothly with sample mRNA `AGO1..4` and `TNRC6A` abundance via Empirical Bayes.
-- **`S3` (Unsupervised $\ln K_D$-Orthogonal Tandem-APA Closed-Loop & Boundary-Distance Post-Binding Efficacy)**: Raw TargetScan `context_score` embeds biochemical seed affinity ($\ln K_D$, already governing Stage-1 physical occupancy $\theta$) alongside physical stop-codon / poly(A)-tail recruitment distance $d_{\mathrm{bound}}(s) = \min\!\left(u_{\mathrm{start}},\, \max(1, L_{\mathrm{UTR},g} - u_{\mathrm{end}})\right)$ and global closed-loop 3'UTR length $L_{\mathrm{UTR},g}$ (Grimson et al., 2007; Agarwal et al., 2015; McGeary et al., 2019). Canonical `v1.25.4` (`s3_mode = "closed_loop_boundary_apa_decay"`) fits the unsupervised 1D $\ln K_D$-orthogonal static decomposition within each canonical site type (`0` perturbation RNA-seq labels) and evaluates both PABPC1–eIF4G closed-loop effective length $\overline{\ln L}_{\mathrm{APA}}$ and dynamic boundary proximity $\overline{\ln d}_{\mathrm{APA}}$ across retaining Tandem-APA isoforms $(L_{\mathrm{UTR},p}, w_p)$ ($\lvert\rho(e^{\mathrm{orth}}, \ln K_D)\rvert = 0.00423 < 0.005$, $\rho(e^{\mathrm{orth}}, \ln d_{\mathrm{bound}}) = -0.4303$, $\rho(e^{\mathrm{orth}}, \ln L_{\mathrm{UTR}}) = -0.3089$, mean `== 0.550000`). Immutable historical modes (`paper_benchmark_v1_25_3`, `v1_25_2`, `v1_25_1`, `v1_25_0`, `v1_24_1`, `v1_24_0`, `v1_23_5`, `v1_23_4`, `v1_23`) remain separately preserved with strictly distinct configuration hashes (`10/10` distinct hashes, `0` preset aliasing).
+- **`S3` (Unsupervised $\ln K_D$-Orthogonal Tandem-APA Closed-Loop & Boundary-Distance Post-Binding Efficacy)**: Raw TargetScan `context_score` embeds biochemical seed affinity ($\ln K_D$, already governing Stage-1 physical occupancy $\theta$) alongside physical stop-codon / poly(A)-tail recruitment distance $d_{\mathrm{bound}}(s) = \min\!\left(u_{\mathrm{start}},\, \max(1, L_{\mathrm{UTR},g} - u_{\mathrm{end}})\right)$ and global closed-loop 3'UTR length $L_{\mathrm{UTR},g}$ (Grimson et al., 2007; Agarwal et al., 2015; McGeary et al., 2019). Canonical `v1.25.5` (`s3_mode = "closed_loop_boundary_apa_decay"`) fits the unsupervised 1D $\ln K_D$-orthogonal static decomposition within each canonical site type (`0` perturbation RNA-seq labels) and evaluates both PABPC1–eIF4G closed-loop effective length $\overline{\ln L}_{\mathrm{APA}}$ and dynamic boundary proximity $\overline{\ln d}_{\mathrm{APA}}$ across retaining Tandem-APA isoforms $(L_{\mathrm{UTR},p}, w_p)$ ($\lvert\rho(e^{\mathrm{orth}}, \ln K_D)\rvert = 0.00423 < 0.005$, $\rho(e^{\mathrm{orth}}, \ln d_{\mathrm{bound}}) = -0.4303$, $\rho(e^{\mathrm{orth}}, \ln L_{\mathrm{UTR}}) = -0.3089$, mean `== 0.550000`). Immutable historical modes (`paper_benchmark_v1_25_3`, `v1_25_2`, `v1_25_1`, `v1_25_0`, `v1_24_1`, `v1_24_0`, `v1_23_5`, `v1_23_4`, `v1_23`) remain separately preserved with strictly distinct configuration hashes (`10/10` distinct hashes, `0` preset aliasing).
 - **`S4` (`166` Literature SLAM-seq Genes / `21,106`-Gene Provenance-Tiered Basal mRNA Half-Lives)**: Curated Herzog 2017 / Agarwal & Kelley 2022 human basal half-lives $\tau_{1/2,g}$ (`166` Tier-0 literature genes, `1,564` Tier-1 functional-class priors, `19,376` Tier-2 median fallbacks; zero MRE double-counting) for pre-steady-state turnover relaxation (`assayDurationHours`).
 - **`S5` (`261`-TF / `1,688`-Edge Signed Direct Human Regulons & Seed-Verified Ensembl GRCh38 3'UTRs)**: Curated direct `CollecTRI` / `DoRothEA-A` / `TRRUST v2` signed edges (`excludeLineageSpecificTfEdges = True` by default on pan-tissue runs, cached with unmasked sparse `.npz` co-expression correlations), `79` canonical human Ensembl GRCh38 3'UTR sequences (`79/79` seed-verified), `967` precomputed `310.15 K` Turner (2004) / McCaskill local MRE opening energies $\Delta\Delta G_{\mathrm{open}}$, and `60` HeLa AGO2-RIP reference enrichment genes with `60/60` sequence-derived Ensembl GRCh38 full-length 3'UTR AU fractions (`0` constant `0.55` imputations).
 
@@ -36,7 +36,7 @@ Given raw guide counts $R_m$, MiRAGE transforms guide supply according to measur
 Loaded cellular AGO2 capacity scales dynamically with apo-AGO2 proteasomal turnover ratio $\tau = 2.5$ (Smibert et al., 2013; Elkayam et al., 2017) when total guide supply expands or contracts.
 
 ### 2.2 Strictly Convex Grand Potential & Exact 1D Boltzmann Transfer Matrix
-Let $u_c = \ln F_c^{\mathrm{free}}$ denote the log free concentration of guide equivalence class $c$, and let each steric/cooperative 3'UTR component on gene $g$ be decomposed into disjoint isoform subpopulations $(w_M, M)$. Coupled guide mass conservation minimizes the strictly convex grand-canonical potential:
+Let $u_c = \ln F_c^{\mathrm{free}}$ denote the log free concentration of guide equivalence class $c$, and let each steric/cooperative 3'UTR component on gene $g$ be decomposed into disjoint isoform subpopulations $(w_M, M)$. For fixed transcript quantities and positive guide totals, the inner equilibrium minimizes the strictly convex grand-canonical potential:
 
 $$\Phi(\mathbf{u}) = \sum_c \left(e^{u_c} - F_c^{\mathrm{tot}} u_c + \sum_{s \in \mathcal{U}_c} m_s \ln(1 + K_s e^{u_c})\right) + \sum_{g, M} m_g w_M \ln Z_{g,M}(\mathbf{u})$$
 
@@ -44,18 +44,21 @@ where $\mathcal{U}_c$ includes isolated canonical sites, `0.35x K_a` 80S ribosom
 
 Site marginals $\theta_r = \partial \ln Z / \partial \ln z_r$, the globally symmetric positive-definite Hessian $H_{ab}(\mathbf{u}) = \partial^2 \Phi / \partial u_a \partial u_b \succ 0$, and exact adjacent empty-interior pair co-occupancies:
 
-$$P_{\mathrm{adj}}(a, b) = \frac{\omega(g_{ab})\, z_a z_b}{Z_{g,M}} \le \min(\theta_a, \theta_b)$$
+$$P_{\mathrm{adj}}(a,b)=\frac{L_a z_a\,\omega(g_{ab})\,z_b R_b}{Z_{g,M}}\leq \min(\theta_a,\theta_b).$$
 
-derive from the identical partition function $Z_{g,M}$ and converge quadratically to mass-balance residual $\le 10^{-13}$ via Cholesky–Newton with Armijo backtracking.
+Here $L_a$ and $R_b$ sum the allowed configurations outside the pair conditioned on occupation of the corresponding end site, including the interaction with the nearest occupied neighbor. Both equal one in a two-site system. Omitting either factor in a longer chain drops configurations. The Hessian result applies to the fixed-transcript inner solve. An outer iteration that changes transcript totals requires its own convergence check.
 
 Under optional sensitivity probe `L8` (`localAccessibilityMode = "ribosome_and_structure_shielded"`), statistical weights $z_r$ are modulated by a **strictly zero-free-parameter** physical accessibility multiplier combining the `1–21 nt` 80S termination-codon footprint shadow (Grimson et al., 2007; flat `1.0` beyond `21 nt`, with zero heuristic central-UTR parabola) with the exact `310.15 K` Turner (2004) / McCaskill partition-function stem-opening Boltzmann factor $1 / (1 + \exp(\Delta\Delta G_{\mathrm{open}} / RT))$ ($RT = 0.6163\text{ kcal mol}^{-1}$) computed over $\pm 40\text{ nt}$ flanking UTR windows (`967` sites precomputed in the sidecar, live O($L^3$) McCaskill dynamic programming on user-supplied UTR FASTAs).
 
 ### 2.3 Coupled Steady-State Survival, Synthesis-Ceiling Calibration, & 3-Quantity Derepression Contract
 In the baseline state (**Data A**), multiplicative preparation factor $R_g = T_g^{(0)} / T_g^{\mathrm{match}(A)}$ anchors post-equilibrium expression to observed baseline TPM $T_g^{(0)}$ while recording physical baseline survival $S_g^{(A)} \in (0, 1]$ and post-transcriptional repression headroom $H_g^{(A)} = -\log_2 S_g^{(A)} \ge 0$. Under coupled steady-state kinetics (`coupled_steady_state_kinetic`), perturbed transcript concentration updates self-consistently as $m_g^{(B)} = m_g^{(0)} S_g(\boldsymbol{\theta}^{(B)})$, yielding raw regulatory shift $\Delta\log_2 S_g = \log_2(S_g^{(B)} / S_g^{(A)})$.
 
-Channel-continuous rate-space kinetic amplitude calibration (`calibrate_perturbation_log2fc`, `calibration_mode = "rate_space_kinetic_calibrated"`) projects direct (`perturbed_mirna_log2fc`, gain $g_{\mathrm{dir}} = 1.84$) with smooth cellular TNRC6/CCR4-NOT deadenylation saturation and endogenous displacement (`endogenous_displacement_log2fc`, gain $g_{\mathrm{ind}} = 2.25$) while enforcing the physical rate-space mRNA synthesis conservation ceiling $H_g^{(A,\mathrm{kin})} = \log_2\!\left(1 + g_{\mathrm{ind}}(2^{H_g^{(A,\mathrm{raw})}} - 1)\right)$ (post-transcriptional RISC eviction cannot create mRNA faster than unrepressed basal transcription).
+The default calibration is empirical. Let $x$ denote the raw net post-transcriptional log change, $d$ its perturbed-guide component and $i$ its endogenous displacement component. The multiplier for a nonzero pair is
 
-Because physiological AGO2 eviction typically yields $+0.20\text{ to }+0.45\text{ log}_2\mathrm{FC}$ (`1.15x–1.37x`) rather than `>=1.5x` transcriptional bursts, MiRAGE enforces a **3-Quantity Derepression Contract**:
+$$g=\frac{1.84\,|d|+g_i|i|}{|d|+|i|},\qquad y_{\rm pre}=g x.$$
+
+The default $g_i$ is 2.25 at the reference stoichiometry. When both components are absent, the target class determines the fallback gain. The common multiplier preserves the net sign as opposing components cancel. A soft cap limits strong negative effects, and a rate-derived ceiling limits positive effects to $\log_2[1+g_i(2^{H_{\rm raw}}-1)]$ with $H_{\rm raw}=-\log_2 S_A$ in the model's numerical range. TF effects are added after this transformation. Calibration does not measure a cellular rate constant.
+
 1. **Physical AGO2-Eviction Amplitude (`calibrated_ago2_eviction_log2fc`)**: Primary sort key for non-target (`MRE_pert = 0`) upward hijack triage, equal to calibrated endogenous displacement $\hat{C}_g + \hat{O}_g + \hat{N}_g^{\mathrm{evict}}$ excluding direct repression and secondary TF cascades.
 2. **Regularized Brake-Release Gauge (`fractional_derepression_eta`, $\eta_g^{\mathrm{hijack}} \in [0, 1]$)**: Fraction of basal endogenous repression headroom released by AGO2 eviction with smooth knee $\kappa = 0.15\text{ log}_2\mathrm{FC}$, displayed in the Web UI strictly as a mechanistic gauge when $H_g^{(A)} \ge 0.25\text{ log}_2\mathrm{FC}$.
 3. **Standardized Hijack Specificity (`competition_hijack_z_score`, $Z_{\mathrm{hijack}}$)**: Within-perturbation Z-score across expressed non-target genes, accompanied by an explicit Tug-of-War cancellation flag (`antagonistic_direct_vs_eviction_cancellation`) whenever direct repression ($\hat{D}_g \le -0.08$) and endogenous AGO2 eviction ($E_g \ge +0.10$) oppose each other on the same transcript.
@@ -64,8 +67,8 @@ Because physiological AGO2 eviction typically yields $+0.20\text{ to }+0.45\text
 
 ## 3. Five-Channel Counterfactual Attribution, Certified Isoform/APA Bounds, & $2^3=8$ Shapley Rewiring
 
-### 3.1 Euler-Additive 5-Channel Potential-Outcomes Attribution
-Holding baseline site occupancies fixed except for one causal subset at a time (`evaluate_gene_counterfactual_channels`) and applying Euler-homogeneous calibrated projection (`decompose_calibrated_channels`) decomposes every gene's calibrated fold change with machine-exact zero residual:
+### 3.1 Additive decomposition of calibrated effects
+Apply a common scale equal to the capped post-transcriptional change divided by $x$, using $g$ for exact cancellation. Preserve the TF channel and assign any closure remainder to the nonlinear term before export rounding. The additive identity is a consistency check for a model-based decomposition. It does not establish experimental causality.
 
 $$\hat{y}_g = \hat{\Delta}_{g,\mathrm{perturbed}} + \hat{\Delta}_{g,\mathrm{sibling}} + \hat{\Delta}_{g,\mathrm{other}} + \hat{\Delta}_{g,\mathrm{nonlinear}} + \hat{\Delta}_{g,\mathrm{TF}}$$
 
@@ -82,6 +85,14 @@ To explain why an identical miRNA perturbation produces different—or sign-inve
 $$\hat{y}_g(B) - \hat{y}_g(A) = \phi_g^{(M)} + \phi_g^{(T)} + \phi_g^{(R)}$$
 
 ---
+
+### 3.4 Numerical and statistical checks in v1.25.5
+
+The finite-state regression uses 360 synthetic configurations of two to eight sites, spanning three steric settings. It enumerates occupancy masks and compares log partition functions, occupancies, covariances and adjacent co-occupancies with the transfer matrix. The test shares the configured pair interaction law. This verifies summation and marginalization under that law, while its biological calibration remains an empirical question.
+
+For the 28 acute development contrasts, define $S_j$ as the union of treated and comparator accessions for contrast $j$. The calibration refit for held-out $j$ uses only $k$ with $S_j \cap S_k=\varnothing$. Identical training sets reuse a fit within the same replay. These folds remain dependent and the globally selected modeling choices still reflect development on this series.
+
+For the residual check, $z_b$ denotes the mean of $n_b$ within-batch replicate correlations, $N=\sum_b n_b$ and $T=\sum_b n_b z_b/N$. The sign distribution flips whole contributions $n_b z_b/N$. The delete-one estimates $(NT-n_b z_b)/(N-n_b)$ estimate the variability of the same statistic. This is conditional on fixed predictions and assumes batch sign symmetry. The eight-block result is exploratory.
 
 ## 4. Full-Rank FWL Multi-Family Reverse Inference & SVD Contrast Disambiguation (`D6`)
 

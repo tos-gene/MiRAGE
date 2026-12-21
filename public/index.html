@@ -6,7 +6,7 @@
     <title>MiRAGE:MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</title>
     <meta
       name="description"
-      content="MiRAGE v1.25.4 — Closed-System Stoichiometric AGO2-RISC Competition, Tandem-APA Closed-Loop & Boundary-Distance Sidecar Atlas (S1–S5), Rate-Space Synthesis-Ceiling Calibration, Zero-Parameter 80S/Turner-McCaskill L8, 2-Snapshot Vectorized 2^3 Shapley Cell-Context Rewiring, and 3-Fragment BsaI Golden Gate Prospective EXT-03 Designer."
+      content="MiRAGE v1.25.5 — Closed-System Stoichiometric AGO2-RISC Competition, Tandem-APA Closed-Loop & Boundary-Distance Sidecar Atlas (S1–S5), Rate-Space Synthesis-Ceiling Calibration, Zero-Parameter 80S/Turner-McCaskill L8, 2-Snapshot Vectorized 2^3 Shapley Cell-Context Rewiring, and 3-Fragment BsaI Golden Gate Prospective EXT-03 Designer."
     />
     <link rel="stylesheet" href="/styles.css" />
   </head>
@@ -26,7 +26,7 @@
         <div>
           <div class="brand-title-row">
             <h1>MiRAGE</h1>
-            <span class="version-pill" id="versionPill">v1.25.4</span>
+            <span class="version-pill" id="versionPill">v1.25.5</span>
           </div>
           <p class="tool-expansion">MicroRNA and RNA matching Algorithm for Global transcriptome evaluator</p>
         </div>
@@ -75,8 +75,8 @@
       <div class="showcase-card-grid" id="showcaseCardGrid">
         <button type="button" class="showcase-card" data-showcase-id="showcase_indirect_derepression">
           <span class="showcase-kicker">現象 1 · 有限AGO2装填競合</span>
-          <strong>miR-155 Mimic導入による let-7 標的 HMGA2 の逆説的脱抑制上昇 (≥1.5×↑)</strong>
-          <small>TargetScan=0（結合部位なし）のがん遺伝子群が、内因性let-7のAGO2追い出しにより ≥1.5× 上昇する機構を定量分解</small>
+          <strong>miR-155導入時の let-7 標的 HMGA2 の予測</strong>
+          <small>参照DBに直接部位がない遺伝子で、AGO2装填競合による脱抑制の仮説を確認</small>
         </button>
         <button type="button" class="showcase-card" data-showcase-id="showcase_5p_isomir_rewiring">
           <span class="showcase-kicker">現象 2 · 5′ isomiR シード再配線</span>
@@ -249,9 +249,9 @@
             <label class="preset-select-label">
               <span>計算条件プリセット（課題別選択・1クリック再現）</span>
               <select id="presetProfileSelect" name="presetProfile">
-                <optgroup label="推奨課題別プリセット (v1.25.4)">
-                  <option value="paper_benchmark_v1_25_4" selected>機構を統合解析する（v1.25.4 完全検証標準：7nt立体排除＋Tandem-APA閉ループ×部位境界距離S3＋速度空間合成天井校正）</option>
-                  <option value="paper_benchmark_v1_25_4_lineage_stoich">細胞株実測事前×経験ベイズAGO1-4/mRNAから化学量論を自動較正する（v1.25.4 L9系譜較正）</option>
+                <optgroup label="推奨課題別プリセット (v1.25.5)">
+                  <option value="paper_benchmark_v1_25_5" selected>機構を統合解析する（v1.25.5 研究用標準：7nt立体排除＋Tandem-APA閉ループ×部位境界距離S3＋速度空間合成天井校正）</option>
+                  <option value="paper_benchmark_v1_25_5_lineage_stoich">細胞株実測事前×経験ベイズAGO1-4/mRNAから化学量論を自動較正する（v1.25.5 L9系譜較正）</option>
                   <option value="upregulation_top20_loading_only">急性上昇候補を20件選ぶ（装填競合のみ）</option>
                   <option value="direct_repression_depletion_only">直接抑制候補を順位づける（標的結合減衰のみ）</option>
                   <option value="paper_benchmark_v1_25_3">機構互換比較（v1.25.3 純粋部位境界距離S3・過去再現固定）</option>
@@ -331,7 +331,7 @@
                 <span>結合後の分解効率 e_s 仮定 (親和性 vs 分解の分離対照)</span>
                 <select id="postBindingEfficacyMode" name="postBindingEfficacyMode">
                   <option value="context_scaled" selected>Context++連動効率 (標準)</option>
-                  <option value="pure_context_orthogonal">KD直交化×Tandem-APA閉ループ・部位境界距離減衰効率 (v1.25.4 標準)</option>
+                  <option value="pure_context_orthogonal">KD直交化×Tandem-APA閉ループ・部位境界距離減衰効率 (v1.25.5 標準)</option>
                   <option value="pure_context_orthogonal_v1_25_3">純粋部位境界距離・APA減衰効率 (v1.25.3 過去再現固定)</option>
                   <option value="pure_context_orthogonal_v1_25_2">幾何平均部位境界距離減衰効率 (v1.25.2 過去再現固定)</option>
                   <option value="pure_context_orthogonal_v1_25_1">全長L_UTR物理距離減衰効率 (v1.25.1 過去再現固定)</option>

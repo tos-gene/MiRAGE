@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reproduce EXT-04: Multi-Modality Exposure Stress/Oracle (Purified RBNS Prep QC + Post-Tfx Small-RNA), 4N-UMI AQ-seq Fidelity, & Chronic CRISPR KO / Zero-Demeaned 346-Allocation Reverse Null Calibration (`D-01`, `D-02`, `D-08`).
+"""Reproduce EXT-04: Multi-Modality Exposure Stress/Oracle (Purified RBNS Prep QC + Post-Tfx Small-RNA), 4N-UMI AQ-seq Fidelity, & Chronic CRISPR KO / Uncentered 346-Allocation Reverse Null Calibration (`D-01`, `D-02`, `D-08`).
 
 Separates:
   - Arm A.1: `GSE140214` (McGeary et al., Science 2019 recombinant HEK293T lysate in vitro RBNS AGO2-miRNA prep) strictly as an
@@ -47,7 +47,6 @@ if str(ROOT) not in sys.path:
 from mirage_core._runtime import discover_provenance_source_files, resolve_provenance_single_file
 from mirage_core.ago2_ip_and_funnel import _parse_ago2_ip_table_preserving_denominator
 from mirage_core.atlas_sidecar import SIDECAR_FILENAME
-from mirage_core.io_sqlite import get_secure_user_cache_dir
 from mirage_core.presets import CALIBRATION_COEFFICIENT_PROVENANCE, DEFAULT_CANONICAL_PRESET_ID
 try:
     from scripts import prepare_geo_hek293t as prepare
@@ -107,7 +106,7 @@ def _ext04_arm_b_worker(task: dict[str, Any]) -> tuple[str, dict[str, Any]]:
             tmp_p,
         )
         pm_16 = {
-            str(r["Gene_Symbol"]): float(r.get("calibrated_log2_fold_change") or r["log2_fold_change"])
+            str(r["Gene_Symbol"]): float(r["calibrated_log2_fold_change"])
             for r in (res_m.get("inMemoryDataBRows") or [])
             if r.get("Gene_Symbol") in eval_16
         }
@@ -147,50 +146,34 @@ def _ext04_indep24_null_chunk_worker(task: dict[str, Any]) -> tuple[int, float]:
             },
             tmp_p,
         )
-        top_d_k = (rv_k.get("topDrivers") or [{}])[0]
-        q_k = top_d_k.get("analytic_q_value")
-        if isinstance(q_k, (int, float)) and math.isfinite(float(q_k)):
-            fq = float(q_k)
-            if fq < min_q:
-                min_q = fq
-            if fq < 0.05:
-                fp_cnt += 1
+        fq = _null_min_q(rv_k)
+        min_q = min(min_q, fq)
+        fp_cnt += int(fq < 0.05)
     return fp_cnt, min_q
+
+
+def _null_min_q(result: dict[str, Any]) -> float:
+    """Unrounded minimum over all tested directions. A missing test is not a negative."""
+    q = result.get("_minimumAnalyticQ")
+    if not isinstance(q, (float, int)) or not 0.0 <= q <= 1.0:
+        raise ValueError("No evaluable directional hypothesis for this null allocation.")
+    return float(q)
 
 
 def _quantify_gse196460_post_tfx_shares(conn: sqlite3.Connection, ext_dir: Path) -> dict[str, Any]:
     """Quantify post-transfection small-RNA loaded shares from `GSE196460_RAW.tar` (`GSM5884621..624`) (`Consensus 1.4`, `P2-6`)."""
-    base_cache_root = get_secure_user_cache_dir()
     tar_p = ext_dir / "GSE196460_RAW.tar"
     gff_p = ext_dir / "hsa_mirbase23.1.gff3"
     gtf_p = ext_dir / "gencode.v29.annotation.gtf.gz"
-    key = hashlib.sha256(f"{B._sha256_file(tar_p)}|{B._sha256_file(gff_p)}".encode("utf-8")).hexdigest()[:24]
-    cache_dir = base_cache_root / "gse196460_post_tfx_v1_25_4"
-    cache_json = cache_dir / f"post_tfx_{key}.json"
-    legacy_v1253_json = base_cache_root / "gse196460_post_tfx_v1_25_3" / f"post_tfx_{key}.json"
-    legacy_v1252_json = base_cache_root / "gse196460_post_tfx_v1_25_2" / f"post_tfx_{key}.json"
-    legacy_json = base_cache_root / "gse196460_post_tfx_v1_25_1" / f"post_tfx_{key}.json"
-    if cache_json.is_file():
-        raw_by_gsm = json.loads(cache_json.read_text(encoding="utf-8"))
-    elif legacy_v1253_json.is_file():
-        raw_by_gsm = json.loads(legacy_v1253_json.read_text(encoding="utf-8"))
-    elif legacy_v1252_json.is_file():
-        raw_by_gsm = json.loads(legacy_v1252_json.read_text(encoding="utf-8"))
-    elif legacy_json.is_file():
-        raw_by_gsm = json.loads(legacy_json.read_text(encoding="utf-8"))
-    else:
-        _, mirna_segs = prepare.annotations(gtf_p, gff_p)
-        post_gsms = ("GSM5884617", "GSM5884618", "GSM5884621", "GSM5884622", "GSM5884623", "GSM5884624")
-        tracks = prepare.index_tar_tracks(tar_p, post_gsms)
-        raw_by_gsm = {
-            gsm: prepare.signal(tracks, mirna_segs, gsm, sum_mature_loci=True)
-            for gsm in post_gsms
-        }
-        try:
-            cache_dir.mkdir(parents=True, exist_ok=True)
-            cache_json.write_text(json.dumps(raw_by_gsm, sort_keys=True), encoding="utf-8")
-        except OSError:
-            pass
+    # Independent replay must read the locked raw tracks, not a legacy
+    # cache populated by an unversioned quantification algorithm.
+    _, mirna_segs = prepare.annotations(gtf_p, gff_p)
+    post_gsms = ("GSM5884617", "GSM5884618", "GSM5884621", "GSM5884622", "GSM5884623", "GSM5884624")
+    tracks = prepare.index_tar_tracks(tar_p, post_gsms)
+    raw_by_gsm = {
+        gsm: prepare.signal(tracks, mirna_segs, gsm, sum_mature_loci=True)
+        for gsm in post_gsms
+    }
 
     alias_map = A.read_alias_map(conn)
     out: dict[str, Any] = {}
@@ -354,7 +337,7 @@ def render_modality_markdown(report: dict[str, Any]) -> str:
         f"| `GSE303781` Ligation `TruSeq` | `calibrated` ($R^{{0.72}}$) | `{arm_b['truseqMacroMean16']['hits_down_at_20']:.2f}` | `{arm_b['truseqMacroMean16']['hits_up_at_20']:.2f}` | `{arm_b['truseqMacroMean16']['roc_up_all']:.4f}` | `{arm_b['truseqMacroMean16']['cal_slope_all']:.4f}` |",
         f"| `GSE310325` 4N-UMI `AQ-seq` (3 reps) | `5nt_linear` ($R^{{1.0}}$) | `{arm_b['aqseqMacroMean16']['hits_down_at_20']:.2f}` | `{arm_b['aqseqMacroMean16']['hits_up_at_20']:.2f}` | `{arm_b['aqseqMacroMean16']['roc_up_all']:.4f}` | `{arm_b['aqseqMacroMean16']['cal_slope_all']:.4f}` |",
         "",
-        "## 4. Arm C — Chronic Precursor CRISPR KO (`GSE259373`/`GSE259374`), Honest 4-Clone Audit, & Zero-Demeaned 346-Allocation Independent-Library Empirical FPR",
+        "## 4. Arm C — Chronic Precursor CRISPR KO (`GSE259373`/`GSE259374`), Honest 4-Clone Audit, & Uncentered 346-Allocation Independent-Library Empirical FPR",
         "",
         f"- **`MIR125B1` Single-Locus CRISPR KO**: `regimeBanner = {arm_c['mir125b1CrisprKo']['regimeBanner']}`, "
         f"deleted precursor loci = `{arm_c['mir125b1CrisprKo']['deletedPrecursorLoci']}`, "
@@ -364,7 +347,7 @@ def render_modality_markdown(report: dict[str, Any]) -> str:
         f"- **Honest Un-Demeaned `GSE259373` 4-Clone Nested Audit (`D-02`, `demeaningApplied = {clone4['demeaningApplied']}`)**: "
         f"`{clone4['trueIndependentCloneCount']}` true CRISPR KO clones (`A12, A13, A17, A22` x `2` passages = `{clone4['passageSubcolumnCount']}` columns collapsed by clone WLS), "
         f"$\\binom{{4}}{{2}} = {clone4['betweenCloneLabeledAllocations']}$ labeled `2v2` clone allocations (`permAlpha005Attainable = {clone4['permAlpha005Attainable']}` at $N=4$ clones; un-demeaned analytic `q < 0.05` in `{clone4['falsePositiveAllocationsAtQ0_05']}/{clone4['betweenCloneLabeledAllocations']}`).",
-        f"- **Zero-Demeaned 346-Allocation Independent-Library Empirical Reverse MiRAGE Null (`GSE140218`, `24` Unmodified Biological Libraries)**: "
+        f"- **Uncentered 346-Allocation Reverse MiRAGE Diagnostic (shared libraries) (`GSE140218`, `24` Unmodified Biological Libraries)**: "
         f"`demeaningApplied = {null346['demeaningApplied']}`, `trueIndependentBiologicalLibraries = {null346['trueIndependentBiologicalLibraries']}`, "
         f"condition-and-batch-balanced `12v12` allocations evaluated = `{null346['allocationsEvaluated']}`, "
         f"false-positive significant allocations (`BH-FDR q < 0.05`, empirical Wu-Smyth `camera_vif`) = `{null346['falsePositiveAllocationsAtQ0_05']}/{null346['allocationsEvaluated']}` "
@@ -499,7 +482,7 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
 
             def _score_res(res_d: dict[str, Any]) -> dict[str, float]:
                 p_map = {
-                    str(r["Gene_Symbol"]): float(r.get("calibrated_log2_fold_change") or r["log2_fold_change"])
+                    str(r["Gene_Symbol"]): float(r["calibrated_log2_fold_change"])
                     for r in (res_d.get("inMemoryDataBRows") or [])
                     if r.get("Gene_Symbol") in eval_genes
                 }
@@ -598,7 +581,7 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
 
             def _score_hk(res_d: dict[str, Any]) -> dict[str, float]:
                 p_m = {
-                    str(r["Gene_Symbol"]): float(r.get("calibrated_log2_fold_change") or r["log2_fold_change"])
+                    str(r["Gene_Symbol"]): float(r["calibrated_log2_fold_change"])
                     for r in (res_d.get("inMemoryDataBRows") or [])
                     if r.get("Gene_Symbol") in hek_eval_genes
                 }
@@ -755,8 +738,8 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
                 jobId=st_crc["jobId"], _inMemoryState=st_crc, mirna="hsa-miR-125b-5p", effect="crispr_ko",
                 locusId="MIR125B1", locusShareMode="auto",
                 sisterArmReplicateCounts={
-                    "hsa-miR-125b-1-3p": crc_ko["cccr_rep_counts_by_mir"].get("hsa-miR-125b-1-3p", [12, 14, 11]),
-                    "hsa-miR-125b-2-3p": crc_ko["cccr_rep_counts_by_mir"].get("hsa-miR-125b-2-3p", [8, 9, 10]),
+                    "hsa-miR-125b-1-3p": crc_ko["cccr_rep_counts_by_mir"]["hsa-miR-125b-1-3p"],
+                    "hsa-miR-125b-2-3p": crc_ko["cccr_rep_counts_by_mir"]["hsa-miR-125b-2-3p"],
                 },
                 tfCascadeMode="chronic", evaluateDoseStability=False, pointPredictionOnly=True,
                 _skipDiskCsv=True, _returnInMemoryRows=True, _skipSibOthChannels=True,
@@ -774,8 +757,8 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
                 jobId=st_crc["jobId"], _inMemoryState=st_crc, mirna="hsa-miR-125b-5p", effect="crispr_ko",
                 locusId="MIR125B1", locusShareMode="auto",
                 sisterArmReplicateCounts={
-                    "hsa-miR-125b-1-3p": crc_ko["cccr_rep_counts_by_mir"].get("hsa-miR-125b-1-3p", [12, 14, 11]),
-                    "hsa-miR-125b-2-3p": crc_ko["cccr_rep_counts_by_mir"].get("hsa-miR-125b-2-3p", [8, 9, 10]),
+                    "hsa-miR-125b-1-3p": crc_ko["cccr_rep_counts_by_mir"]["hsa-miR-125b-1-3p"],
+                    "hsa-miR-125b-2-3p": crc_ko["cccr_rep_counts_by_mir"]["hsa-miR-125b-2-3p"],
                 },
                 tfCascadeMode="off", evaluateDoseStability=False, pointPredictionOnly=True,
                 _skipDiskCsv=True, _returnInMemoryRows=True, _skipSibOthChannels=True,
@@ -788,13 +771,13 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
             tmp,
         )
         pred_ko_primary = {
-            str(r["Gene_Symbol"]): float(r.get("calibrated_log2_fold_change") or r["log2_fold_change"])
+            str(r["Gene_Symbol"]): float(r["calibrated_log2_fold_change"])
             for r in (res_ko_primary.get("inMemoryDataBRows") or [])
             if r.get("Gene_Symbol") in eval_crc
         }
         ev_ko_primary = B.evaluate_perturbation_metrics_v14(obs_125b, pred_ko_primary, dir_125, set(), math.log2(1.5), is_calibrated_lfc=True)
         pred_ko = {
-            str(r["Gene_Symbol"]): float(r.get("calibrated_log2_fold_change") or r["log2_fold_change"])
+            str(r["Gene_Symbol"]): float(r["calibrated_log2_fold_change"])
             for r in (res_ko.get("inMemoryDataBRows") or [])
             if r.get("Gene_Symbol") in eval_crc
         }
@@ -867,17 +850,12 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
             )
             if c_clones == ("A12", "A13"):
                 rv_clone_canon = rv_cl
-            top_cl = (rv_cl.get("topDrivers") or [{}])[0]
-            q_cl = top_cl.get("analytic_q_value")
-            if isinstance(q_cl, (int, float)) and math.isfinite(float(q_cl)):
-                fq_cl = float(q_cl)
-                if fq_cl < min_q_6_clone:
-                    min_q_6_clone = fq_cl
-                if fq_cl < 0.05:
-                    fp_6_clone += 1
+            fq_cl = _null_min_q(rv_cl)
+            min_q_6_clone = min(min_q_6_clone, fq_cl)
+            fp_6_clone += int(fq_cl < 0.05)
 
         # ------------------------------------------------------------------
-        # Arm C.2 (`D-02`): Zero-Demeaned 346-Allocation Independent-Library Empirical FPR Benchmark
+        # Arm C.2 (`D-02`): Uncentered 346-Allocation Independent-Library Empirical FPR Benchmark
         # on Unmodified `GSE140218` (`24` Independent Biological Libraries Across `3` Experimental Batches)
         # ------------------------------------------------------------------
         design_24 = replay_lib.read_library_design(
@@ -986,7 +964,7 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
             "(A.2) GSE196460 HEK293T post-transfection intracellular small-RNA exposure oracle on GSE197483, "
             "(B) 4N-UMI AQ-seq (GSE310325) vs ligation TruSeq (GSE303781) across 16 HeLa acute contrasts, and "
             "(C) chronic precursor CRISPR KO (GSE259373/GSE259374 MIR125B1), honest un-demeaned 4-clone audit (6 allocations, permAlpha005Attainable=False), "
-            "plus zero-demeaned 346-allocation independent-library empirical FPR benchmark on unmodified GSE140218 (24 biological libraries)."
+            "plus 346 dependent uncentered reallocations of 24 GSE140218 libraries. The minimum BH q over all directions is a conditional diagnostic, not a population FDR estimate."
         ),
         "armA_measuredExposureOracle": {
             "gse140214PurifiedAgo2RbnsPrepStressTest": {

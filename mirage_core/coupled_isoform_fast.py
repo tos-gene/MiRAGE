@@ -279,10 +279,10 @@ def solve_single_gene_coupled_isoform_fast(
 
     sites_a, gmeta_a = _gather_gene_sites(snap_a, gi_a)
     sites_b, gmeta_b = _gather_gene_sites(snap_b, gi_b)
-    gap_a = int(snap_a.get("eff_steric_gap_nt") or 13)
+    gap_a = int(13 if snap_a.get("eff_steric_gap_nt") is None else snap_a["eff_steric_gap_nt"])
     cmode_a = str(snap_a.get("eff_close_site_mode") or "boltzmann_cooperative_13nt")
     ov_a = str(snap_a.get("eff_overlap_mode") or "competitive")
-    gap_b = int(snap_b.get("eff_steric_gap_nt") or 13)
+    gap_b = int(13 if snap_b.get("eff_steric_gap_nt") is None else snap_b["eff_steric_gap_nt"])
     cmode_b = str(snap_b.get("eff_close_site_mode") or "boltzmann_cooperative_13nt")
     ov_b = str(snap_b.get("eff_overlap_mode") or "competitive")
 
@@ -485,7 +485,7 @@ def solve_single_gene_coupled_isoform_fast(
     guard_band = max(0.012, 3.0 * err_bound_lfc)
     for thr in _DECISION_THRESHOLDS_ABS_LFC:
         if thr == 0.0:
-            if 0.0 < abs_lfc <= min(0.005, guard_band):
+            if abs_lfc <= max(0.005, err_bound_lfc):
                 return None
         elif abs(abs_lfc - thr) <= guard_band:
             return None

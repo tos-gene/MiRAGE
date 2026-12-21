@@ -5015,6 +5015,7 @@ def _run_option_reverse_mirage_impl(
         return {
             "driver_rows": rows_out,
             "all_hypothesis_rows": all_hyp_rows,
+            "minimum_analytic_q": min(q_map.values(), default=None),
             "candidates_evaluated": len(raw_cands),
             "pop_estimable_family_count": len(estimable_pop_cands),
             "se_observed_gene_count": len(se_observed_genes),
@@ -5485,6 +5486,7 @@ def _run_option_reverse_mirage_impl(
         "directionalHypothesesEvaluated": directional_hypotheses_count,
         "familyRankingRowCount": len(driver_rows),
         "allHypothesesRowCount": len(all_hypothesis_rows),
+        **({"_minimumAnalyticQ": primary_eval["minimum_analytic_q"]} if skip_disk_rev else {}),
         "topDrivers": driver_rows[:20],
         "file": f"/api/results/{job_id}/{filename}",
         "familyRankingFile": f"/api/results/{job_id}/{filename}",

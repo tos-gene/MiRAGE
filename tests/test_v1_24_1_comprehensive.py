@@ -406,10 +406,10 @@ class TestMirageV1241All22Items(unittest.TestCase):
 
     def test_tier4_and_tier5_r17_to_r22_packaging_shim_dedup_provenance_and_ext03_kit(self) -> None:
         # R-17 & R-18 & G-05: Version sync, no duplicate tracked `mirage_core/_resources`, and non-shadowing `.pth` wheel `server` compatibility shim
-        self.assertEqual(MODEL_VERSION, "1.25.4")
+        self.assertEqual(MODEL_VERSION, "1.25.5")
         self.assertEqual(CODE_PROVENANCE_VERSION, f"MiRAGE-{MODEL_VERSION}")
         self.assertEqual(ANALYSIS_STATE_SCHEMA_VERSION, 31)
-        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_4")
+        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_5")
         with (REPO_ROOT / "pyproject.toml").open("rb") as fh_toml:
             pyproj = tomllib.load(fh_toml)
         self.assertEqual(pyproj["project"]["version"], MODEL_VERSION)

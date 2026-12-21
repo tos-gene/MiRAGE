@@ -1,8 +1,17 @@
-# Changelog (`MiRAGE v1.16.0` → `v1.25.4`)
+# Changelog (`MiRAGE v1.16.0` → `v1.25.5`)
 
 All notable scientific, biophysical, statistical, causal-inference, systems-architecture, user-interface, SDK/CLI, database-importer, and benchmark-evaluation changes from **MiRAGE `v1.16.0`** (`ANALYSIS_STATE_SCHEMA_VERSION = 17`) through **`v1.25.4`** (`ANALYSIS_STATE_SCHEMA_VERSION = 31`, with `v2.0.0` held pending physical wet-lab execution of `EXT-03`; see [`DESIGN_DECISIONS_v1_25_4.md`](DESIGN_DECISIONS_v1_25_4.md), [`REVISION_ARCHIVE.md`](REVISION_ARCHIVE.md), and [`RELEASE_NOTES.md`](RELEASE_NOTES.md)) are documented below.
 
 ---
+
+## [1.25.5] — 2026-12-19
+
+- Preserve cancellation during amplitude calibration and retain opposing contributions at zero net effect. Honor zero steric spacing and use stable short-time relaxation.
+- Keep numeric zero in calibrated scores and isoform endpoints, and require a positive net response and a positive displacement term before displaying a non-target derepression label.
+- Exclude shared libraries in fold calibration, reuse fits for identical training sets and align the residual statistic, sign test and jackknife. Restore the downward AUC in release reports.
+- Evaluate all admissible directional q values for null allocations and remove placeholder counts. Recompute exposure from the original tracks.
+- Use transcript-level pM quantities for the upstream CLI and the original measured contrast for paired scoring. No upstream binary is bundled.
+- Keep schema 31, the v1.25.4 atlas and existing fitted gains. The release does not add a model or experimental endpoint.
 
 ## [1.25.4] — 2026-12-10 (`CODE_PROVENANCE_VERSION = "MiRAGE-1.25.4"`, `ANALYSIS_STATE_SCHEMA_VERSION = 31`)
 

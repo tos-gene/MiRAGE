@@ -269,13 +269,13 @@ class TestV1250Comprehensive(unittest.TestCase):
         from mirage_core.presets import DEFAULT_CANONICAL_PRESET_ID, PRESET_REGISTRY
 
         self.assertEqual(SIDECAR_FILENAME, "mirage_biophysical_atlas_v1_25_4.npz")
-        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_4")
-        self.assertEqual(PRESET_REGISTRY["paper_benchmark_v1_25_4"]["stericExclusionGapNt"], 7)
+        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_5")
+        self.assertEqual(PRESET_REGISTRY["paper_benchmark_v1_25_5"]["stericExclusionGapNt"], 7)
         self.assertEqual(PRESET_REGISTRY["paper_benchmark_v1_25_3"]["stericExclusionGapNt"], 7)
         self.assertEqual(PRESET_REGISTRY["paper_benchmark_v1_25_2"]["stericExclusionGapNt"], 7)
         self.assertEqual(PRESET_REGISTRY["paper_benchmark_v1_25_1"]["stericExclusionGapNt"], 7)
         self.assertEqual(PRESET_REGISTRY["paper_benchmark_v1_25_0"]["stericExclusionGapNt"], 7)
-        self.assertIn("paper_benchmark_v1_25_4_lineage_stoich", PRESET_REGISTRY)
+        self.assertIn("paper_benchmark_v1_25_5_lineage_stoich", PRESET_REGISTRY)
         self.assertIn("paper_benchmark_v1_25_3_lineage_stoich", PRESET_REGISTRY)
         self.assertIn("paper_benchmark_v1_25_2_lineage_stoich", PRESET_REGISTRY)
         self.assertIn("paper_benchmark_v1_25_1_lineage_stoich", PRESET_REGISTRY)

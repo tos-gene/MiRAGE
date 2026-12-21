@@ -5206,13 +5206,14 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
         static_ts_pred_lfc = _static_sign_mult * static_wcs_g if is_dir_cal else 0.0
         mirage_eff_lfc = cal_lfc_v if not _is_uncal_s2 else raw_lfc_v
         delta_vs_ts = mirage_eff_lfc - static_ts_pred_lfc
-        nonlin_ch_g = float(r_cal.get("calibrated_nonlinear_interaction_log2fc") or r_cal.get("nonlinear_interaction_log2fc") or 0.0)
-        sib_ch_g = float(r_cal.get("calibrated_sibling_family_log2fc") or r_cal.get("sibling_family_log2fc") or 0.0)
+        nonlin_ch_g = float(r_cal["calibrated_nonlinear_interaction_log2fc"])
+        sib_ch_g = float(r_cal["calibrated_sibling_family_log2fc"])
         iso_sign_st = str(r_cal.get("isoform_sign_status") or "")
         sat_pct_for_cls = float(r_cal.get("baseline_saturation_pct") or 0.0)
         if iso_sign_st == "sign_flip_confirmed":
             phenom_cls = "phenomenon_4_apa_isoform_flip"
-        elif (not is_dir_cal) and (abs(mirage_eff_lfc) >= 0.15 or abs(raw_lfc_v) >= 0.10):
+        elif (not is_dir_cal and mirage_eff_lfc > 0 and eviction_amp_v > 0
+              and (mirage_eff_lfc >= 0.15 or raw_lfc_v >= 0.10)):
             phenom_cls = "phenomenon_1_ago2_hijack_derepression"
         elif is_dir_cal and bool(r_cal.get("apa_assumption_dependent_1_5x")):
             phenom_cls = "phenomenon_4_apa_isoform_flip"
@@ -5243,7 +5244,8 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                 "m": str(r_cal.get("mechanism_class") or ""),
                 "mech": str(r_cal.get("mechanism_class") or ""),
             }
-            if (not is_dir_cal) and (cal_lfc_v >= math.log2(1.5) - 1e-9 or raw_lfc_v >= 0.15):
+            if (not is_dir_cal and cal_lfc_v > 0 and eviction_amp_v > 0
+            and (cal_lfc_v >= math.log2(1.5) - 1e-9 or raw_lfc_v >= 0.15)):
                 if cal_lfc_v >= math.log2(1.5) - 1e-9 and len(discordance_quadrants["indirectDerepressionNonTarget1_5x"]) < 25:
                     discordance_quadrants["indirectDerepressionNonTarget1_5x"].append(
                         {"Gene_Symbol": g_cal, "rawLog2FC": round(raw_lfc_v, 4), "calibratedLog2FC": round(cal_lfc_v, 4), "mechanism": r_cal.get("mechanism_class")}
@@ -5355,12 +5357,12 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                     "deltaNonlinearLog2FC": round(d_ts, 4),
                     "phenomenonClass": p_cls,
                     "mechanismClass": str(r_sp.get("mechanism_class") or ""),
-                    "directChannelLog2FC": round(float(r_sp.get("calibrated_perturbed_mirna_log2fc") or r_sp.get("perturbed_mirna_log2fc") or 0.0), 4),
-                    "ago2EvictionChannelLog2FC": round(float(r_sp.get("calibrated_other_mirnas_log2fc") or r_sp.get("other_mirnas_log2fc") or 0.0), 4),
-                    "siblingParalogChannelLog2FC": round(float(r_sp.get("calibrated_sibling_family_log2fc") or r_sp.get("sibling_family_log2fc") or 0.0), 4),
-                    "nonlinearCooperativeChannelLog2FC": round(float(r_sp.get("calibrated_nonlinear_interaction_log2fc") or r_sp.get("nonlinear_interaction_log2fc") or 0.0), 4),
-                    "isoformMinLog2FC": round(float(r_sp.get("isoform_min_log2fc") or r_sp.get("log2_fold_change") or 0.0), 4),
-                    "isoformMaxLog2FC": round(float(r_sp.get("isoform_max_log2fc") or r_sp.get("log2_fold_change") or 0.0), 4),
+                    "directChannelLog2FC": round(float(r_sp.get("calibrated_perturbed_mirna_log2fc", r_sp.get("perturbed_mirna_log2fc")) or 0.0), 4),
+                    "ago2EvictionChannelLog2FC": round(float(r_sp.get("calibrated_other_mirnas_log2fc", r_sp.get("other_mirnas_log2fc")) or 0.0), 4),
+                    "siblingParalogChannelLog2FC": round(float(r_sp.get("calibrated_sibling_family_log2fc", r_sp.get("sibling_family_log2fc")) or 0.0), 4),
+                    "nonlinearCooperativeChannelLog2FC": round(float(r_sp.get("calibrated_nonlinear_interaction_log2fc", r_sp.get("nonlinear_interaction_log2fc")) or 0.0), 4),
+                    "isoformMinLog2FC": round(float(r_sp.get("isoform_min_log2fc", r_sp.get("log2_fold_change")) or 0.0), 4),
+                    "isoformMaxLog2FC": round(float(r_sp.get("isoform_max_log2fc", r_sp.get("log2_fold_change")) or 0.0), 4),
                     "isoformDirectionRobust": r_sp.get("isoform_direction_robust"),
                     "isoformSignStatus": str(r_sp.get("isoform_sign_status") or ""),
                     "baselineSaturationPct": round(float(r_sp.get("baseline_saturation_pct") or 0.0), 1),

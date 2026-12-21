@@ -506,6 +506,28 @@ def validate_external_evidence(
                 for key in ("hits_up_at_20", "hits_down_at_20"):
                     if not 0 <= r["metrics"][model][key] <= 20:
                         return False, "Invalid primary endpoint"
+        if require_current_build:
+            # Recompute the exclusions from the original GSM lists. Merely
+            # counting held-out treatment names misses comparator reuse.
+            fold_sets = [set(r["treated"]).union(*r["controlsByTreated"]) for r in contrasts]
+            ns = [sum(ids.isdisjoint(other) for other in fold_sets) for ids in fold_sets]
+            oof = (doc.get("calibrationOutOfFoldAudit") or {}).get("leaveOnePerturbationOut28Fold") or {}
+            if not min(ns) or ns != oof.get("trainingContrastsPerFold") or oof.get("nFolds") != len(ns):
+                return False, "Shared or missing GSMs in calibration audit"
+            stage2 = (doc.get("twoStageBiophysicalAudit") or {}).get("stage2PostBindingOrthogonalAudit") or {}
+            blocks = stage2.get("perBatchClusterAudit") or []
+            if len(blocks) != 8 or sum(x["nReplicateContrasts"] for x in blocks) != 56:
+                return False, "Incomplete primary replicate/batch estimand"
+            center = math.fsum(x["nReplicateContrasts"]*x["withinBatchMeanFwlSpearman"] for x in blocks)/56
+            if not math.isclose(center, stage2["meanOccupancyOrthogonalResidualSpearman"], abs_tol=1e-6):
+                return False, "Cluster point estimate differs from the weighted replicate statistic"
+            for name in ("continuous_langmuir_v1_25_5", "TargetScan", "Endogenous_Calibrated_Linear_TS"):
+                score = (doc.get("macroMean28") or {}).get(name, {})
+                for metric in ("roc_down_all", "roc_up_all", "ap_up_all", "ap_down_all"):
+                    if not isinstance(score.get(metric), (int, float)) or not 0 <= score[metric] <= 1:
+                        return False, f"Missing or invalid {name} {metric}"
+            if (REPO_ROOT/f"data/validation/v{ver_slug_ev}_ablation_table.md").read_text(encoding="utf-8") != replay.render_ablation_markdown(doc):
+                return False, "Ablation table differs from verified primary scores"
         if replay_hash != published_digest:
             return False, "Library replay differs from the frozen release"
         return True, "Verified 58 libraries, 28 batch-matched contrasts and independent replay"
@@ -2680,7 +2702,7 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
             csp_clean = ('style=' not in idx_txt) and ('.style.' not in js_txt) and ('setAttribute("style"' not in js_txt) and ("setAttribute('style'" not in js_txt)
             _rec(
                 "R28-04_async_jobtype_routing_strict_csp_cleanliness_and_v1_23_2_sync",
-                ep_ok and csp_clean and A.MODEL_VERSION == "1.25.4" and A.ANALYSIS_STATE_SCHEMA_VERSION == 31,
+                ep_ok and csp_clean and A.MODEL_VERSION == "1.25.5" and A.ANALYSIS_STATE_SCHEMA_VERSION == 31,
                 {"async_endpoint_routing": ep_ok, "strict_csp_clean": csp_clean, "modelVersion": A.MODEL_VERSION, "schemaVersion": A.ANALYSIS_STATE_SCHEMA_VERSION},
             )
         except Exception as exc:
@@ -3379,11 +3401,11 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
             _rec(
                 "R32-06_v1_24_0_canonical_preset_ablation_ladder_and_witness_svg_ui",
                 bool(
-                    DEFAULT_CANONICAL_PRESET_ID == "paper_benchmark_v1_25_4"
+                    DEFAULT_CANONICAL_PRESET_ID == "paper_benchmark_v1_25_5"
                     and len(ABLATION_LADDER_V1_24) >= 10
                     and V1_24_0_CANONICAL_PRESET["stoichiometryMode"] == "fixed_canonical"
                     and V1_24_0_CANONICAL_PRESET["localAccessibilityMode"] == "off"
-                    and "paper_benchmark_v1_25_4" in idx32
+                    and "paper_benchmark_v1_25_5" in idx32
                     and "paper_benchmark_v1_25_3" in idx32
                     and "paper_benchmark_v1_25_2" in idx32
                     and "paper_benchmark_v1_25_1" in idx32
@@ -3758,7 +3780,7 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
             _rec(
                 "R35-03_v1_25_2_default_preset_unification_and_s3_boundary_distance_orthogonality",
                 bool(
-                    s1_def35["summary"]["presetProfile"] == DEFAULT_CANONICAL_PRESET_ID == "paper_benchmark_v1_25_4"
+                    s1_def35["summary"]["presetProfile"] == DEFAULT_CANONICAL_PRESET_ID == "paper_benchmark_v1_25_5"
                     and s1_def35["summary"]["matchingMode"] == "continuous_langmuir"
                     and s3_fit35["perturbationRnaSeqLabelsUsed"] == 0
                     and abs(float(s3_fit35["pooledSpearmanEfficacyVsLnKd"])) < 0.005
@@ -4066,7 +4088,7 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
                 "paper_benchmark_v1_25_1",
                 "paper_benchmark_v1_25_2",
                 "paper_benchmark_v1_25_3",
-                "paper_benchmark_v1_25_4",
+                "paper_benchmark_v1_25_5",
             )
             preset_hashes36: set[str] = set()
             for pid36 in preset_ids36:

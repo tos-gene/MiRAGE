@@ -1597,13 +1597,13 @@ def calibrate_perturbation_log2fc(
     - Eliminates the `1.82` vs `2.10` discontinuity at `K_a -> 0+` by scaling direct (`perturbed_mirna_log2fc`) and
       competition-displacement (`endogenous_displacement_log2fc`) channels continuously when decomposed channels are supplied.
     - Under `rate_space_kinetic_calibrated` (`v1.25.3`, `P1-2`), evaluates positive post-transcriptional derepression in
-      exact steady-state kinetic rate space bounded by `H_g^(A,kin) = log2(1 + gamma_ind * (2^H_g^(A,raw) - 1))` and bounds
+      empirical log-effect space bounded by the rate-derived ceiling `H_g^(A,kin) = log2(1 + gamma_ind * (2^H_g^(A,raw) - 1))` and bounds
       extreme high-occupancy (`>50%` AGO2-IP) knockdown by finite cellular TNRC6/CCR4-NOT deadenylase saturation (`2.35 log2FC`),
-      while preserving historical `nested_cv_calibrated` (`v1.25.2`) bit-for-bit.
+      with an empirical saturation curve. Neither gain identifies a kinetic constant.
     """
     _ = baseline_occupancy
-    if not math.isfinite(raw_log2fc) or abs(raw_log2fc) <= 1e-12:
-        return 0.0
+    if not math.isfinite(raw_log2fc):
+        raise ValueError("Non-finite raw log2FC cannot be calibrated.")
     mode_norm = str(calibration_mode or "nested_cv_calibrated").strip().lower()
     if mode_norm in {"none", "off", "uncalibrated", "mechanistic_raw", "raw_biophysical"}:
         return float(raw_log2fc)
@@ -1615,23 +1615,20 @@ def calibrate_perturbation_log2fc(
         d_ch = float(perturbed_mirna_log2fc)
         i_ch = float(endogenous_displacement_log2fc)
         # Smooth convex gain interpolation eliminating any slope jump across `|d_ch| == |i_ch|` (`B-03`)
-        rem_ch = raw_post - (d_ch + i_ch)
         abs_sum = abs(d_ch) + abs(i_ch)
-        if abs_sum > 1e-12:
+        if abs_sum > 0.0:
             rem_gain = (abs(d_ch) * direct_gain + abs(i_ch) * indirect_gain) / abs_sum
         else:
             rem_gain = direct_gain if is_direct_target else indirect_gain
-        scaled_post = direct_gain * d_ch + indirect_gain * i_ch + rem_gain * rem_ch
-        # Preserve exact sign of `raw_post` when opposing channels nearly cancel
-        if raw_post * scaled_post < 0.0:
-            scaled_post = raw_post * rem_gain
+        # A common positive gain preserves cancellation and the net sign.
+        # For concordant channels this equals the separate linear gains.
+        scaled_post = raw_post * rem_gain
     else:
         gain = direct_gain if is_direct_target else indirect_gain
         scaled_post = raw_post * gain
 
     if mode_norm == "rate_space_kinetic_calibrated":
-        # 1) Exact kinetic rate-space post-transcriptional derepression (`scaled_post > 0`, `P1-2`):
-        #    S_A_kin = 1 / (1 + g_ind * (2^H_raw - 1)), S_B_kin = 1 / (1 + g_ind * (2^max(0, H_raw - u_eff) - 1))
+        # Empirical log-effect gain and soft knee with a rate-derived ceiling.
         if scaled_post > 0.0 and (
             raw_post_transcriptional_headroom_log2fc is not None or max_post_transcriptional_headroom_log2fc is not None
         ):
@@ -1661,7 +1658,7 @@ def calibrate_perturbation_log2fc(
             scaled_post = -(1.2 + rem * math.tanh(excess / rem))
         return scaled_post + tf_part
 
-    # Historical `nested_cv_calibrated` (`v1.25.2` immutable trajectory)
+    # Legacy linear ceiling with the same cancellation-safe gain
     if abs(scaled_post) > 1.2:
         sign_s = 1.0 if scaled_post >= 0.0 else -1.0
         excess = abs(scaled_post) - 1.2
@@ -1715,28 +1712,25 @@ def decompose_calibrated_channels(
     tf_cascade_log2fc: float = 0.0,
     direct_gain: float = CALIBRATED_DEGRADATION_GAIN,
     indirect_gain: float = CALIBRATED_INDIRECT_GAIN,
+    raw_post_log2fc: float | None = None,
 ) -> dict[str, float]:
-    """Euler-homogeneous exact 5-channel decomposition summing identically to `calibrated_total_log2fc` (`B-03`)."""
+    """Use one radial scale for all post-transcriptional channels, including saturation."""
     tf_v = float(tf_cascade_log2fc) if math.isfinite(tf_cascade_log2fc) else 0.0
     cal_post = float(calibrated_total_log2fc) - tf_v
     p_v = float(perturbed_mirna_log2fc)
     s_v = float(sibling_family_log2fc)
     o_v = float(other_mirnas_log2fc)
     n_v = float(nonlinear_interaction_log2fc)
-    abs_sum = abs(p_v) + abs(s_v + o_v)
-    rem_g = (abs(p_v) * direct_gain + abs(s_v + o_v) * indirect_gain) / abs_sum if abs_sum > 1e-12 else indirect_gain
-    lin_p = direct_gain * p_v
-    lin_s = indirect_gain * s_v
-    lin_o = indirect_gain * o_v
-    lin_n = rem_g * n_v
-    lin_tot = lin_p + lin_s + lin_o + lin_n
-    if abs(lin_tot) > 1e-12:
-        scale = cal_post / lin_tot
-        cp, cs, co, cn = lin_p * scale, lin_s * scale, lin_o * scale, lin_n * scale
+    raw_post = math.fsum((p_v, s_v, o_v, n_v)) if raw_post_log2fc is None else raw_post_log2fc
+    if raw_post != 0.0:
+        scale = cal_post / raw_post
     else:
-        cp = cal_post
-        cs = co = cn = 0.0
-    # Guarantee machine-exact additivity on `cn`
+        # Directional limit for exact cancellation. Preserve each signed
+        # component even though their measured sum vanishes.
+        mass = abs(p_v) + abs(s_v + o_v)
+        scale = (abs(p_v) * direct_gain + abs(s_v + o_v) * indirect_gain) / mass if mass else 0.0
+    cp, cs, co = p_v * scale, s_v * scale, o_v * scale
+    # Assign only the nonlinear term and closure error to the residual.
     cn = cal_post - (cp + cs + co)
     return {
         "calibrated_perturbed_mirna_log2fc": cp,
@@ -1777,7 +1771,7 @@ def calibrate_gene_channels(
         s_a = 1.0 / corr_fb
     raw_headroom_lfc = -math.log2(max(1e-6, min(1.0, s_a)))
     mode_norm = str(calibration_mode or "rate_space_kinetic_calibrated").strip().lower()
-    is_uncal = mode_norm in {"off", "none", "uncalibrated", "raw_biophysical"}
+    is_uncal = mode_norm in {"off", "none", "uncalibrated", "mechanistic_raw", "raw_biophysical"}
     stoich_mult = 1.0
     if (
         not is_uncal
@@ -1818,9 +1812,13 @@ def calibrate_gene_channels(
     )
     chs = decompose_calibrated_channels(
         calibrated_total_log2fc=cal_tot,
+        raw_post_log2fc=float(raw_log2fc) - float(tf_cascade_log2fc),
         perturbed_mirna_log2fc=float(perturbed_mirna_log2fc or 0.0),
         sibling_family_log2fc=float(sibling_family_log2fc),
-        other_mirnas_log2fc=float(other_mirnas_log2fc),
+        other_mirnas_log2fc=(
+            float(eff_disp) if eff_disp is not None and not sibling_family_log2fc and not other_mirnas_log2fc
+            else float(other_mirnas_log2fc)
+        ),
         nonlinear_interaction_log2fc=float(nonlinear_interaction_log2fc),
         tf_cascade_log2fc=float(tf_cascade_log2fc),
         direct_gain=eff_dir_gain,
@@ -1859,9 +1857,9 @@ def apply_pre_steady_state_relaxation(
     r_inf = math.pow(2.0, max(-15.0, min(15.0, float(steady_state_log2fc))))
     s_b_eff = max(1e-4, min(1.0, s_a * r_inf))
     k_tot_b = k0 / s_b_eff
-    decay_exp = math.exp(-min(60.0, k_tot_b * t_h))
-    ratio_t = max(1e-6, r_inf + (1.0 - r_inf) * decay_exp)
-    return math.log2(ratio_t)
+    relaxed = -math.expm1(-k_tot_b * t_h)
+    change = math.expm1(math.log(2.0) * max(-15.0, min(15.0, float(steady_state_log2fc))))
+    return math.log1p(change * relaxed) / math.log(2.0)
 
 
 def _rank_average_ties(vals: list[float]) -> list[float]:
@@ -2170,6 +2168,16 @@ def evaluate_two_stage_biophysical_audit(
             }
         )
 
+    # Use the very same within-batch replicate estimand for the center,
+    # cluster sign flips and leave-one-batch-out standard error.
+    counts = [row["nReplicateContrasts"] for row in per_batch_corrs]
+    if any(n <= 0 for n in counts):
+        raise ValueError("A batch must contain at least one replicate contrast.")
+    total_count = sum(counts)
+    batch_contrib_vals = [n * z / total_count for n, z in zip(counts, batch_within_vals)]
+    for row, contribution in zip(per_batch_corrs, batch_contrib_vals):
+        row["batchProjectionContribution"] = round(contribution, 6)
+    center_b = math.fsum(batch_contrib_vals)
     g_batches = len(batch_contrib_vals)
     batch_p_signflip: float | None = None
     batch_jk_se: float | None = None
@@ -2187,21 +2195,18 @@ def evaluate_two_stage_biophysical_audit(
                 if abs(sb) >= obs_b_sum - 1e-15:
                     ge_bcnt += 1
             batch_p_signflip = round(ge_bcnt / float(tot_bp), 7)
-        if isinstance(leave_one_batch_out_means, list) and len(leave_one_batch_out_means) == g_batches and mean_sp is not None:
-            lob_vals = [float(x) for x in leave_one_batch_out_means]
-            lob_bar = math.fsum(lob_vals) / g_batches
-            jk_var = ((g_batches - 1.0) / float(g_batches)) * math.fsum((v - lob_bar) ** 2 for v in lob_vals)
-            batch_jk_se = math.sqrt(max(0.0, jk_var))
-        else:
-            # Delete-1-batch jackknife over batch projection contributions `sum_{g != b} U_g * (G / (G - 1))`
-            tot_u = math.fsum(batch_contrib_vals)
-            lob_est = [(tot_u - u_g) * (float(g_batches) / float(g_batches - 1)) for u_g in batch_contrib_vals]
-            lob_bar = math.fsum(lob_est) / g_batches
-            jk_var = ((g_batches - 1.0) / float(g_batches)) * math.fsum((v - lob_bar) ** 2 for v in lob_est)
-            batch_jk_se = math.sqrt(max(0.0, jk_var))
+        lob_vals = [(center_b - term) * total_count / (total_count - n)
+                    for term, n in zip(batch_contrib_vals, counts)]
+        if leave_one_batch_out_means is not None and (
+            len(leave_one_batch_out_means) != g_batches or
+            any(not math.isclose(x, y, abs_tol=1e-6) for x, y in zip(lob_vals, leave_one_batch_out_means))
+        ):
+            raise ValueError("Leave-one-batch-out estimates use a different estimand.")
+        lob_bar = math.fsum(lob_vals) / g_batches
+        jk_var = (g_batches - 1.0) / g_batches * math.fsum((v - lob_bar) ** 2 for v in lob_vals)
+        batch_jk_se = math.sqrt(max(0.0, jk_var))
         t_crit_map = {2: 12.706, 3: 4.303, 4: 3.182, 5: 2.776, 6: 2.571, 7: 2.447, 8: 2.3646, 9: 2.306, 10: 2.262}
         t_b = t_crit_map.get(g_batches, 2.201)
-        center_b = mean_sp if mean_sp is not None else (math.fsum(batch_within_vals) / g_batches)
         batch_jk_ci95 = [round(center_b - t_b * batch_jk_se, 6), round(center_b + t_b * batch_jk_se, 6)]
 
     use_batch_primary = g_batches >= 2 and batch_p_signflip is not None and batch_jk_ci95 is not None
@@ -2219,7 +2224,7 @@ def evaluate_two_stage_biophysical_audit(
     )
 
     return {
-        "auditSchema": "mirage_two_stage_biophysical_audit_v1_25_4",
+        "auditSchema": "mirage_two_stage_biophysical_audit_v1_25_5",
         "stage1OccupancyAudit": {
             "rbnsCanonicalSeedHierarchyVerified": rbns_monotone,
             "probeOccupanciesAtReferenceFreeGuide": {k: round(v, 6) for k, v in occ_by_seed.items()},
@@ -2245,7 +2250,8 @@ def evaluate_two_stage_biophysical_audit(
             "positiveResidualContrastCount": pos_cnt,
             "evaluatedDisjointBatchCount": g_batches if use_batch_primary else None,
             "positiveDisjointBatchCount": pos_batch_cnt if use_batch_primary else None,
-            "meanOccupancyOrthogonalResidualSpearman": mean_sp,
+            "meanOccupancyOrthogonalResidualSpearman": round(center_b, 8) if use_batch_primary else mean_sp,
+            "naiveUnclusteredMeanSpearman": mean_sp if use_batch_primary else None,
             "residualSpearman95PctCi": primary_ci,
             "clusterSignFlipTwoSidedPValue": primary_p,
             "batchBlockJackknifeSe": round(batch_jk_se, 6) if batch_jk_se is not None else None,

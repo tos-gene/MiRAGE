@@ -65,7 +65,9 @@ def run_official_c_mirbooking_if_available(export_dir: Path, eval_genes: set[str
     c_out = export_dir / "official_c_mb.control.tsv"
     p_out = export_dir / "official_c_mb.perturbed.tsv"
     if bool(meta.get("officialExecuted")) and c_out.is_file() and p_out.is_file():
-        scores, _ = B.parse_mirbooking_native_pair(c_out, p_out, eval_genes)
+        with targ_tsv.open(encoding="utf-8") as source:
+            genes = {r["target_accession"]: r["gene_name"] for r in csv.DictReader(source, delimiter="\t")}
+        scores, _ = B.parse_mirbooking_native_pair(c_out, p_out, eval_genes, accession_to_gene=genes)
         meta["predictions"] = scores
     return meta
 
@@ -261,7 +263,7 @@ def render_study_table(doc, *, include_mirbooking=None):
             lc_m = (c.get("metrics") or {}).get("loading_competition_only") or {}
             l6_m = ab_m.get("L6_Plus_Nonconserved_Sponge_S1_Raw") or {}
             l7_m = (
-                ab_m.get("continuous_langmuir_v1_25_4")
+                ab_m.get("continuous_langmuir_v1_25_5")
                 or ab_m.get("continuous_langmuir_v1_25_3")
                 or ab_m.get("continuous_langmuir_v1_25_2")
                 or ab_m.get("continuous_langmuir_v1_25_1")
@@ -441,6 +443,7 @@ def execute(db, bench, geo, out, hek_input=None, compare_with=None, table_out=No
         manifest.write_text(json.dumps({
             "cohorts": cohorts,
             "emitFrozenTwoByTwoEvidence": True,
+            "_retainPairedObservations": True,
             "fullModelPreset": DEFAULT_CANONICAL_PRESET_ID,
             "isoformCooccurrenceAssumption": protocol["isoformCooccurrenceAssumption"],
         }, sort_keys=True))
@@ -448,6 +451,7 @@ def execute(db, bench, geo, out, hek_input=None, compare_with=None, table_out=No
             conn.row_factory = sqlite3.Row
             result = B.evaluate_external_mock_validation_manifest(manifest,conn,db,tmp,dbhash)
         for cohort in result["cohortResults"]:
+            observed_point = cohort.pop("_pairedObservedLog2FC", {})
             exp_mb_dir = cohort.pop("exportedIdenticalMirbookingInputs", None)
             if cohort["cohortStatus"] == "evaluated":
                 mb_dir_p: Path | None = None
@@ -456,7 +460,7 @@ def execute(db, bench, geo, out, hek_input=None, compare_with=None, table_out=No
                 elif isinstance(exp_mb_dir, (str, Path)):
                     mb_dir_p = Path(exp_mb_dir)
                 if mb_dir_p is not None and mb_dir_p.is_dir():
-                    ev_genes_c = set((cohort.get("sampleEvidence") or {}).get("observedDirectionsByDraw") or ())
+                    ev_genes_c = set(observed_point)
                     c_mb_res = run_official_c_mirbooking_if_available(mb_dir_p, ev_genes_c)
                     exported_table_hashes = {
                         fn_mb: B._sha256_file(mb_dir_p / fn_mb)
@@ -468,14 +472,11 @@ def execute(db, bench, geo, out, hek_input=None, compare_with=None, table_out=No
                         if (mb_dir_p / fn_mb).is_file()
                     }
                     if bool(c_mb_res.get("officialExecuted")) and isinstance(c_mb_res.get("predictions"), dict):
-                        obs_draw0 = {
-                            gk: (1.0 if int(dv[0]) > 0 else (-1.0 if int(dv[0]) < 0 else 0.0))
-                            for gk, dv in ((cohort.get("sampleEvidence") or {}).get("observedDirectionsByDraw") or {}).items()
-                        }
-                        if obs_draw0:
-                            cohort["metrics"]["Official_Upstream_C_miRBooking"] = B.evaluate_perturbation_metrics_v14(
-                                obs_draw0, c_mb_res["predictions"], set(), set(), math.log2(1.5)
-                            )
+                        if not observed_point or not observed_point.keys() <= c_mb_res["predictions"].keys():
+                            raise ValueError("Official comparator must cover the same point-estimate cohort")
+                        cohort["metrics"]["Official_Upstream_C_miRBooking"] = B.evaluate_perturbation_metrics_v14(
+                            observed_point, c_mb_res["predictions"], set(), set(), math.log2(1.5)
+                        )
                     cohort["officialCMirbookingExecution"] = {
                         **{k: v for k, v in c_mb_res.items() if k != "predictions"},
                         "officialExecuted": bool(c_mb_res.get("officialExecuted")),

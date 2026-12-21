@@ -786,7 +786,7 @@ def extract_expression_from_anndata_grouped(
 
 
 class MirageEngine:
-    """High-level programmatic interface to MiRAGE v1.25.4 for single-cell, spatial, Snakemake & Nextflow workflows."""
+    """High-level programmatic interface to MiRAGE v1.25.5 for single-cell, spatial, Snakemake & Nextflow workflows."""
 
     def __init__(
         self,

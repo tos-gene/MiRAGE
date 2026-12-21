@@ -4,8 +4,8 @@
 # MiRAGE labels its internal solver strictly as `Internal Mass-Action Baseline (Weill 2015 eq.; upstream C CLI unexecuted)`.
 #
 # Usage:
-#   docker build -f docker/Dockerfile.mirbooking_lock -t mirage-mirbooking-lock:1.25.4 .
-#   docker run --rm -v "$PWD:/work" -w /work mirage-mirbooking-lock:1.25.4 \
+#   docker build -f docker/Dockerfile.mirbooking_lock -t mirage-mirbooking-lock:1.25.5 .
+#   docker run --rm -v "$PWD:/work" -w /work mirage-mirbooking-lock:1.25.5 \
 #     python3 scripts/run_official_mirbooking_cli.py \
 #     --control-mirna /path/to/mirbooking_control_mirna.tsv \
 #     --perturbed-mirna /path/to/mirbooking_perturbed_mirna.tsv \
@@ -16,8 +16,8 @@
 
 FROM ubuntu:24.04
 
-LABEL org.opencontainers.image.title="MiRAGE v1.25.4 Upstream C major-lab/mirbooking CLI Lock" \
-      org.opencontainers.image.version="1.25.4" \
+LABEL org.opencontainers.image.title="MiRAGE v1.25.5 Upstream C major-lab/mirbooking CLI Lock" \
+      org.opencontainers.image.version="1.25.5" \
       org.opencontainers.image.description="Pinned C/Meson/Ninja/GLib-2.0/GSL build of major-lab/mirbooking (Weill et al., NAR 2015) CLI"
 
 ENV DEBIAN_FRONTEND=noninteractive
