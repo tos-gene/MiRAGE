@@ -1,5 +1,7 @@
 # MiRAGE v1.25.6
 
+**Zenodo Version DOI (`v1.25.6`)**: [10.5281/zenodo.25490597](https://doi.org/10.5281/zenodo.25490597) | **Concept DOI (全版共通)**: [10.5281/zenodo.21832889](https://doi.org/10.5281/zenodo.21832889)
+
 測定時点の取り違え、相殺時の機構内訳、校正の検証方法と評価記録の不整合を修正しました。定常状態の標準係数、参照DB、アトラスと状態スキーマ31を維持しています。基準解析から再実行してください。
 
 ### 予測値を読む際の注意
@@ -35,6 +37,8 @@ v1.25.0、.1、.2、.4、.5 は個別のGitタグから実行しました。v1.2
 ---
 
 # MiRAGE v1.25.5
+
+**Zenodo Version DOI (`v1.25.5`)**: [10.5281/zenodo.25467724](https://doi.org/10.5281/zenodo.25467724) | **Concept DOI (全版共通)**: [10.5281/zenodo.21832889](https://doi.org/10.5281/zenodo.21832889)
 
 既存モデルの校正、統計評価、再現性と計算効率を修正しました。既存の参照DB、アトラス、校正係数を維持しています。旧プリセットは現行計算で設定を再現するためのものです。版をまたぐ際は基準解析から再実行してください。
 
@@ -158,6 +162,6 @@ v1.25.0、.1、.2、.4、.5 は個別のGitタグから実行しました。v1.2
 
 ---
 
-## 4. Citation (`v1.25.3`)
+## 4. Citation (`v1.25.6`)
 
-Hara, Toshifumi. (2026). *MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator* (Version 1.25.3) [Computer software]. GitHub repository: https://github.com/tos-gene/MiRAGE (see [`CITATION.cff`](CITATION.cff))
+Hara, Toshifumi. (2026). *MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator* (Version 1.25.6) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25490597 (Concept DOI for all versions: https://doi.org/10.5281/zenodo.21832889; GitHub repository: https://github.com/tos-gene/MiRAGE; see [`CITATION.cff`](CITATION.cff))

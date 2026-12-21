@@ -1,5 +1,7 @@
 # MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator (`v1.25.6`)
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21832889.svg)](https://doi.org/10.5281/zenodo.21832889)
+[![DOI v1.25.6](https://zenodo.org/badge/DOI/10.5281/zenodo.25490597.svg)](https://doi.org/10.5281/zenodo.25490597)
 ![Version](https://img.shields.io/badge/release-v1.25.6%20%28schema%2031%29-0b6bcb)
 ![License](https://img.shields.io/badge/license-MIT-115e59)
 ![Python](https://img.shields.io/badge/python-%3E%3D3.10%20%7C%20zero--C--compile-1f7a4c)
@@ -224,5 +226,5 @@ git tag -a v1.25.6 -m "MiRAGE v1.25.6"
 ## Attribution, Citation, & License
 
 - **Third-Party Data Attribution**: MiRAGE uses TargetScanHuman 8.0 miRNA–target predictions, MirGeneDB mature sequence aliases, and Human Protein Atlas tissue RNA expression acquired locally at database-build time from official provider URLs (never bundled with the MIT source and never queried via live external APIs during user analysis; raw context++ scores are not exported in result CSVs). Follow all provider citation and licensing terms in [`THIRD_PARTY_DATA.md`](THIRD_PARTY_DATA.md).
-- **Software Citation**: Hara, Toshifumi. (2026). *MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator* (Version 1.25.6) [Computer software]. GitHub repository: https://github.com/tos-gene/MiRAGE (see [`CITATION.cff`](CITATION.cff))
+- **Software Citation**: Hara, Toshifumi. (2026). *MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator* (Version 1.25.6) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25490597 (Concept DOI for all versions: https://doi.org/10.5281/zenodo.21832889; GitHub repository: https://github.com/tos-gene/MiRAGE; see [`CITATION.cff`](CITATION.cff))
 - **License**: MiRAGE source code is released under the [MIT License](LICENSE). Third-party datasets and user inputs/outputs remain subject to their respective providers' or owners' terms.

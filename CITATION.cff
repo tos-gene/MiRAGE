@@ -7,6 +7,15 @@ authors:
     orcid: "https://orcid.org/0000-0002-6751-858X"
     affiliation: "Aichi Gakuin University"
 version: 1.25.6
+date-released: 2026-12-21
+doi: 10.5281/zenodo.25490597
+identifiers:
+  - type: doi
+    value: 10.5281/zenodo.21832889
+    description: "Zenodo concept DOI (all versions; always resolves to latest release)"
+  - type: doi
+    value: 10.5281/zenodo.25490597
+    description: "Zenodo version DOI for MiRAGE v1.25.6"
 url: "https://github.com/tos-gene/MiRAGE"
 repository-code: "https://github.com/tos-gene/MiRAGE"
 license: MIT
