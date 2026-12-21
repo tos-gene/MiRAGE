@@ -337,7 +337,7 @@ def render_modality_markdown(report: dict[str, Any]) -> str:
         f"| `GSE303781` Ligation `TruSeq` | `calibrated` ($R^{{0.72}}$) | `{arm_b['truseqMacroMean16']['hits_down_at_20']:.2f}` | `{arm_b['truseqMacroMean16']['hits_up_at_20']:.2f}` | `{arm_b['truseqMacroMean16']['roc_up_all']:.4f}` | `{arm_b['truseqMacroMean16']['cal_slope_all']:.4f}` |",
         f"| `GSE310325` 4N-UMI `AQ-seq` (3 reps) | `5nt_linear` ($R^{{1.0}}$) | `{arm_b['aqseqMacroMean16']['hits_down_at_20']:.2f}` | `{arm_b['aqseqMacroMean16']['hits_up_at_20']:.2f}` | `{arm_b['aqseqMacroMean16']['roc_up_all']:.4f}` | `{arm_b['aqseqMacroMean16']['cal_slope_all']:.4f}` |",
         "",
-        "## 4. Arm C — Chronic Precursor CRISPR KO (`GSE259373`/`GSE259374`), Honest 4-Clone Audit, & Uncentered 346-Allocation Independent-Library Empirical FPR",
+        "## 4. Arm C — Chronic Precursor CRISPR KO (`GSE259373`/`GSE259374`), Honest 4-Clone Audit, & Uncentered 346 Dependent Label Allocations",
         "",
         f"- **`MIR125B1` Single-Locus CRISPR KO**: `regimeBanner = {arm_c['mir125b1CrisprKo']['regimeBanner']}`, "
         f"deleted precursor loci = `{arm_c['mir125b1CrisprKo']['deletedPrecursorLoci']}`, "
@@ -855,7 +855,7 @@ def execute(db_path: Path, bench_dir: Path, ext_dir: Path, out_path: Path, *, co
             fp_6_clone += int(fq_cl < 0.05)
 
         # ------------------------------------------------------------------
-        # Arm C.2 (`D-02`): Uncentered 346-Allocation Independent-Library Empirical FPR Benchmark
+        # Arm C.2 (`D-02`): Uncentered 346 Dependent Label Allocations Benchmark
         # on Unmodified `GSE140218` (`24` Independent Biological Libraries Across `3` Experimental Batches)
         # ------------------------------------------------------------------
         design_24 = replay_lib.read_library_design(

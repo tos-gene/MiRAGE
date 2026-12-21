@@ -28,6 +28,7 @@ import uuid
 
 from mirage_core._runtime import engine_proxy as _ec
 from mirage_core.biophysics import (
+    RAW_AMPLITUDE_MODES,
     CALIBRATED_DEGRADATION_GAIN,
     CALIBRATED_FREE_AGO2_ACTIVITY_SCALE,
     CALIBRATED_INDIRECT_GAIN,
@@ -79,6 +80,92 @@ from mirage_core.types_and_constants import (
 __all__ = [
     'run_option_mirna_perturbation',
 ]
+
+def _tf_time_gate(hours: float, half_life: float) -> float:
+    return math.expm1(-math.log(2.0) * hours / max(0.5, half_life)) ** 2
+
+
+def _time_align_uncertainty(row, primary, total, hours, half_life, tf_active):
+    """Use the nominal transient and a conservative envelope of the steady ranges.
+
+    A scenario-specific survival fraction cannot in general be recovered from
+    the published steady log ratio. At fixed half-life S_B <= 1 bounds the
+    relaxation fraction between 1-exp(-k0*t) and 1. Sampled ranges remain
+    conditional on the scenarios explored. No steady extremum is a t witness.
+    """
+    zero = hours == 0.0
+    prim_point, total_point = round(primary, 8), round(total, 8)
+    steady_primary = float(row.get("primary_ago2_log2fc") or 0.0)
+    steady_total = float(row.get("log2_fold_change") or 0.0)
+    p_lo = float(row.get("primary_isoform_min_log2fc", steady_primary))
+    p_hi = float(row.get("primary_isoform_max_log2fc", steady_primary))
+    slow = -math.expm1(-math.log(2.0) * hours / half_life)
+    tf_weight = _tf_time_gate(hours, half_life) if tf_active else 0.0
+
+    def envelope(lo, hi):
+        def slow_effect(x):
+            if slow == 1.0:
+                return x
+            return math.log1p(slow * math.expm1(math.log(2.0) * x)) / math.log(2.0)
+        return (lo if lo <= 0 else slow_effect(lo), hi if hi >= 0 else slow_effect(hi))
+
+    unique = row.get("isoform_bound_guarantee") in {"exact_unique_configuration", "explicit_transcripts_provided"}
+    for prefix in ("primary_isoform", "isoform", "utr_only", "affinity", "apa_unmeasured", "locus_share"):
+        lo_key, hi_key = prefix + "_min_log2fc", prefix + "_max_log2fc"
+        if row.get(lo_key) is None or row.get(hi_key) is None:
+            continue
+        lo, hi = float(row[lo_key]), float(row[hi_key])
+        is_primary = prefix == "primary_isoform"
+        point = prim_point if is_primary else total_point
+        steady = steady_primary if is_primary else steady_total
+        single = (prefix == "locus_share" and row.get("locus_evaluated_grid_points") == 1)
+        exact = zero or single or (unique and lo == hi and abs(lo-steady) <= 1e-8)
+        if exact:
+            low = high = point
+        else:
+            # Include rounding error of inputs stored at 6 to 8 decimal places.
+            lo, hi = min(steady, lo)-1e-6, max(steady, hi)+1e-6
+            if tf_active and not is_primary:
+                # T = P + F. With no joint witness use the full interval
+                # difference for F. Auxiliary sweeps without primary bounds
+                # cannot establish a transient range in a TF cascade.
+                if prefix not in ("isoform", "utr_only"):
+                    row[lo_key] = row[hi_key] = None
+                    if prefix == "locus_share":
+                        row["locus_direction_robust"] = row["locus_interior_sign_flip"] = None
+                    continue
+                a, b = min(steady_primary, p_lo)-1e-6, max(steady_primary, p_hi)+1e-6
+                low, high = envelope(a, b)
+                low += (lo - b) * tf_weight
+                high += (hi - a) * tf_weight
+            else:
+                low, high = envelope(lo, hi)
+            low = math.floor(min(low, point) * 1e8) / 1e8
+            high = math.ceil(max(high, point) * 1e8) / 1e8
+        row[lo_key], row[hi_key] = low, high
+        if prefix == "locus_share":
+            row["locus_direction_robust"] = low > 1e-4 or high < -1e-4
+            row["locus_interior_sign_flip"] = False if exact else None
+        if prefix not in ("primary_isoform", "isoform", "utr_only"):
+            continue
+        if prefix != "utr_only":
+            for side, value in (("min", low), ("max", high)):
+                row[f"{prefix}_outer_{side}_log2fc"] = value if exact else None
+                row[f"{prefix}_achieved_{side}_log2fc"] = point if exact else None
+        row[prefix + "_sign_status"] = "sign_flip_excluded" if exact else "unresolved"
+        row[prefix + "_candidate_1_5x_status"] = (
+            ("robustly_included_1_5x" if abs(point) >= math.log2(1.5) else "robustly_excluded_1_5x")
+            if exact else "unresolved"
+        )
+        if not is_primary:
+            row[prefix + "_direction_robust"] = True if exact else "indeterminate"
+            row[prefix + "_threshold_1_5x_robust"] = True if exact else "indeterminate"
+            row[prefix + "_bound_guarantee"] = (
+                "exact_zero_time" if zero else "exact_unique_configuration" if exact
+                else "transient_envelope_evaluated_scenarios_only"
+            )
+    row["apa_assumption_dependent_1_5x"] = False if zero else None
+
 
 def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], results_root: Path) -> dict[str, Any]:
     job_id = str(payload.get("jobId") or "").strip()
@@ -3827,6 +3914,155 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                     row["isoform_candidate_1_5x_status"] = "robustly_excluded_1_5x"
                     row["isoform_threshold_1_5x_robust"] = True
 
+        # Unified pre-steady-state time-course relaxation (`Ext-2`):
+        # - Unspecified / None / "" -> steady state (`t = +inf`).
+        # - `0` / `0.0` -> exact baseline (`m_g(0) = m_g^(A)`, zero change, continuous as `t -> 0+`).
+        # - `< 0` / non-finite -> raises `ValueError`.
+        # Recomputes surviving molecule units, `dataB_tpm`, `compositional_closure_gamma`, `compositional_tpm_log2fc`,
+        # channel attributions, and candidate tables AT `t` so all compositional identities hold to rounding precision!
+        assay_hours_s2: float | None = None
+        for _src_d in (
+            payload,
+            payload.get("options") if isinstance(payload.get("options"), dict) else None,
+            state.get("options") if isinstance(state.get("options"), dict) else None,
+            state,
+        ):
+            if isinstance(_src_d, dict) and "assayDurationHours" in _src_d:
+                _raw_ah = _src_d.get("assayDurationHours")
+                if _raw_ah in (None, ""):
+                    assay_hours_s2 = None
+                else:
+                    if isinstance(_raw_ah, bool):
+                        raise ValueError("assayDurationHours must be a non-negative number of hours or None.")
+                    _val_ah = float(_raw_ah)
+                    if not math.isfinite(_val_ah) or _val_ah < 0.0:
+                        raise ValueError("assayDurationHours must be a finite non-negative number (>= 0) or None.")
+                    assay_hours_s2 = _val_ah
+                break
+        sidecar_atlas_s2 = _ec.get_biophysical_sidecar_atlas()
+
+        if assay_hours_s2 is not None and data_b_rows:
+            tot_tpm_a_t = math.fsum(max(0.0, float(r_t.get("dataA_tpm") or 0.0)) for r_t in data_b_rows)
+            if tot_tpm_a_t <= 0.0:
+                tot_tpm_a_t = 1_000_000.0
+            unnorm_b_t: list[float] = []
+            lfc_t_list: list[float] = []
+            time_params = {}
+            for r_t in data_b_rows:
+                g_t = str(r_t.get("Gene_Symbol") or "")
+                tpm_a_g = max(0.0, float(r_t.get("dataA_tpm") or 0.0))
+                s_a_g = float(survival_factor_a.get(g_t, 0.0)) if survival_factor_a else 0.0
+                if not (0.0 < s_a_g <= 1.0):
+                    s_a_g = 1.0 / max(1.0, float(r_t.get("correction_R") or r_t.get("repression_headroom_fold") or 1.0))
+                hl_g = sidecar_atlas_s2.get_gene_basal_halflife_hours(g_t, 9.0)
+                time_params[g_t] = (s_a_g, hl_g)
+                if tpm_a_g <= 0.0:
+                    _time_align_uncertainty(r_t, 0.0, 0.0, 0.0, hl_g, False)
+                    unnorm_b_t.append(0.0)
+                    lfc_t_list.append(0.0)
+                    continue
+                if assay_hours_s2 == 0.0:
+                    prim_t = 0.0
+                    tf_t = 0.0
+                    lfc_t = 0.0
+                else:
+                    lfc_ss = (
+                        float(r_t["log2_fold_change"])
+                        if isinstance(r_t.get("log2_fold_change"), (int, float)) and math.isfinite(float(r_t["log2_fold_change"]))
+                        else 0.0
+                    )
+                    tf_ss = float(r_t.get("tf_cascade_log2fc") or 0.0)
+                    prim_ss_raw = r_t.get("primary_ago2_log2fc")
+                    prim_ss = float(prim_ss_raw) if isinstance(prim_ss_raw, (int, float)) and math.isfinite(float(prim_ss_raw)) else (lfc_ss - tf_ss)
+                    prim_t = _ec.apply_pre_steady_state_relaxation(
+                        prim_ss,
+                        baseline_survival=s_a_g,
+                        assay_duration_hours=assay_hours_s2,
+                        basal_half_life_hours=hl_g,
+                    )
+                    if abs(tf_ss) > 1e-12:
+                        # Second-order delayed transcriptional relaxation (`O(t^2)` at `t -> 0+`, `tf_ss` as `t -> +inf`)
+                        tf_gate = _tf_time_gate(assay_hours_s2, hl_g)
+                        tf_t = tf_ss * tf_gate
+                    else:
+                        tf_t = 0.0
+                    lfc_t = prim_t + tf_t
+
+                # Scale primary counterfactual attribution channels so their sum matches `prim_t`
+                prim_ss_prev = float(r_t.get("primary_ago2_log2fc") or 0.0)
+                # Limit of prim(t) / prim_ss at exact cancellation.
+                ch_sc = (prim_t / prim_ss_prev if prim_ss_prev else
+                         -math.expm1(-math.log(2.0) * assay_hours_s2 / (hl_g * s_a_g)))
+                for ch_col in ("perturbed_mirna_log2fc", "endogenous_displacement_log2fc", "sibling_family_log2fc", "other_mirnas_log2fc"):
+                    if isinstance(r_t.get(ch_col), (int, float)):
+                        r_t[ch_col] = round(float(r_t[ch_col]) * ch_sc, 6)
+                if isinstance(r_t.get("nonlinear_interaction_log2fc"), (int, float)):
+                    p_c = float(r_t.get("perturbed_mirna_log2fc") or 0.0)
+                    s_c = float(r_t.get("sibling_family_log2fc") or 0.0)
+                    o_c = float(r_t.get("other_mirnas_log2fc") or 0.0)
+                    r_t["nonlinear_interaction_log2fc"] = round(prim_t - (p_c + s_c + o_c), 6)
+                if isinstance(r_t.get("attribution_reconstruction_error_log2fc"), (int, float)):
+                    r_t["attribution_reconstruction_error_log2fc"] = round(
+                        float(r_t["attribution_reconstruction_error_log2fc"]) * ch_sc, 8
+                    )
+                _time_align_uncertainty(r_t, prim_t, lfc_t, assay_hours_s2, hl_g, tf_cascade_eta > 0.0)
+                r_t["primary_ago2_log2fc"] = round(prim_t, 8)
+                r_t["tf_cascade_log2fc"] = round(tf_t, 8)
+                lfc_r8 = round(lfc_t, 8)
+                lfc_t_list.append(lfc_r8)
+                unnorm_b_t.append(tpm_a_g * math.pow(2.0, lfc_r8))
+
+            tot_unnorm_b_t = math.fsum(unnorm_b_t)
+            gamma_t = (tot_tpm_a_t / tot_unnorm_b_t) if tot_unnorm_b_t > 0.0 else 1.0
+            if assay_hours_s2 == 0.0:
+                gamma_t = 1.0
+            gamma_t_r10 = round(gamma_t, 10)
+            for idx_rt, r_t in enumerate(data_b_rows):
+                g_t = str(r_t.get("Gene_Symbol") or "")
+                tpm_a_g = max(0.0, float(r_t.get("dataA_tpm") or 0.0))
+                lfc_v8 = lfc_t_list[idx_rt]
+                if tpm_a_g <= 0.0:
+                    tpm_b_g = 0.0
+                    comp_lfc_g = 0.0
+                elif assay_hours_s2 == 0.0:
+                    tpm_b_g = tpm_a_g
+                    comp_lfc_g = 0.0
+                else:
+                    tpm_b_g = (unnorm_b_t[idx_rt] / max(1e-18, tot_unnorm_b_t)) * tot_tpm_a_t
+                    comp_lfc_g = round(math.log2(max(1e-30, tpm_b_g) / tpm_a_g), 8)
+                data_b_map[g_t] = tpm_b_g
+                r_t["dataB_tpm"] = round(tpm_b_g, 8)
+                r_t["compositional_closure_gamma"] = gamma_t_r10
+                r_t["compositional_tpm_log2fc"] = comp_lfc_g
+                r_t["log2_fold_change"] = lfc_v8
+                if abs(lfc_v8) <= 1e-11:
+                    r_t["direction"] = "unchanged"
+                    r_t["fold_change"] = 1.0
+                    if assay_hours_s2 == 0.0:
+                        r_t["zero_effect_reason"] = "zero_assay_duration_baseline"
+                elif lfc_v8 > 0.0:
+                    r_t["direction"] = "up"
+                    r_t["fold_change"] = round(math.pow(2.0, lfc_v8), 8)
+                    r_t["zero_effect_reason"] = ""
+                else:
+                    r_t["direction"] = "down"
+                    r_t["fold_change"] = round(math.pow(2.0, -lfc_v8), 8)
+                    r_t["zero_effect_reason"] = ""
+
+            # Do not display steady-state witnesses or counts as measurements at t.
+            iso_ambig_genes = []
+            joint_witnesses_by_gene = {}
+            pert_aff_certified = pert_aff_witness_verified = False
+            affinity_assumption_dependent_genes = []
+            affinity_undetermined_genes = [] if assay_hours_s2 == 0 else list(pert_aff_disc_genes)
+            pert_primary_aff_bounds_by_gene = {}
+            pert_aff_bounds_by_gene = {}
+            isoform_cooccurrence_summary["timeScope"] = "finite_time_conditional_envelopes"
+            if isinstance(locus_diagnostics, dict) and "topLocusDirectionRobustTargets" in locus_diagnostics:
+                locus_diagnostics.update(locusDirectionRobustDirectTargetCount=None,
+                                         interiorSignFlipDirectTargetCount=None,
+                                         topLocusDirectionRobustTargets=[])
+
         # Single authoritative final-table uncertainty aggregator (Round-21 Item 8):
         # Independently aggregates `signFlipCount`, `candidateInclusionFlipCount1_5x` (NEVER conflating sub-1.5x sign flips
         # with 1.5x candidate list entry/exit!), `indeterminateRobustnessGeneCount`, `ambiguousGeneCount`, and `topAmbiguousGenes`
@@ -4007,7 +4243,7 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
         isoform_cooccurrence_summary["jointSignAndAffinityWitnessesByGene"] = joint_witnesses_by_gene
 
         # Exogenous/unmeasured fine-grid dose-range stability across [5%, 10%, 15%, 25%, 35%, 45%, 50%] loaded-pool share (Section 7A)
-        eval_dose_stability = (not point_prediction_only_s2) and _ec.parse_bool_flag(payload.get("evaluateDoseStability"), default=True)
+        eval_dose_stability = assay_hours_s2 != 0.0 and (not point_prediction_only_s2) and _ec.parse_bool_flag(payload.get("evaluateDoseStability"), default=True)
         raw_dose_grid = payload.get("doseGridShares")
         if isinstance(raw_dose_grid, list) and len(raw_dose_grid) >= 2:
             base_dose_grid = sorted({round(float(x), 6) for x in raw_dose_grid if 0.0 < float(x) < 1.0})
@@ -4030,6 +4266,21 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
         ):
             eval_dose_grid = sorted({round(float(d_v), 6) for d_v in ([0.05, 0.50, float(occupancy)] + base_dose_grid)})
             dose_lfc_maps: dict[float, dict[str, float]] = {}
+
+            def at_time(primary_map, tf_map=None):
+                if assay_hours_s2 is None:
+                    if tf_map is None:
+                        return primary_map
+                    return {g: y + tf_map.get(g, 0.0) for g, y in primary_map.items()}
+                out = {}
+                for g, y in primary_map.items():
+                    sa, hl = time_params[g]
+                    yp = _ec.apply_pre_steady_state_relaxation(
+                        y, baseline_survival=sa, basal_half_life_hours=hl, assay_duration_hours=assay_hours_s2)
+                    yt = tf_map.get(g, 0.0) * _tf_time_gate(assay_hours_s2, hl) if tf_map else 0.0
+                    out[g] = round(yp + yt, 8)
+                return out
+
             nominal_map = {
                 str(r["Gene_Symbol"]): (
                     float(r["log2_fold_change"])
@@ -4094,12 +4345,9 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                             masked_tf_drivers=masked_tf_drivers_pert,
                             conn=conn,
                         )
-                        dose_lfc_maps[d_occ] = {
-                            g_k: d_fast_prim[g_k] + d_casc_delta.get(g_k, 0.0)
-                            for g_k in d_fast_prim
-                        }
+                        dose_lfc_maps[d_occ] = at_time(d_fast_prim, d_casc_delta)
                     else:
-                        dose_lfc_maps[d_occ] = d_fast_prim
+                        dose_lfc_maps[d_occ] = at_time(d_fast_prim)
                     continue
                 d_sim = _ec.simulate_expression_profile(
                     conn,
@@ -4193,19 +4441,16 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                         masked_tf_drivers=masked_tf_drivers_pert,
                         conn=conn,
                     )
-                    dose_lfc_maps[d_occ] = {
-                        g_k: d_prim_fc[g_k] + d_casc_delta.get(g_k, 0.0)
-                        for g_k in d_prim_fc
-                    }
+                    dose_lfc_maps[d_occ] = at_time(d_prim_fc, d_casc_delta)
                 else:
-                    dose_lfc_maps[d_occ] = {
+                    dose_lfc_maps[d_occ] = at_time({
                         str(r["Gene_Symbol"]): (
                             float(r["log2_fold_change"])
                             if isinstance(r["log2_fold_change"], (int, float)) and math.isfinite(float(r["log2_fold_change"]))
                             else 0.0
                         )
                         for r in d_s1
-                    }
+                    })
             d_min_key = eval_dose_grid[0]
             d_max_key = eval_dose_grid[-1]
             map_5 = dose_lfc_maps.get(0.05, dose_lfc_maps[d_min_key])
@@ -4394,154 +4639,6 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                 row["dose_top20_up_stable_5_to_50"] = None
                 row["dose_top20_stable"] = None
                 row["dose_top20_all_grid"] = None
-
-        # Unified pre-steady-state time-course relaxation (`Ext-2`):
-        # - Unspecified / None / "" -> steady state (`t = +inf`).
-        # - `0` / `0.0` -> exact baseline (`m_g(0) = m_g^(A)`, zero change, continuous as `t -> 0+`).
-        # - `< 0` / non-finite -> raises `ValueError`.
-        # Recomputes surviving molecule units, `dataB_tpm`, `compositional_closure_gamma`, `compositional_tpm_log2fc`,
-        # channel attributions, and candidate tables AT `t` so all compositional identities hold to rounding precision!
-        assay_hours_s2: float | None = None
-        _found_assay_key = False
-        for _src_d in (
-            payload,
-            payload.get("options") if isinstance(payload.get("options"), dict) else None,
-            state.get("options") if isinstance(state.get("options"), dict) else None,
-            state,
-        ):
-            if isinstance(_src_d, dict) and "assayDurationHours" in _src_d:
-                _raw_ah = _src_d.get("assayDurationHours")
-                _found_assay_key = True
-                if _raw_ah in (None, ""):
-                    assay_hours_s2 = None
-                else:
-                    if isinstance(_raw_ah, bool):
-                        raise ValueError("assayDurationHours must be a non-negative number of hours or None.")
-                    _val_ah = float(_raw_ah)
-                    if not math.isfinite(_val_ah) or _val_ah < 0.0:
-                        raise ValueError("assayDurationHours must be a finite non-negative number (>= 0) or None.")
-                    assay_hours_s2 = _val_ah
-                break
-        sidecar_atlas_s2 = _ec.get_biophysical_sidecar_atlas()
-
-        if assay_hours_s2 is not None and data_b_rows:
-            tot_tpm_a_t = math.fsum(max(0.0, float(r_t.get("dataA_tpm") or 0.0)) for r_t in data_b_rows)
-            if tot_tpm_a_t <= 0.0:
-                tot_tpm_a_t = 1_000_000.0
-            unnorm_b_t: list[float] = []
-            lfc_t_list: list[float] = []
-            for r_t in data_b_rows:
-                g_t = str(r_t.get("Gene_Symbol") or "")
-                tpm_a_g = max(0.0, float(r_t.get("dataA_tpm") or 0.0))
-                if tpm_a_g <= 0.0:
-                    unnorm_b_t.append(0.0)
-                    lfc_t_list.append(0.0)
-                    continue
-                if assay_hours_s2 == 0.0:
-                    prim_t = 0.0
-                    tf_t = 0.0
-                    lfc_t = 0.0
-                else:
-                    lfc_ss = (
-                        float(r_t["log2_fold_change"])
-                        if isinstance(r_t.get("log2_fold_change"), (int, float)) and math.isfinite(float(r_t["log2_fold_change"]))
-                        else 0.0
-                    )
-                    tf_ss = float(r_t.get("tf_cascade_log2fc") or 0.0)
-                    prim_ss_raw = r_t.get("primary_ago2_log2fc")
-                    prim_ss = float(prim_ss_raw) if isinstance(prim_ss_raw, (int, float)) and math.isfinite(float(prim_ss_raw)) else (lfc_ss - tf_ss)
-                    s_a_g = float(survival_factor_a.get(g_t, 0.0)) if survival_factor_a else 0.0
-                    if not (0.0 < s_a_g <= 1.0):
-                        s_a_g = 1.0 / max(1.0, float(r_t.get("correction_R") or r_t.get("repression_headroom_fold") or 1.0))
-                    hl_g = sidecar_atlas_s2.get_gene_basal_halflife_hours(g_t, 9.0)
-                    prim_t = _ec.apply_pre_steady_state_relaxation(
-                        prim_ss,
-                        baseline_survival=s_a_g,
-                        assay_duration_hours=assay_hours_s2,
-                        basal_half_life_hours=hl_g,
-                    )
-                    if abs(tf_ss) > 1e-12:
-                        # Second-order delayed transcriptional relaxation (`O(t^2)` at `t -> 0+`, `tf_ss` as `t -> +inf`)
-                        k_tf_g = math.log(2.0) / max(0.5, hl_g)
-                        tf_gate = (1.0 - math.exp(-min(40.0, k_tf_g * assay_hours_s2))) ** 2
-                        tf_t = tf_ss * tf_gate
-                    else:
-                        tf_t = 0.0
-                    lfc_t = prim_t + tf_t
-
-                if abs(lfc_t) <= 1e-11:
-                    lfc_t = 0.0
-                    prim_t = 0.0 if abs(prim_t) <= 1e-11 else prim_t
-                    tf_t = 0.0 if abs(tf_t) <= 1e-11 else tf_t
-                # Scale primary counterfactual attribution channels so their sum matches `prim_t`
-                prim_ss_prev = float(r_t.get("primary_ago2_log2fc") or 0.0)
-                ch_sc = 0.0 if (assay_hours_s2 == 0.0 or abs(prim_ss_prev) <= 1e-12) else (prim_t / prim_ss_prev)
-                for ch_col in ("perturbed_mirna_log2fc", "endogenous_displacement_log2fc", "sibling_family_log2fc", "other_mirnas_log2fc"):
-                    if isinstance(r_t.get(ch_col), (int, float)):
-                        r_t[ch_col] = round(float(r_t[ch_col]) * ch_sc, 6)
-                if isinstance(r_t.get("nonlinear_interaction_log2fc"), (int, float)):
-                    p_c = float(r_t.get("perturbed_mirna_log2fc") or 0.0)
-                    s_c = float(r_t.get("sibling_family_log2fc") or 0.0)
-                    o_c = float(r_t.get("other_mirnas_log2fc") or 0.0)
-                    r_t["nonlinear_interaction_log2fc"] = round(prim_t - (p_c + s_c + o_c), 6)
-                if isinstance(r_t.get("attribution_reconstruction_error_log2fc"), (int, float)):
-                    r_t["attribution_reconstruction_error_log2fc"] = round(
-                        float(r_t["attribution_reconstruction_error_log2fc"]) * ch_sc, 8
-                    )
-                r_t["primary_ago2_log2fc"] = round(prim_t, 8)
-                r_t["tf_cascade_log2fc"] = round(tf_t, 8)
-                if assay_hours_s2 == 0.0:
-                    for b_col in (
-                        "isoform_min_log2fc", "isoform_max_log2fc", "isoform_outer_min_log2fc", "isoform_outer_max_log2fc",
-                        "isoform_achieved_min_log2fc", "isoform_achieved_max_log2fc",
-                        "primary_isoform_min_log2fc", "primary_isoform_max_log2fc",
-                        "primary_isoform_outer_min_log2fc", "primary_isoform_outer_max_log2fc",
-                        "primary_isoform_achieved_min_log2fc", "primary_isoform_achieved_max_log2fc",
-                        "utr_only_min_log2fc", "utr_only_max_log2fc", "affinity_min_log2fc", "affinity_max_log2fc",
-                        "dose_min_log2fc", "dose_max_log2fc", "apa_unmeasured_min_log2fc", "apa_unmeasured_max_log2fc",
-                    ):
-                        if b_col in r_t:
-                            r_t[b_col] = 0.0
-                lfc_r8 = round(lfc_t, 8)
-                lfc_t_list.append(lfc_r8)
-                unnorm_b_t.append(tpm_a_g * math.pow(2.0, lfc_r8))
-
-            tot_unnorm_b_t = math.fsum(unnorm_b_t)
-            gamma_t = (tot_tpm_a_t / tot_unnorm_b_t) if tot_unnorm_b_t > 0.0 else 1.0
-            if assay_hours_s2 == 0.0:
-                gamma_t = 1.0
-            gamma_t_r10 = round(gamma_t, 10)
-            for idx_rt, r_t in enumerate(data_b_rows):
-                g_t = str(r_t.get("Gene_Symbol") or "")
-                tpm_a_g = max(0.0, float(r_t.get("dataA_tpm") or 0.0))
-                lfc_v8 = lfc_t_list[idx_rt]
-                if tpm_a_g <= 0.0:
-                    tpm_b_g = 0.0
-                    comp_lfc_g = 0.0
-                elif assay_hours_s2 == 0.0:
-                    tpm_b_g = tpm_a_g
-                    comp_lfc_g = 0.0
-                else:
-                    tpm_b_g = (unnorm_b_t[idx_rt] / max(1e-18, tot_unnorm_b_t)) * tot_tpm_a_t
-                    comp_lfc_g = round(math.log2(max(1e-30, tpm_b_g) / tpm_a_g), 8)
-                data_b_map[g_t] = tpm_b_g
-                r_t["dataB_tpm"] = round(tpm_b_g, 8)
-                r_t["compositional_closure_gamma"] = gamma_t_r10
-                r_t["compositional_tpm_log2fc"] = comp_lfc_g
-                r_t["log2_fold_change"] = lfc_v8
-                if abs(lfc_v8) <= 1e-11:
-                    r_t["direction"] = "unchanged"
-                    r_t["fold_change"] = 1.0
-                    if assay_hours_s2 == 0.0:
-                        r_t["zero_effect_reason"] = "zero_assay_duration_baseline"
-                elif lfc_v8 > 0.0:
-                    r_t["direction"] = "up"
-                    r_t["fold_change"] = round(math.pow(2.0, lfc_v8), 8)
-                    r_t["zero_effect_reason"] = ""
-                else:
-                    r_t["direction"] = "down"
-                    r_t["fold_change"] = round(math.pow(2.0, -lfc_v8), 8)
-                    r_t["zero_effect_reason"] = ""
 
         # Synchronize `mechanism_class`, `changed_1_5x_rows`, `changed_2_0x_rows`, and `validation_recommendations`
         changed_1_5x_rows, changed_2_0x_rows, validation_recommendations = _ec._reclassify_and_rebuild_perturbation_tables(
@@ -5086,7 +5183,7 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
 
     _sf_a_cal = survival_factor_a or {}
     _thr_15_cal = math.log2(1.5) - 1e-9
-    _is_uncal_s2 = amplitude_calibration_mode_s2 in {"none", "off", "uncalibrated"}
+    _is_uncal_s2 = amplitude_calibration_mode_s2 in RAW_AMPLITUDE_MODES
     _static_sign_mult = 1.0 if direction == "up" else (-1.0 if direction == "down" else 0.0)
     for r_cal in data_b_rows:
         g_cal = str(r_cal.get("Gene_Symbol") or "")
@@ -5106,6 +5203,9 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
             and (pert_ch_v is None or pert_ch_v == 0.0)
             and (disp_ch_v is None or disp_ch_v == 0.0)
             and tf_ch_v == 0.0
+            and not r_cal.get("sibling_family_log2fc")
+            and not r_cal.get("other_mirnas_log2fc")
+            and not r_cal.get("nonlinear_interaction_log2fc")
         ):
             eff_sa0 = s_a_true if (0.0 < s_a_true <= 1.0) else (1.0 / corr_fb)
             raw_headroom_lfc_v = -math.log2(max(1e-6, min(1.0, eff_sa0)))
@@ -5196,7 +5296,7 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
                 calibrated_down_1_5x_cnt += 1
         r_cal.setdefault("apa_unmeasured_min_log2fc", round(raw_lfc_v, 6))
         r_cal.setdefault("apa_unmeasured_max_log2fc", round(raw_lfc_v, 6))
-        r_cal["apa_assumption_dependent_1_5x"] = bool(
+        r_cal["apa_assumption_dependent_1_5x"] = None if assay_hours_s2 else bool(
             bool(r_cal.get("apa_assumption_dependent_1_5x"))
             or str(r_cal.get("isoform_candidate_1_5x_status") or "") == "apa_assumption_dependent_1_5x"
         )
@@ -5340,7 +5440,7 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
             max_abs_delta_vs_ts = abs(d_ts)
         m_lfc = float(
             r_sp.get("calibrated_log2_fold_change")
-            if amplitude_calibration_mode_s2 not in {"none", "off", "uncalibrated"}
+            if amplitude_calibration_mode_s2 not in RAW_AMPLITUDE_MODES
             else r_sp.get("log2_fold_change") or 0.0
         )
         st_lfc = float(r_sp.get("static_targetscan_pred_log2fc") or 0.0)
@@ -5573,7 +5673,7 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
     }
 
     plot_y_axis_limit = 2.0
-    _use_cal_plot_y = amplitude_calibration_mode_s2 not in {"none", "off", "uncalibrated", "raw_biophysical"}
+    _use_cal_plot_y = amplitude_calibration_mode_s2 not in RAW_AMPLITUDE_MODES
     _plot_y_col = "calibrated_log2_fold_change" if _use_cal_plot_y else "log2_fold_change"
     expressed_all_rows = [r for r in data_b_rows if float(r.get("dataA_tpm", 0.0)) > 0.0]
     hist_bin_edges = [-2.0 + 0.25 * k for k in range(17)]  # 16 bins spanning [-2.0, +2.0]
@@ -5680,6 +5780,8 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
     has_custom_utr_seqs = bool(state.get("utrSequenceIsoforms") or payload.get("utrSequences") or payload.get("utrSequencesText"))
     has_sample_rna_bg = bool(state.get("baselineRnaSource") == "user_provided" or state.get("hasCustomBaselineRna"))
     scope_flags: list[str] = []
+    if assay_hours_s2 is not None:
+        scope_flags.append("finite_time_scenario_envelopes_not_sharp_extrema")
     is_chronic_or_ko_regime = bool(
         tf_cascade_mode == "chronic"
         or preset_code in {"down_ko", "crispr_ko", "cluster_ko", "antagomir_kd", "lna_antagomir", "tough_decoy"}
@@ -5895,4 +5997,3 @@ def run_option_mirna_perturbation(db_path: Path, payload: dict[str, Any], result
         ret_pert_dict["inMemoryChanged1_5xRows"] = changed_1_5x_rows
         ret_pert_dict["inMemoryChanged2xRows"] = changed_2_0x_rows
     return ret_pert_dict
-

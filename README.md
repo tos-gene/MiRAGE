@@ -1,6 +1,6 @@
-# MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator (`v1.25.5`)
+# MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator (`v1.25.6`)
 
-![Version](https://img.shields.io/badge/release-v1.25.5%20%28schema%2031%29-0b6bcb)
+![Version](https://img.shields.io/badge/release-v1.25.6%20%28schema%2031%29-0b6bcb)
 ![License](https://img.shields.io/badge/license-MIT-115e59)
 ![Python](https://img.shields.io/badge/python-%3E%3D3.10%20%7C%20zero--C--compile-1f7a4c)
 ![Backend](https://img.shields.io/badge/solver-NumPy%20%2B%20pure--Python-5a4fcf)
@@ -8,7 +8,7 @@
 
 **MiRAGE** models competition for a finite pool of guide-loaded AGO2. Use it to compare direct repression, displacement of endogenous guides and the predicted net mRNA change under explicit assumptions. It cannot establish a causal mechanism from expression data alone.
 
-The current release is `v1.25.5`, state schema `31`, preset `paper_benchmark_v1_25_5`. The reference database and v1.25.4 atlas are unchanged. Recompute the baseline after upgrading. Older preset IDs select historical options on the current solver. Use an archived executable to reproduce a prior release exactly.
+The current release is `v1.25.6`, state schema `31`, preset `paper_benchmark_v1_25_6`. The reference database and v1.25.4 atlas are unchanged. Recompute the baseline after upgrading. Older preset IDs select historical options on the current solver. Use an archived executable to reproduce a prior release exactly.
 
 ---
 
@@ -101,38 +101,42 @@ print(pert["wetlabProtocolCard"]["markdownProtocol"])
 
 The [assessment ledger](data/validation/goal_evaluation_summary.json) separates software and public-data checks from the prospective evidence required for full scientific readiness. A passing computational suite does not measure the proportion of correct biological predictions.
 
+In v1.25.6 the finite-time prediction, uncertainty summaries and dose checks use the same assay duration. A `transient_envelope_evaluated_scenarios_only` interval can contain unattained values. Treat an unresolved threshold or sign change as unknown. Zero hours gives the baseline. Omit the duration to compute steady state.
+
+The [version comparison](data/validation/v1_25_6_release_accuracy.json) records per-contrast scores and prediction digests. The v1.25.3 row uses its settings on the v1.25.4 solver. The other historical rows use tagged code. See [release notes](RELEASE_NOTES.md) for interpretation.
+
 ### EXT-01 · Acute development series
 
-The [ablation table](data/validation/v1_25_5_ablation_table.md) and [primary scores](data/validation/v1_25_5_library_benchmark.json) cover 58 GEO libraries and 28 contrasts. Two libraries for each of 28 perturbations contribute 56 treated observations. The other libraries can contribute controls. These are comparisons with other transfections in the same batch. They share controls. The data have been used during development, including gain calibration.
+The [ablation table](data/validation/v1_25_6_ablation_table.md) and [primary scores](data/validation/v1_25_6_library_benchmark.json) cover 58 GEO libraries and 28 contrasts. Two libraries for each of 28 perturbations contribute 56 treated observations. The other libraries can contribute controls. These are comparisons with other transfections in the same batch. They share controls. The data have been used during development, including gain calibration.
 
 For each held-out contrast, exclude training contrasts sharing any treated or control GSM. The residual analysis weights within-batch replicate correlations by replicate count. Its eight-batch inference conditions on model predictions and is exploratory. Historical presets in the ablation table use the current code.
 
 ```bash
 python3 scripts/replay_geo_libraries.py --db "$DB" --bench-dir "$BENCH" --library-dir "$LIBRARIES" --out first.json
 python3 scripts/replay_geo_libraries.py --db "$DB" --bench-dir "$BENCH" --library-dir "$LIBRARIES" --compare-with first.json \
-  --out data/validation/v1_25_5_library_benchmark.json --ablation-md-out data/validation/v1_25_5_ablation_table.md
+  --out data/validation/v1_25_6_library_benchmark.json --ablation-md-out data/validation/v1_25_6_ablation_table.md
 ```
 
 ### EXT-02 · External comparisons with mock controls
 
-The [locked protocol](data/validation/v1_25_5_external_protocol.json), [study table](data/validation/v1_25_5_external_study_table.md) and [primary results](data/validation/v1_25_5_external_mock_validation.json) cover two retrospective studies. The two contrasts in each study share controls. Prior access to published outcomes limits claims of prospective generalization.
+The [locked protocol](data/validation/v1_25_6_external_protocol.json), [study table](data/validation/v1_25_6_external_study_table.md) and [primary results](data/validation/v1_25_6_external_mock_validation.json) cover two retrospective studies. The two contrasts in each study share controls. Prior access to published outcomes limits claims of prospective generalization.
 
 The external [miRBooking CLI](https://github.com/major-lab/mirbooking) requires FASTA accessions matching the transcript and guide tables. The wrapper combines one pM quantity per accession and accepts a seed score table via `MIRBOOKING_SEED_SCORES` where required. Report official results only when `officialExecuted` is true and both conditions cover the evaluation set. An internal mass-action reference is listed separately.
 
 ```bash
 python3 scripts/replay_external_hela.py --db "$DB" --bench-dir "$BENCH" --library-dir "$LIBRARIES" --out external-first.json
 python3 scripts/replay_external_hela.py --db "$DB" --bench-dir "$BENCH" --library-dir "$LIBRARIES" --compare-with external-first.json \
-  --out data/validation/v1_25_5_external_mock_validation.json --table-out data/validation/v1_25_5_external_study_table.md
+  --out data/validation/v1_25_6_external_mock_validation.json --table-out data/validation/v1_25_6_external_study_table.md
 ```
 
 ### EXT-04 · Exposure, cross-platform and chronic comparisons
 
-See the [table](data/validation/v1_25_5_modality_table.md) and [underlying results](data/validation/v1_25_5_modality_and_chronic_benchmark.json). Total small-RNA shares and purified AGO2 preparations measure different quantities from cellular AGO2 loading. The 346 balanced label allocations reuse 24 libraries. Each allocation is flagged when any tested direction has an unrounded BH q value below 0.05. The observed fraction describes these allocations only. A four-clone comparison has just six labeled allocations.
+See the [table](data/validation/v1_25_6_modality_table.md) and [underlying results](data/validation/v1_25_6_modality_and_chronic_benchmark.json). Total small-RNA shares and purified AGO2 preparations measure different quantities from cellular AGO2 loading. The 346 balanced label allocations reuse 24 libraries. Each allocation is flagged when any tested direction has an unrounded BH q value below 0.05. The observed fraction describes these allocations only. A four-clone comparison has just six labeled allocations.
 
 ```bash
 python3 scripts/replay_modality_and_chronic.py --db "$DB" --bench-dir "$BENCH" --ext-dir "$LIBRARIES" --out ext04-first.json
 python3 scripts/replay_modality_and_chronic.py --db "$DB" --bench-dir "$BENCH" --ext-dir "$LIBRARIES" --compare-with ext04-first.json \
-  --out data/validation/v1_25_5_modality_and_chronic_benchmark.json --md-out data/validation/v1_25_5_modality_table.md
+  --out data/validation/v1_25_6_modality_and_chronic_benchmark.json --md-out data/validation/v1_25_6_modality_table.md
 ```
 
 For the history of these analyses see the [changelog](CHANGELOG.md) and [release notes](RELEASE_NOTES.md).
@@ -144,7 +148,7 @@ For the history of these analyses see the [changelog](CHANGELOG.md) and [release
 - `server/app.py` & `server/analysis.py`: read-only `site-packages`-safe bounded HTTP server (`Host`/`Origin`/`Sec-Fetch-Site`/`Content-Type` DNS-rebinding & CSRF guards) and legacy compatibility entrypoints
 - `sql/schema.sql`, `scripts/init_db.py`, `scripts/fetch_reference_data.py`, `scripts/import_hpa_expression.py`, `scripts/build_reference_db.py`, `scripts/build_biophysical_sidecar.py`: reference SQLite schema/builders and unsupervised static `.npz` sidecar builder
 - `scripts/replay_geo_libraries.py`, `scripts/replay_external_hela.py`, `scripts/replay_modality_and_chronic.py`, `scripts/run_official_mirbooking_cli.py`, `scripts/run_benchmark_evaluation.py`, `scripts/generate_counterexample_verification.py`, `scripts/evaluate_goal_criteria.py`: deterministic dual-process public-GEO replay runners, upstream C `mirbooking` CLI runner, dual-backend counterexample generator (`data/validation/counterexample_verification_v1_25_4.json`), and universal-provenance-verified Dual-Denominator Readiness evaluator
-- `METHOD_DESIGN.md`, `DESIGN_DECISIONS_v1_25_4.md`, `THIRD_PARTY_DATA.md`, `DEPLOYMENT_LEGAL_CHECKLIST.md`, `PUBLICATION_GUIDE_JA.md`, `SERVER_CONFIG.md`, `CITATION.cff`: mathematical methods, 4-researcher trade-off consensus specification, third-party data governance, public service legal checklist, Japanese publication checklist, and citation metadata (`v1.25.5`)
+- `METHOD_DESIGN.md`, `DESIGN_DECISIONS_v1_25_4.md`, `THIRD_PARTY_DATA.md`, `DEPLOYMENT_LEGAL_CHECKLIST.md`, `PUBLICATION_GUIDE_JA.md`, `SERVER_CONFIG.md`, `CITATION.cff`: mathematical methods, 4-researcher trade-off consensus specification, third-party data governance, public service legal checklist, Japanese publication checklist, and citation metadata (`v1.25.6`)
 
 ---
 
@@ -165,7 +169,7 @@ python3 server/app.py --host 127.0.0.1 --port 8080
 
 ### HTTP Endpoints Exposed by `server/app.py`
 - `GET /`: strict-CSP Web Workbench UI
-- `GET /api/config`: tissue list, seed-family metadata, canonical presets (`paper_benchmark_v1_25_5`), and DB status
+- `GET /api/config`: tissue list, seed-family metadata, canonical presets (`paper_benchmark_v1_25_6`), and DB status
 - `POST /api/stage-baseline-rna`: streaming upload for custom Control RNA-seq (`Gene Symbol, TPM` CSV/TSV/gz)
 - `POST /api/analyze` & `POST /api/analyze-upload`: miRNA table (`ngs`, `aqseq`, `microarray`) or streaming FASTA/FASTQ/gzip/ZIP submission
 - `POST /api/options/mirna-perturbation` (alias `/api/options/mirna-amplification`): fold, exogenous mimic pool share (`5%`–`50%`), downregulation, or 3-stage experimental modality (`crispr_ko`, `crispr_all_loci_ko`, `cluster_ko`/`cluster_oe`, `antagomir_degradation`, `lentiviral_oe`, `lna_antagomir`, `tough_decoy`, or empirical `postPerturbationAgo2Ip`)
@@ -180,11 +184,11 @@ python3 server/app.py --host 127.0.0.1 --port 8080
 ### Input Formats, Privacy Boundary, & Matching Modes
 - **Accepted small-RNA inputs**: two-column CSV/TSV (`expression`, `count`, `counts`, `reads`, `rpm`, `tpm`, `signal`, `intensity`, or `AQ-seq` UMI counts) and read-sequence `.fa`/`.fasta`/`.fastq`/`.gz`/`.zip` files (mapped deterministically to human miRBase IDs in TargetScanHuman 8.0, with MirGeneDB alias/sequence compatibility and paralog locus stem-arm normalization). Browser uploads stream to temporary files (default `8 GiB` limit via `MIRAGE_MAX_UPLOAD_BYTES`) and are deleted in a `finally` block. Non-demo runs require explicit data-authorization acknowledgement; `data/demo/HCT116_miRNA.fastq` and `MIRAGE_ALLOW_SERVER_PATH=1` remain disabled unless explicitly opted in by a local operator. See [`DEPLOYMENT_LEGAL_CHECKLIST.md`](DEPLOYMENT_LEGAL_CHECKLIST.md).
 - **Preparation vs. Out-of-Sample Evaluation**: Baseline preparation computes multiplicative gene-wise `correction_R = T0_tpm / matched_tpm_1` so **Data A** reconstructs baseline TPM by calibration identity; scientific accuracy is evaluated strictly out-of-sample on perturbed **Data B** using held-fixed `correction_R`, distinguishing DB-unindexed families (`db_unindexed_family`) from unexpressed target sets (`predicted_targets_unexpressed`).
-- **Continuous Equilibrium & Discrete `stable_da`**: Default presets solve continuous mass-action / 1D Boltzmann equilibrium (`continuous_langmuir` under unified canonical default `paper_benchmark_v1_25_5`, `loading_competition_only`, `target_depletion_only`), while `matchingMode = "stable_da"` (`presetProfile = "legacy_discrete_stable_da"`) provides exact 1-by-1 dynamic molecule-ranked Gale–Shapley Deferred Acceptance (Gale & Shapley 1962; Hatfield & Milgrom 2005) and `"greedy"` provides a one-pass comparator.
+- **Continuous Equilibrium & Discrete `stable_da`**: Default presets solve continuous mass-action / 1D Boltzmann equilibrium (`continuous_langmuir` under unified canonical default `paper_benchmark_v1_25_6`, `loading_competition_only`, `target_depletion_only`), while `matchingMode = "stable_da"` (`presetProfile = "legacy_discrete_stable_da"`) provides exact 1-by-1 dynamic molecule-ranked Gale–Shapley Deferred Acceptance (Gale & Shapley 1962; Hatfield & Milgrom 2005) and `"greedy"` provides a one-pass comparator.
 
 ---
 
-## Standalone Clean-Environment Reproduction (`v1.25.5`)
+## Standalone Clean-Environment Reproduction (`v1.25.6`)
 
 ```bash
 python3 -m venv .venv
@@ -211,8 +215,8 @@ git add pyproject.toml _mirage_build_backend.py MANIFEST.in mirage_core/ server/
   README.md METHOD_DESIGN.md DESIGN_DECISIONS_v1_25_4.md CHANGELOG.md REVISION_ARCHIVE.md RELEASE_NOTES.md \
   CITATION.cff PUBLICATION_GUIDE_JA.md THIRD_PARTY_DATA.md DEPLOYMENT_LEGAL_CHECKLIST.md SERVER_CONFIG.md \
   LICENSE requirements.txt .gitignore .gitattributes
-git commit -m "Release MiRAGE v1.25.5"
-git tag -a v1.25.5 -m "MiRAGE v1.25.5"
+git commit -m "Release MiRAGE v1.25.6"
+git tag -a v1.25.6 -m "MiRAGE v1.25.6"
 ```
 
 ---
@@ -220,5 +224,5 @@ git tag -a v1.25.5 -m "MiRAGE v1.25.5"
 ## Attribution, Citation, & License
 
 - **Third-Party Data Attribution**: MiRAGE uses TargetScanHuman 8.0 miRNA–target predictions, MirGeneDB mature sequence aliases, and Human Protein Atlas tissue RNA expression acquired locally at database-build time from official provider URLs (never bundled with the MIT source and never queried via live external APIs during user analysis; raw context++ scores are not exported in result CSVs). Follow all provider citation and licensing terms in [`THIRD_PARTY_DATA.md`](THIRD_PARTY_DATA.md).
-- **Software Citation**: Hara, Toshifumi. (2026). *MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator* (Version 1.25.5) [Computer software]. GitHub repository: https://github.com/tos-gene/MiRAGE (see [`CITATION.cff`](CITATION.cff))
+- **Software Citation**: Hara, Toshifumi. (2026). *MiRAGE: MicroRNA and RNA matching Algorithm for Global transcriptome evaluator* (Version 1.25.6) [Computer software]. GitHub repository: https://github.com/tos-gene/MiRAGE (see [`CITATION.cff`](CITATION.cff))
 - **License**: MiRAGE source code is released under the [MIT License](LICENSE). Third-party datasets and user inputs/outputs remain subject to their respective providers' or owners' terms.

@@ -1,7 +1,7 @@
 {
   "computationalAndPublicGeoReadinessPct": 100.0,
-  "computationalAndPublicGeoPassedItems": 392,
-  "computationalAndPublicGeoTotalItems": 392,
+  "computationalAndPublicGeoPassedItems": 401,
+  "computationalAndPublicGeoTotalItems": 401,
   "prospectiveWetlabTrialGate": {
     "id": "EXT-03",
     "passed": 0,
@@ -10,19 +10,19 @@
     "turnkeyKitCommand": "mirage design-ext03 --mirna hsa-miR-155-5p --gene SOCS1 --out-dir ./ext03_kit"
   },
   "scientificReadinessPct": 95,
-  "modelVersion": "1.25.5",
+  "modelVersion": "1.25.6",
   "analysisStateSchemaVersion": 31,
-  "elapsedSeconds": 31.09,
-  "passedItems": 392,
-  "totalItems": 393,
+  "elapsedSeconds": 97.22,
+  "passedItems": 401,
+  "totalItems": 402,
   "achievementPct": 99.75,
-  "softwareAndDbPassedItems": 389,
-  "softwareAndDbTotalItems": 389,
+  "softwareAndDbPassedItems": 398,
+  "softwareAndDbTotalItems": 398,
   "softwareAndDbAchievementPct": 100.0,
   "breakdown": {
     "unitTests": {
-      "passed": 278,
-      "total": 278,
+      "passed": 287,
+      "total": 287,
       "skipped": 0,
       "failedIds": []
     },
@@ -550,7 +550,7 @@
       "detail": {
         "async_endpoint_routing": true,
         "strict_csp_clean": true,
-        "modelVersion": "1.25.5",
+        "modelVersion": "1.25.6",
         "schemaVersion": 31
       }
     },
@@ -718,7 +718,7 @@
       "category": "round24_scientific_gate",
       "passed": true,
       "detail": {
-        "defaultCanonicalPresetId": "paper_benchmark_v1_25_5",
+        "defaultCanonicalPresetId": "paper_benchmark_v1_25_6",
         "ablationLadderCount": 12
       }
     },
@@ -843,7 +843,7 @@
       "category": "round24_scientific_gate",
       "passed": true,
       "detail": {
-        "defaultPreset": "paper_benchmark_v1_25_5",
+        "defaultPreset": "paper_benchmark_v1_25_6",
         "spearmanVsLnKd": 0.004231,
         "spearmanVsLnBoundaryDist": -0.430323,
         "eProxLongUtr": 0.82902,
@@ -855,8 +855,8 @@
       "category": "round24_scientific_gate",
       "passed": true,
       "detail": {
-        "coldDiskStep2Seconds": 1.691,
-        "shapley8VertexSeconds": 0.637,
+        "coldDiskStep2Seconds": 1.923,
+        "shapley8VertexSeconds": 0.737,
         "csrFormatVersion": 2,
         "sparseTfMatrix": true
       }
@@ -930,8 +930,8 @@
       "category": "round24_scientific_gate",
       "passed": true,
       "detail": {
-        "engineCoreLines": 6079,
-        "maxExtractedModuleLines": 5940,
+        "engineCoreLines": 6083,
+        "maxExtractedModuleLines": 5999,
         "monkeypatchPropagatedAll6": true
       }
     },
@@ -969,7 +969,7 @@
       "category": "round24_scientific_gate",
       "passed": true,
       "detail": {
-        "shapley8VertexSeconds": 0.6367,
+        "shapley8VertexSeconds": 0.7365,
         "coExpressedGenes": 13305
       }
     },
@@ -1015,7 +1015,7 @@
       "category": "external_empirical_dataset",
       "passed": true,
       "detail": {
-        "reason": "Verified EXT-04 purified RBNS prep 18M spike-in QC stress test, intracellular GSE196460 exposure, 4N-UMI AQ-seq fidelity, honest 4-clone KO audit, and zero-demeaned 346-allocation independent-library Reverse null"
+        "reason": "Verified EXT-04 purified RBNS prep 18M spike-in QC stress test, intracellular GSE196460 exposure, 4N-UMI AQ-seq fidelity, honest 4-clone KO audit, and 346 dependent uncentered Reverse reallocations"
       }
     },
     {

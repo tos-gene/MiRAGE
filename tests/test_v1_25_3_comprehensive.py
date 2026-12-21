@@ -99,7 +99,7 @@ class TestV1253Comprehensive(unittest.TestCase):
         from mirage_core.sdk import MirageEngine
         from server import analysis as A
 
-        self.assertEqual(MODEL_VERSION, "1.25.5")
+        self.assertEqual(MODEL_VERSION, "1.25.6")
         self.assertEqual(
             inspect.signature(MirageEngine.predict_perturbation).parameters["tf_cascade_mode"].default,
             "auto",
@@ -247,7 +247,7 @@ class TestV1253Comprehensive(unittest.TestCase):
         from mirage_core.presets import DEFAULT_CANONICAL_PRESET_ID, resolve_preset_options
         from server import analysis as A
 
-        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_5")
+        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_6")
 
         # 1) Tandem-APA dynamic boundary distance (`P1-1`): proximal poly(A) cleavage increases S3 efficacy of upstream MRE
         e_dist = compute_orthogonal_post_binding_efficacy(
@@ -310,7 +310,7 @@ class TestV1253Comprehensive(unittest.TestCase):
             "paper_benchmark_v1_25_1",
             "paper_benchmark_v1_25_2",
             "paper_benchmark_v1_25_3",
-            "paper_benchmark_v1_25_5",
+            "paper_benchmark_v1_25_6",
         )
         hashes = set()
         for pid in preset_ids:

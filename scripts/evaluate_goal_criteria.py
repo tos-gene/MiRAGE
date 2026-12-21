@@ -166,8 +166,12 @@ def validate_prospective_rna_trial(prospective, calibration_rows, protocol_direc
         ):
             return False
         registered = timestamp(plan["registeredAt"])
+        outcome_cutoff = registered
+        if prospective.get("perturbedMirna") is not None and prospective["perturbedMirna"] != plan.get("perturbedMirna"):
+            return False
         if plan.get("externalRegistryReceiptAt") is not None:
             ext_rcpt = timestamp(plan["externalRegistryReceiptAt"])
+            outcome_cutoff = ext_rcpt
             if ext_rcpt < registered:
                 return False
         genes = plan["targetGenes"]
@@ -210,7 +214,11 @@ def validate_prospective_rna_trial(prospective, calibration_rows, protocol_direc
         panel_hash = hashlib.sha256("\n".join(sorted(genes)).encode()).hexdigest()
         dosing_strategy = str(plan.get("dosingStrategy") or "cohort_single_dose").strip()
         blup_map = ((dose_audit.get("perDonorDoseSummary") or {}).get("perDonorLogEc50Blup") or {})
-        is_blup_strategy = dosing_strategy == "donor_blup_calibrated" and bool(blup_map)
+        if dosing_strategy not in {"donor_blup_calibrated", "cohort_single_dose"}:
+            return False
+        is_blup_strategy = dosing_strategy == "donor_blup_calibrated"
+        if is_blup_strategy and not blup_map:
+            return False
         if (dose_audit.get("rnaResponseCalibrationStatus") != "calibrated_on_matched_panel"
                 or dose_audit.get("rnaResponseEstimand") != estimand
                 or dose_audit.get("rnaTargetPanelSha256") != panel_hash
@@ -274,6 +282,9 @@ def validate_prospective_rna_trial(prospective, calibration_rows, protocol_direc
                 or len(set(ids)) != len(ids) or set(ids) != set(target_doses)):
             return False
 
+        # Unit and sample aliases may differ in name across tables. Enforce
+        # independence inside the holdout as well as against calibration.
+        held_units, held_samples = set(), set()
         for row in observed:
             obs_units = {
                 str(row.get(k)).strip()
@@ -285,7 +296,12 @@ def validate_prospective_rna_trial(prospective, calibration_rows, protocol_direc
                 for k in _PROSPECTIVE_SAMPLE_ID_ALIASES
                 if row.get(k) is not None and str(row.get(k)).strip()
             }
-            if obs_samples & train_all_samples:
+            if (obs_samples & train_all_samples or obs_samples & held_samples
+                    or obs_units & held_units):
+                return False
+            held_units.update(obs_units)
+            held_samples.update(obs_samples)
+            if prospective.get("perturbedMirna") and not obs_samples:
                 return False
             if not is_blup_strategy and (obs_units & train_all_units):
                 return False
@@ -346,7 +362,7 @@ def validate_prospective_rna_trial(prospective, calibration_rows, protocol_direc
                         ec_p = float(params["ec50Nm"])
                         sh_admin = s0 + (maximum - s0) * float(admin_dose) / max(1e-15, ec_p + float(admin_dose))
                     dose_ok = abs(_interp_curve_drop(sh_admin) - _interp_curve_drop(share)) <= 0.015
-            if (timestamp(row["measuredAt"]) <= registered or set(measure) != set(genes)
+            if (timestamp(row["measuredAt"]) <= outcome_cutoff or set(measure) != set(genes)
                     or not dose_ok
                     or not all(math.isfinite(x) and type(x) in (int, float) for x in measure.values())):
                 return False
@@ -358,6 +374,20 @@ def validate_prospective_rna_trial(prospective, calibration_rows, protocol_direc
         return success / len(ids) >= fraction
     except (KeyError, TypeError, ValueError, AttributeError, OSError, ZeroDivisionError, OverflowError):
         return False
+
+
+def _verify_fold_membership(contrasts, folds):
+    """Reconstruct the actual training membership rather than count alone."""
+    if not isinstance(folds, list) or len(folds) != len(contrasts) or not folds:
+        return False
+    sets = [set(r["treated"]).union(*r["controlsByTreated"]) for r in contrasts]
+    for row, fold, ids in zip(contrasts, folds, sets):
+        expected = [i for i, other in enumerate(sets) if ids.isdisjoint(other)]
+        if (not ids or not expected or not isinstance(fold, dict)
+                or any(fold.get(k) != row[k] for k in ("cohort", "condition"))
+                or fold.get("trainingContrastIndices") != expected):
+            return False
+    return True
 
 
 def validate_external_evidence(
@@ -514,6 +544,8 @@ def validate_external_evidence(
             oof = (doc.get("calibrationOutOfFoldAudit") or {}).get("leaveOnePerturbationOut28Fold") or {}
             if not min(ns) or ns != oof.get("trainingContrastsPerFold") or oof.get("nFolds") != len(ns):
                 return False, "Shared or missing GSMs in calibration audit"
+            if not _verify_fold_membership(contrasts, oof.get("folds")):
+                return False, "Fold identity or library exclusion mismatch"
             stage2 = (doc.get("twoStageBiophysicalAudit") or {}).get("stage2PostBindingOrthogonalAudit") or {}
             blocks = stage2.get("perBatchClusterAudit") or []
             if len(blocks) != 8 or sum(x["nReplicateContrasts"] for x in blocks) != 56:
@@ -521,7 +553,7 @@ def validate_external_evidence(
             center = math.fsum(x["nReplicateContrasts"]*x["withinBatchMeanFwlSpearman"] for x in blocks)/56
             if not math.isclose(center, stage2["meanOccupancyOrthogonalResidualSpearman"], abs_tol=1e-6):
                 return False, "Cluster point estimate differs from the weighted replicate statistic"
-            for name in ("continuous_langmuir_v1_25_5", "TargetScan", "Endogenous_Calibrated_Linear_TS"):
+            for name in ("continuous_langmuir_v1_25_6", "TargetScan", "Endogenous_Calibrated_Linear_TS"):
                 score = (doc.get("macroMean28") or {}).get(name, {})
                 for metric in ("roc_down_all", "roc_up_all", "ap_up_all", "ap_down_all"):
                     if not isinstance(score.get(metric), (int, float)) or not 0 <= score[metric] <= 1:
@@ -708,7 +740,7 @@ def validate_external_evidence(
         mod_table = REPO_ROOT / f"data/validation/v{ver_slug_ev}_modality_table.md"
         if not mod_table.is_file() or mod_table.read_text(encoding="utf-8") != modality_ext.render_modality_markdown(doc):
             return False, "Published modality/chronic table differs from verified primary scores"
-        return True, "Verified EXT-04 purified RBNS prep 18M spike-in QC stress test, intracellular GSE196460 exposure, 4N-UMI AQ-seq fidelity, honest 4-clone KO audit, and zero-demeaned 346-allocation independent-library Reverse null"
+        return True, "Verified EXT-04 purified RBNS prep 18M spike-in QC stress test, intracellular GSE196460 exposure, 4N-UMI AQ-seq fidelity, honest 4-clone KO audit, and 346 dependent uncentered Reverse reallocations"
 
     if stage == "prospective":
         prospective = doc.get("prospectiveExperiment") or {}
@@ -737,6 +769,11 @@ def validate_external_evidence(
         # S-10 / P2-06: Mandatory cross-stage perturbedMirna identity & physical non-intact occupancy verification!
         top_pert_mir = str(prospective.get("perturbedMirna") or "").strip()
         med_pert_mir = str(evidence.get("perturbedMirna") or mediation_input.get("perturbed_mirna") or "").strip()
+        if not all(
+            row.get("measuredAt") and _normalize_calibration_row_provenance(row)["sampleIds"]
+            for row in dose_input
+        ):
+            return False, "Missing trial calibration measurement times or sample identities"
         if not top_pert_mir or not med_pert_mir or top_pert_mir != med_pert_mir:
             return False, "Missing or mismatched cross-stage perturbedMirna between prospective dose trial and mediation rescue"
         mediation = A.verify_specific_mediation_pathway(**mediation_input)
@@ -2702,7 +2739,7 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
             csp_clean = ('style=' not in idx_txt) and ('.style.' not in js_txt) and ('setAttribute("style"' not in js_txt) and ("setAttribute('style'" not in js_txt)
             _rec(
                 "R28-04_async_jobtype_routing_strict_csp_cleanliness_and_v1_23_2_sync",
-                ep_ok and csp_clean and A.MODEL_VERSION == "1.25.5" and A.ANALYSIS_STATE_SCHEMA_VERSION == 31,
+                ep_ok and csp_clean and A.MODEL_VERSION == "1.25.6" and A.ANALYSIS_STATE_SCHEMA_VERSION == 31,
                 {"async_endpoint_routing": ep_ok, "strict_csp_clean": csp_clean, "modelVersion": A.MODEL_VERSION, "schemaVersion": A.ANALYSIS_STATE_SCHEMA_VERSION},
             )
         except Exception as exc:
@@ -3401,11 +3438,11 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
             _rec(
                 "R32-06_v1_24_0_canonical_preset_ablation_ladder_and_witness_svg_ui",
                 bool(
-                    DEFAULT_CANONICAL_PRESET_ID == "paper_benchmark_v1_25_5"
+                    DEFAULT_CANONICAL_PRESET_ID == "paper_benchmark_v1_25_6"
                     and len(ABLATION_LADDER_V1_24) >= 10
                     and V1_24_0_CANONICAL_PRESET["stoichiometryMode"] == "fixed_canonical"
                     and V1_24_0_CANONICAL_PRESET["localAccessibilityMode"] == "off"
-                    and "paper_benchmark_v1_25_5" in idx32
+                    and "paper_benchmark_v1_25_6" in idx32
                     and "paper_benchmark_v1_25_3" in idx32
                     and "paper_benchmark_v1_25_2" in idx32
                     and "paper_benchmark_v1_25_1" in idx32
@@ -3780,7 +3817,7 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
             _rec(
                 "R35-03_v1_25_2_default_preset_unification_and_s3_boundary_distance_orthogonality",
                 bool(
-                    s1_def35["summary"]["presetProfile"] == DEFAULT_CANONICAL_PRESET_ID == "paper_benchmark_v1_25_5"
+                    s1_def35["summary"]["presetProfile"] == DEFAULT_CANONICAL_PRESET_ID == "paper_benchmark_v1_25_6"
                     and s1_def35["summary"]["matchingMode"] == "continuous_langmuir"
                     and s3_fit35["perturbationRnaSeqLabelsUsed"] == 0
                     and abs(float(s3_fit35["pooledSpearmanEfficacyVsLnKd"])) < 0.005
@@ -4088,7 +4125,7 @@ def run_round24_scientific_checks(real_db_path: Path) -> list[dict[str, Any]]:
                 "paper_benchmark_v1_25_1",
                 "paper_benchmark_v1_25_2",
                 "paper_benchmark_v1_25_3",
-                "paper_benchmark_v1_25_5",
+                "paper_benchmark_v1_25_6",
             )
             preset_hashes36: set[str] = set()
             for pid36 in preset_ids36:
@@ -4414,30 +4451,37 @@ def evaluate_all_criteria(
     precomputed_unit_counts: tuple[int, int, int, list[str]] | tuple[int, int, list[str]] | None = None,
 ) -> dict[str, Any]:
     t0 = time.time()
+    # Historical count arguments are consistency assertions only. A supplied
+    # count (even 0/0) can never replace the local suite during certification.
+    suite = unittest.TestLoader().discover(str(REPO_ROOT / "tests"))
+    stream = io.StringIO()
+    ut_res = unittest.TextTestRunner(stream=stream, verbosity=0).run(suite)
+    ut_total = ut_res.testsRun
+    unexpected = list(ut_res.unexpectedSuccesses)
+    issues = ut_res.failures + ut_res.errors + ut_res.expectedFailures
+    ut_failed_ids = [str(t) for t, _ in issues] + [str(t) for t in unexpected]
+    ut_skipped = len(ut_res.skipped)
+    ut_passed = max(0, ut_total - len(ut_failed_ids) - ut_skipped)
+    if ut_total <= 0:
+        raise RuntimeError("No unit tests discovered")
     if precomputed_unit_counts is not None:
-        if len(precomputed_unit_counts) == 4:
-            ut_passed, ut_total, ut_skipped, ut_failed_ids = precomputed_unit_counts  # type: ignore[misc]
-        else:
-            ut_passed, ut_total, ut_failed_ids = precomputed_unit_counts  # type: ignore[misc]
-            ut_skipped = 0
-    else:
-        # 1) Run unittest suite silently and capture per-test pass/fail/skip count (NEVER count skipped as passed!)
-        loader = unittest.TestLoader()
-        suite = loader.discover(str(REPO_ROOT / "tests"))
-        stream = io.StringIO()
-        runner = unittest.TextTestRunner(stream=stream, verbosity=0)
-        ut_res = runner.run(suite)
-        ut_total = int(ut_res.testsRun)
-        ut_failed = len(ut_res.failures) + len(ut_res.errors)
-        ut_skipped = len(ut_res.skipped)
-        ut_passed = max(0, ut_total - ut_failed - ut_skipped)
-        ut_failed_ids = [str(t[0]) for t in (ut_res.failures + ut_res.errors)]
+        expected = precomputed_unit_counts
+        if len(expected) == 3:
+            expected = (expected[0], expected[1], 0, expected[2])
+        if expected != (ut_passed, ut_total, ut_skipped, ut_failed_ids):
+            raise ValueError("Supplied counts disagree with the executed suite")
+    if ut_failed_ids:
+        print(stream.getvalue(), file=sys.stderr)
 
     # 2) Run R21..R23 + real-DB counterexample suite (both with & without NumPy)
     with tempfile.TemporaryDirectory() as tmp_ce:
         ce_doc = ce_gen.generate_verification_report(Path(tmp_ce) / "ce_check.json")
     ce_items = list(ce_doc.get("counterexamples") or [])
-    ce_passed = sum(1 for x in ce_items if bool(x.get("passed")))
+    if (len(ce_items) < 27 or len({row["id"] for row in ce_items}) != len(ce_items)
+            or ce_doc.get("counterexampleCount") != len(ce_items)
+            or ce_doc.get("modelVersion") != A.MODEL_VERSION):
+        raise ValueError("Missing, duplicated or stale counterexample results")
+    ce_passed = sum(1 for x in ce_items if x.get("passed") is True)
     real_db_ok = bool((ce_doc.get("productionReferenceDbSpotCheck") or {}).get("passed"))
     hist_total = len(ce_items) + 1
     hist_passed = ce_passed + (1 if real_db_ok else 0)
@@ -4451,6 +4495,10 @@ def evaluate_all_criteria(
     pub_geo_items = [x for x in r24_and_ext if x["category"] == "external_empirical_dataset"]
     wetlab_items = [x for x in r24_and_ext if x["category"] == "external_prospective_wetlab_gate"]
     ext_items = pub_geo_items + wetlab_items
+    if (len(r24_items) < 83 or len({x["id"] for x in r24_items}) != len(r24_items)
+            or sorted(x["id"].split("_", 1)[0] for x in pub_geo_items) != ["EXT-01", "EXT-02", "EXT-04"]
+            or [x["id"].split("_", 1)[0] for x in wetlab_items] != ["EXT-03"]):
+        raise ValueError("Incomplete or duplicate scientific gate results")
     r24_passed = sum(1 for x in r24_items if x["passed"])
     pub_geo_passed = sum(1 for x in pub_geo_items if x["passed"])
     wetlab_passed = sum(1 for x in wetlab_items if x["passed"])
@@ -4472,9 +4520,9 @@ def evaluate_all_criteria(
     readiness = None
     if ut_skipped == 0 and software_total > 0 and software_passed == software_total:
         readiness = 85
-        if len(pub_geo_items) >= 1 and pub_geo_items[0]["passed"]:
+        if any(x["id"].startswith("EXT-01_") and x["passed"] for x in pub_geo_items):
             readiness = 90
-        if len(pub_geo_items) >= 2 and all(x["passed"] for x in pub_geo_items):
+        if all(x["passed"] for x in pub_geo_items):
             readiness = 95
         if readiness == 95 and wetlab_items and all(x["passed"] for x in wetlab_items):
             readiness = 100
@@ -4545,6 +4593,8 @@ if __name__ == "__main__":
     ap.add_argument("--unit-total", type=int, default=None)
     ap.add_argument("--unit-skipped", type=int, default=0)
     ns = ap.parse_args()
+    if (ns.unit_passed is None) != (ns.unit_total is None) or (ns.unit_skipped and ns.unit_total is None):
+        ap.error("Use both count options as assertions, or omit both.")
     pre_ut = (
         (ns.unit_passed, ns.unit_total, ns.unit_skipped, [])
         if (ns.unit_passed is not None and ns.unit_total is not None)
@@ -4563,3 +4613,5 @@ if __name__ == "__main__":
         print("FAILED_UNIT_TESTS:", s["breakdown"]["unitTests"]["failedIds"][:10])
     if s["breakdown"]["round24ScientificAndParityGate"]["failedIds"]:
         print("FAILED_R24_ITEMS:", s["breakdown"]["round24ScientificAndParityGate"]["failedIds"])
+    if s["scientificReadinessPct"] not in (95, 100):
+        raise SystemExit(1)

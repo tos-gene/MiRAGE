@@ -144,10 +144,10 @@ class TestMirageV1240Comprehensive(unittest.TestCase):
     """Full verification of MiRAGE v1.24.0 scientific originality, statistical rigor, and modular architecture."""
 
     def test_01_version_schema_preset_and_sidecar_v1_24_0(self) -> None:
-        self.assertEqual(MODEL_VERSION, "1.25.5")
+        self.assertEqual(MODEL_VERSION, "1.25.6")
         self.assertEqual(CODE_PROVENANCE_VERSION, f"MiRAGE-{MODEL_VERSION}")
         self.assertEqual(ANALYSIS_STATE_SCHEMA_VERSION, 31)
-        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_5")
+        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_6")
         p_opts = resolve_preset_options(DEFAULT_CANONICAL_PRESET_ID)
         self.assertEqual(p_opts["stoichiometryMode"], "fixed_canonical")
         self.assertEqual(p_opts["localAccessibilityMode"], "off")

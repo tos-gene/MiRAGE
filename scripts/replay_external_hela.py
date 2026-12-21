@@ -263,7 +263,7 @@ def render_study_table(doc, *, include_mirbooking=None):
             lc_m = (c.get("metrics") or {}).get("loading_competition_only") or {}
             l6_m = ab_m.get("L6_Plus_Nonconserved_Sponge_S1_Raw") or {}
             l7_m = (
-                ab_m.get("continuous_langmuir_v1_25_5")
+                ab_m.get("continuous_langmuir_v1_25_6")
                 or ab_m.get("continuous_langmuir_v1_25_3")
                 or ab_m.get("continuous_langmuir_v1_25_2")
                 or ab_m.get("continuous_langmuir_v1_25_1")

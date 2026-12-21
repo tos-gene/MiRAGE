@@ -127,7 +127,7 @@ class BrandingTests(unittest.TestCase):
         self.assertIn('id="versionPill"', html)
         self.assertIn(f"v{MODEL_VERSION}", html)
         self.assertNotIn("v2.0.0", html)
-        self.assertIn('value="paper_benchmark_v1_25_5"', html)
+        self.assertIn('value="paper_benchmark_v1_25_6"', html)
         self.assertIn('value="paper_benchmark_v1_25_3"', html)
         self.assertIn('value="paper_benchmark_v1_25_2"', html)
         self.assertIn('value="paper_benchmark_v1_25_1"', html)
@@ -16264,8 +16264,8 @@ class TestRound24Loop2MediationDoseGuiBenchmark(unittest.TestCase):
     """Round 24 Loop 2 (provisional MiRAGE v1.22.0 -> v1.22.1, schema 23) regression suite covering virtual 5' isomiRs, FWL deconvolution, mediation, dose calibration, GUI & benchmark parity."""
 
     def test_r24_l2_01_v1_22_1_schema_and_virtual_5p_isomir_5nt_linear_bias(self) -> None:
-        self.assertEqual(analysis_mod.MODEL_VERSION, "1.25.5")
-        self.assertEqual(analysis_mod.CODE_PROVENANCE_VERSION, "MiRAGE-1.25.5")
+        self.assertEqual(analysis_mod.MODEL_VERSION, "1.25.6")
+        self.assertEqual(analysis_mod.CODE_PROVENANCE_VERSION, "MiRAGE-1.25.6")
         self.assertEqual(analysis_mod.ANALYSIS_STATE_SCHEMA_VERSION, 31)
         real_db = Path(__file__).resolve().parents[1] / "data" / "reference.sqlite"
         if not real_db.is_file():
@@ -17533,6 +17533,34 @@ class Round28V1232ComprehensiveSuite(unittest.TestCase):
                     lfc_ex = float(next(r for r in csv.DictReader(fh) if r["Gene_Symbol"] == "COOP20_G")["log2_fold_change"])
                 self.assertGreaterEqual(lfc_ex, lo_20 - 1e-4)
                 self.assertLessEqual(lfc_ex, hi_20 + 1e-4)
+
+            # Finite-time reports must contain the prediction at the same time.
+            for hours in (0.0, 0.1, 2.0, 12.0):
+                result = analysis_mod.run_option_mirna_perturbation(
+                    db, {"jobId": base["jobId"], "mirna": "hsa-miR-155-5p.1", "effect": "mimic_50pct",
+                         "tfCascadeMode": "off", "evaluateDoseStability": True,
+                         "assayDurationHours": hours}, root / "res")
+                path = root / "res" / base["jobId"] / Path(result["files"]["dataB"]).name
+                with path.open(encoding="utf-8") as handle:
+                    timed = next(r for r in csv.DictReader(handle) if r["Gene_Symbol"] == "COOP20_G")
+                value = float(timed["log2_fold_change"])
+                for prefix in ("isoform", "primary_isoform", "locus_share", "dose", "utr_only", "affinity"):
+                    low, high = (float(timed[prefix + suffix]) for suffix in ("_min_log2fc", "_max_log2fc"))
+                    self.assertLessEqual(low - 5.1e-7, value, prefix)
+                    self.assertGreaterEqual(high + 5.1e-7, value, prefix)
+                    if hours == 0:
+                        self.assertEqual((low, high), (0.0, 0.0))
+                summary = result["isoformCooccurrenceSummary"]
+                if hours:
+                    self.assertLess(value, 0)
+                    self.assertEqual(timed["isoform_direction_robust"], "indeterminate")
+                    self.assertEqual(timed["isoform_achieved_min_log2fc"], "")
+                    record = next(r for r in summary["topAmbiguousGenes"] if r["Gene_Symbol"] == "COOP20_G")
+                    self.assertAlmostEqual(record["pointLog2FC"], value, places=6)
+                else:
+                    self.assertEqual(summary["signFlipCount"], 0)
+                    self.assertEqual(summary["ambiguousGeneCount"], 0)
+                    self.assertFalse(result["doseRangeStability"]["applicable"])
 
             # B-06: 5'-isomiR precursor mass conservation (`900 + 100 = 1000` total across reference & counterfactuals!)
             iso_res = analysis_mod.run_option_isomir(

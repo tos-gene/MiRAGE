@@ -15,7 +15,7 @@ const state = {
   complexity: "simple",
   workflow: "forward",
   reverseInputMode: "expression_table",
-  selectedPresetId: "paper_benchmark_v1_25_5",
+  selectedPresetId: "paper_benchmark_v1_25_6",
   candidateTab: "all",
   lastStep1Payload: null,
   lastStep2Payload: null,
@@ -239,6 +239,8 @@ const MECHANISM_META = {
 };
 
 const ISOFORM_BOUND_GUARANTEE_LABELS = {
+  exact_zero_time: "開始時点（変化なし）",
+  transient_envelope_evaluated_scenarios_only: "指定時点での保守的な範囲（評価済みの構成に限定）",
   explicit_transcripts_provided: "明示的転写産物プロファイル指定（一意構成）",
   exact_unique_configuration: "一意構成（共存・親和性不確かさなし）",
   exact_charnes_cooper_lfp: "大域保証（固定遊離濃度・Charnes–Cooper線形分数計画）",
@@ -488,6 +490,7 @@ function detectCurrentPresetId() {
       return "paper_benchmark_v1_24_1_lineage_stoich";
     }
     if (
+      state.selectedPresetId === "paper_benchmark_v1_25_6_lineage_stoich" ||
       state.selectedPresetId === "paper_benchmark_v1_25_5_lineage_stoich" ||
       state.selectedPresetId === "paper_benchmark_v1_25_3_lineage_stoich" ||
       state.selectedPresetId === "paper_benchmark_v1_25_2_lineage_stoich" ||
@@ -497,7 +500,7 @@ function detectCurrentPresetId() {
     ) {
       return state.selectedPresetId;
     }
-    return "paper_benchmark_v1_25_5_lineage_stoich";
+    return "paper_benchmark_v1_25_6_lineage_stoich";
   }
   if (isCanonicalBase && stoichMode === "fixed_canonical") {
     if (effPostBindVal === "pure_context_orthogonal_v1_25_3") {
@@ -520,6 +523,7 @@ function detectCurrentPresetId() {
         : "paper_benchmark_v1_24_1";
     }
     if (
+      state.selectedPresetId === "paper_benchmark_v1_25_6" ||
       state.selectedPresetId === "paper_benchmark_v1_25_5" ||
       state.selectedPresetId === "paper_benchmark_v1_25_3" ||
       state.selectedPresetId === "paper_benchmark_v1_25_2" ||
@@ -532,7 +536,7 @@ function detectCurrentPresetId() {
     ) {
       return state.selectedPresetId;
     }
-    return "paper_benchmark_v1_25_5";
+    return "paper_benchmark_v1_25_6";
   }
   const isV123 =
     (els.siteOverlapMode?.value || "competitive") === "competitive" &&
@@ -570,10 +574,14 @@ function detectCurrentPresetId() {
 const PRESET_TASK_NOTES = {
   discrete_stable_da:
     "離散1:1安定マッチング設定：単一分子単位の対応関係・境界較正係数 R・占有上限を明示追跡する基本設定です。",
+  paper_benchmark_v1_25_6:
+    "v1.25.6 研究用標準：7-nt AGO2立体排除＋8–35 nt TNRC6協同転送行列・摂動RNA-seqラベル0個のTandem-APA閉ループ×部位境界距離減衰S3・速度空間合成天井×TNRC6飽和校正を統合した推奨標準プリセットです。",
+  paper_benchmark_v1_25_6_lineage_stoich:
+    "v1.25.6 細胞系譜×AGO1-4/mRNA較正 (L9)：HeLa/HEK293T等の実測分子比事前値と試料RNA-seq内AGO1-4/TNRC6A発現量から経験ベイズ収縮で実効量比 ρ を自動較正します。",
   paper_benchmark_v1_25_5:
-    "v1.25.5 研究用標準：7-nt AGO2立体排除＋8–35 nt TNRC6協同転送行列・摂動RNA-seqラベル0個のTandem-APA閉ループ×部位境界距離減衰S3・速度空間合成天井×TNRC6飽和校正を統合した推奨標準プリセットです。",
+    "v1.25.5の標準設定を現行版で計算します。旧版の実行結果を再現するには当時のコードが必要です。",
   paper_benchmark_v1_25_5_lineage_stoich:
-    "v1.25.5 細胞系譜×AGO1-4/mRNA較正 (L9)：HeLa/HEK293T等の実測分子比事前値と試料RNA-seq内AGO1-4/TNRC6A発現量から経験ベイズ収縮で実効量比 ρ を自動較正します。",
+    "v1.25.5の細胞系譜別の実効量比設定を現行版で計算します。",
   paper_benchmark_v1_25_3:
     "v1.25.3 研究用標準：7-nt AGO2立体排除＋8–35 nt TNRC6協同転送行列・全長L_UTR残差0%の純粋部位境界距離×タンデムAPA減衰S3・速度空間合成天井×TNRC6飽和校正・ゼロ自由パラメータ80S/Turner-McCaskill L8を統合した推奨標準プリセットです。",
   paper_benchmark_v1_25_3_lineage_stoich:
@@ -647,6 +655,7 @@ const PRESET_TASK_NOTES = {
 function applyPresetProfile(presetId) {
   state.selectedPresetId = presetId || null;
   const isLineageStoichPreset =
+    presetId === "paper_benchmark_v1_25_6_lineage_stoich" ||
     presetId === "paper_benchmark_v1_25_5_lineage_stoich" ||
     presetId === "paper_benchmark_v1_25_3_lineage_stoich" ||
     presetId === "paper_benchmark_v1_25_2_lineage_stoich" ||
@@ -654,7 +663,9 @@ function applyPresetProfile(presetId) {
     presetId === "paper_benchmark_v1_25_0_lineage_stoich" ||
     presetId === "paper_benchmark_v1_24_1_lineage_stoich";
   if (
+    presetId === "paper_benchmark_v1_25_6" ||
     presetId === "paper_benchmark_v1_25_5" ||
+    presetId === "paper_benchmark_v1_25_6_lineage_stoich" ||
     presetId === "paper_benchmark_v1_25_5_lineage_stoich" ||
     presetId === "paper_benchmark_v1_25_3" ||
     presetId === "paper_benchmark_v1_25_3_lineage_stoich" ||
@@ -701,7 +712,9 @@ function applyPresetProfile(presetId) {
     if (els.nonconservedSeedSpongeFraction) els.nonconservedSeedSpongeFraction.value = "0.25";
     if (els.amplitudeCalibrationMode) {
       els.amplitudeCalibrationMode.value =
+        presetId === "paper_benchmark_v1_25_6" ||
         presetId === "paper_benchmark_v1_25_5" ||
+        presetId === "paper_benchmark_v1_25_6_lineage_stoich" ||
         presetId === "paper_benchmark_v1_25_5_lineage_stoich" ||
         presetId === "paper_benchmark_v1_25_3" ||
         presetId === "paper_benchmark_v1_25_3_lineage_stoich"
@@ -1708,6 +1721,7 @@ function renderAnalysisStamp(result) {
         : "区間排他競合";
   const presetIdSaved = summary.presetProfile;
   const presetLabelShort =
+    presetIdSaved === "paper_benchmark_v1_25_6_lineage_stoich" ||
     presetIdSaved === "paper_benchmark_v1_25_5_lineage_stoich" ||
     presetIdSaved === "paper_benchmark_v1_25_3_lineage_stoich" ||
     presetIdSaved === "paper_benchmark_v1_25_2_lineage_stoich" ||
@@ -1716,6 +1730,7 @@ function renderAnalysisStamp(result) {
     presetIdSaved === "paper_benchmark_v1_24_1_lineage_stoich"
       ? "完全機構モデル (L9系譜化学量論較正)"
       : presetIdSaved === "paper_benchmark" ||
+          presetIdSaved === "paper_benchmark_v1_25_6" ||
           presetIdSaved === "paper_benchmark_v1_25_5" ||
           presetIdSaved === "paper_benchmark_v1_25_3" ||
           presetIdSaved === "paper_benchmark_v1_25_2" ||
@@ -2287,7 +2302,7 @@ function buildReproducibilityScriptText(pc, result) {
     state.lastResult?.summary?.presetProfile ||
     s1.options?.presetProfile ||
     els.presetProfileSelect?.value ||
-    "paper_benchmark_v1_25_5";
+    "paper_benchmark_v1_25_6";
   const tfMode = result?.tfCascadeMode || s2.tfCascadeMode || els.tfCascadeMode?.value || "auto";
   const assayHrs = result?.assayDurationHours ?? s2.assayDurationHours ?? null;
   const perturbFam = Boolean(result?.perturbFamily ?? s2.perturbFamily ?? false);
@@ -2329,7 +2344,7 @@ function buildReproducibilityScriptText(pc, result) {
   }
   const lines = [
     "#!/usr/bin/env python3",
-    `"""MiRAGE v${state.config?.modelVersion || "1.25.5"} Bit-Exact Reproducible Session & Orthogonal Arm-4 Rescue Script."""`,
+    `"""MiRAGE v${state.config?.modelVersion || "1.25.6"} Bit-Exact Reproducible Session & Orthogonal Arm-4 Rescue Script."""`,
     "import json",
     "from pathlib import Path",
     "from mirage_core import MirageEngine, build_wetlab_protocol_card",
@@ -2518,7 +2533,7 @@ function buildTargetScanSplitViewCard(result) {
 
   const head = document.createElement("div");
   head.className = "ts-split-header";
-  const verLabel = `v${state.config?.modelVersion || "1.25.5"}`;
+  const verLabel = `v${state.config?.modelVersion || "1.25.6"}`;
   const h = document.createElement("h4");
   h.textContent =
     `TargetScan 8.0 (開放系・静的スコア) vs MiRAGE ${verLabel} の予測比較`;
@@ -2875,6 +2890,9 @@ function renderValidationDesigner(result) {
       `仮定=${ic.isoformCooccurrenceAssumption} (${guarLabel} · ${scopeLabel}) · 最大log2FC区間幅 ${ic.maxLog2fcBoundWidth ?? 0} · ` +
       `符号反転 ${ic.signFlipCount ?? 0}件 · 1.5×候補採否変化 ${ic.candidateInclusionFlipCount1_5x ?? 0}件 · ` +
       `判定不能 ${ic.indeterminateRobustnessGeneCount ?? 0}件`;
+    if (ic.timeScope === "finite_time_conditional_envelopes") {
+      p.textContent += "。指定時点の範囲には未確認の値も含まれます。区間がゼロを含むだけでは符号反転を確認できません。";
+    }
     isoCard.append(h, p);
     const topAmb = Array.isArray(ic.topAmbiguousGenes) ? ic.topAmbiguousGenes : [];
     if (topAmb.length > 0) {

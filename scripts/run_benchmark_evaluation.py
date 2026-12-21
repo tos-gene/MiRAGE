@@ -7559,7 +7559,7 @@ def evaluate_external_mock_validation_manifest(
                         ext_ablation_scores[cm_n] = {k_m: ev_cm.get(k_m) for k_m in keep_ext_keys}
                     if bool(ab_out["recordCanonicalOccupancy"]):
                         ev_v124_cal = (
-                            m_scores_e.get("continuous_langmuir_v1_25_5")
+                            m_scores_e.get("continuous_langmuir_v1_25_6")
                             or m_scores_e.get("continuous_langmuir_v1_25_3")
                             or m_scores_e.get("continuous_langmuir_v1_25_2")
                             or m_scores_e.get("continuous_langmuir_v1_25_1")
@@ -7577,7 +7577,7 @@ def evaluate_external_mock_validation_manifest(
                         m_scores_e.setdefault("continuous_langmuir_v1_25_1_raw", ev_v124_raw)
                         m_scores_e.setdefault("continuous_langmuir_v1_25_2_raw", ev_v124_raw)
                         m_scores_e.setdefault("continuous_langmuir_v1_25_3_raw", ev_v124_raw)
-                        m_scores_e["continuous_langmuir_v1_25_5_raw"] = ev_v124_raw
+                        m_scores_e["continuous_langmuir_v1_25_6_raw"] = ev_v124_raw
                         for sens_d in (paper_preset_v1235_sensitivity, paper_preset_v1240_sensitivity):
                             sens_d["effectiveModelConfigHash"] = ab_out.get("effectiveModelConfigHash")
                             sens_d["nestedCvCalibratedMetrics"] = {k_m: ev_v124_cal.get(k_m) for k_m in keep_ext_keys}
@@ -7707,7 +7707,7 @@ def evaluate_external_mock_validation_manifest(
                     ext_ablation_scores[cm_n] = {k_m: ev_cm.get(k_m) for k_m in keep_ext_keys}
                 if bool(spec_e.get("recordCanonicalOccupancy")):
                     ev_v124_cal = (
-                        m_scores_e.get("continuous_langmuir_v1_25_5")
+                        m_scores_e.get("continuous_langmuir_v1_25_6")
                         or m_scores_e.get("continuous_langmuir_v1_25_3")
                         or m_scores_e.get("continuous_langmuir_v1_25_2")
                         or m_scores_e.get("continuous_langmuir_v1_25_1")
@@ -7725,7 +7725,7 @@ def evaluate_external_mock_validation_manifest(
                     m_scores_e.setdefault("continuous_langmuir_v1_25_1_raw", ev_v124_raw)
                     m_scores_e.setdefault("continuous_langmuir_v1_25_2_raw", ev_v124_raw)
                     m_scores_e.setdefault("continuous_langmuir_v1_25_3_raw", ev_v124_raw)
-                    m_scores_e["continuous_langmuir_v1_25_5_raw"] = ev_v124_raw
+                    m_scores_e["continuous_langmuir_v1_25_6_raw"] = ev_v124_raw
                     for sens_d in (paper_preset_v1235_sensitivity, paper_preset_v1240_sensitivity):
                         sens_d["effectiveModelConfigHash"] = st_ab_e.get("effectiveModelConfigHash")
                         sens_d["nestedCvCalibratedMetrics"] = {k_m: ev_v124_cal.get(k_m) for k_m in keep_ext_keys}

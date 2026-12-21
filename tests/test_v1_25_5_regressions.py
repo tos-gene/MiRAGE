@@ -107,7 +107,7 @@ class ScientificRegressionTests(unittest.TestCase):
                     _quantity_rows(tsv, fa, "target")
 
     def test_release_does_not_refit_gains_or_drop_previous_profile(self):
-        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_5")
+        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_6")
         opts = lambda k: {f: v for f, v in PRESET_REGISTRY[k].items()
                           if f not in {"id", "label", "presetFidelityScope"}}
         self.assertEqual(opts("paper_benchmark_v1_25_4"), opts(DEFAULT_CANONICAL_PRESET_ID))

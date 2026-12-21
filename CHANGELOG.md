@@ -1,8 +1,16 @@
-# Changelog (`MiRAGE v1.16.0` → `v1.25.5`)
+# Changelog (`MiRAGE v1.16.0` → `v1.25.6`)
 
-All notable scientific, biophysical, statistical, causal-inference, systems-architecture, user-interface, SDK/CLI, database-importer, and benchmark-evaluation changes from **MiRAGE `v1.16.0`** (`ANALYSIS_STATE_SCHEMA_VERSION = 17`) through **`v1.25.4`** (`ANALYSIS_STATE_SCHEMA_VERSION = 31`, with `v2.0.0` held pending physical wet-lab execution of `EXT-03`; see [`DESIGN_DECISIONS_v1_25_4.md`](DESIGN_DECISIONS_v1_25_4.md), [`REVISION_ARCHIVE.md`](REVISION_ARCHIVE.md), and [`RELEASE_NOTES.md`](RELEASE_NOTES.md)) are documented below.
+All notable scientific, biophysical, statistical, causal-inference, systems-architecture, user-interface, SDK/CLI, database-importer, and benchmark-evaluation changes from **MiRAGE `v1.16.0`** (`ANALYSIS_STATE_SCHEMA_VERSION = 17`) through **`v1.25.6`** (`ANALYSIS_STATE_SCHEMA_VERSION = 31`, with `v2.0.0` held pending physical wet-lab execution of `EXT-03`; see [`DESIGN_DECISIONS_v1_25_4.md`](DESIGN_DECISIONS_v1_25_4.md), [`REVISION_ARCHIVE.md`](REVISION_ARCHIVE.md), and [`RELEASE_NOTES.md`](RELEASE_NOTES.md)) are documented below.
 
 ---
+
+## [1.25.6]
+
+- Align finite-time effects, uncertainty and dose summaries. Retain cancellation within the endogenous components and enforce scalar/vector agreement in raw modes.
+- Fit both gains jointly in the cross-validation audit using bounded, compositionally closed predictions and disjoint library sets. Keep the standard steady-state gains unchanged.
+- Verify fold membership, sample identifiers and the order of preregistration and measurement. Always execute the test suite for certification.
+- Select the top-k boundary without sorting all gene pairs. Include all tied genes with fractional weights.
+- Retain schema 31 and the v1.25.4 reference atlas. Older presets select parameters on the current solver.
 
 ## [1.25.5] — 2026-12-19
 

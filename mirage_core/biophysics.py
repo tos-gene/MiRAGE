@@ -1576,6 +1576,9 @@ def detect_tdmd_susceptible_pairing(
     }
 
 
+RAW_AMPLITUDE_MODES = frozenset(("none", "off", "uncalibrated", "mechanistic_raw", "raw_biophysical"))
+
+
 def calibrate_perturbation_log2fc(
     raw_log2fc: float,
     *,
@@ -1602,10 +1605,13 @@ def calibrate_perturbation_log2fc(
       with an empirical saturation curve. Neither gain identifies a kinetic constant.
     """
     _ = baseline_occupancy
-    if not math.isfinite(raw_log2fc):
-        raise ValueError("Non-finite raw log2FC cannot be calibrated.")
+    if not math.isfinite(raw_log2fc) or not math.isfinite(tf_cascade_log2fc):
+        raise ValueError("Non-finite log2FC cannot be calibrated.")
+    if ((perturbed_mirna_log2fc is not None and not math.isfinite(perturbed_mirna_log2fc))
+            or (endogenous_displacement_log2fc is not None and not math.isfinite(endogenous_displacement_log2fc))):
+        raise ValueError("Non-finite attribution channel.")
     mode_norm = str(calibration_mode or "nested_cv_calibrated").strip().lower()
-    if mode_norm in {"none", "off", "uncalibrated", "mechanistic_raw", "raw_biophysical"}:
+    if mode_norm in RAW_AMPLITUDE_MODES:
         return float(raw_log2fc)
 
     tf_part = float(tf_cascade_log2fc) if math.isfinite(tf_cascade_log2fc) else 0.0
@@ -1728,7 +1734,9 @@ def decompose_calibrated_channels(
         # Directional limit for exact cancellation. Preserve each signed
         # component even though their measured sum vanishes.
         mass = abs(p_v) + abs(s_v + o_v)
-        scale = (abs(p_v) * direct_gain + abs(s_v + o_v) * indirect_gain) / mass if mass else 0.0
+        # Opposing sibling and other-guide shifts can cancel within the
+        # displacement channel. Both contributions still have a finite limit.
+        scale = (abs(p_v) * direct_gain + abs(s_v + o_v) * indirect_gain) / mass if mass else indirect_gain
     cp, cs, co = p_v * scale, s_v * scale, o_v * scale
     # Assign only the nonlinear term and closure error to the residual.
     cn = cal_post - (cp + cs + co)
@@ -1771,7 +1779,7 @@ def calibrate_gene_channels(
         s_a = 1.0 / corr_fb
     raw_headroom_lfc = -math.log2(max(1e-6, min(1.0, s_a)))
     mode_norm = str(calibration_mode or "rate_space_kinetic_calibrated").strip().lower()
-    is_uncal = mode_norm in {"off", "none", "uncalibrated", "mechanistic_raw", "raw_biophysical"}
+    is_uncal = mode_norm in RAW_AMPLITUDE_MODES
     stoich_mult = 1.0
     if (
         not is_uncal
@@ -1844,21 +1852,29 @@ def apply_pre_steady_state_relaxation(
     Under Mimic repression (`S_g^{(B)} < S_g^{(A)}`), `k_{tot}^{(B)}` increases so relaxation is fast;
     under LNA/KO derepression (`S_g^{(B)} -> 1`), `k_{tot}^{(B)} -> k_0` so long-half-life mRNAs accumulate slowly.
     """
+    if not math.isfinite(steady_state_log2fc):
+        raise ValueError("Steady-state effect must be finite.")
     if assay_duration_hours is None:
         return float(steady_state_log2fc)
+    if not (0 < baseline_survival <= 1 and math.isfinite(basal_half_life_hours) and basal_half_life_hours > 0):
+        raise ValueError("Finite positive half-life and baseline survival in (0,1] required.")
     t_h = float(assay_duration_hours)
     if not math.isfinite(t_h) or t_h < 0.0:
         raise ValueError("assayDurationHours must be a finite non-negative number of hours or None for steady state.")
     if t_h == 0.0:
         return 0.0
-    t_half = max(0.25, float(basal_half_life_hours))
+    t_half = float(basal_half_life_hours)
     k0 = math.log(2.0) / t_half
-    s_a = max(1e-4, min(1.0, float(baseline_survival)))
-    r_inf = math.pow(2.0, max(-15.0, min(15.0, float(steady_state_log2fc))))
-    s_b_eff = max(1e-4, min(1.0, s_a * r_inf))
-    k_tot_b = k0 / s_b_eff
-    relaxed = -math.expm1(-k_tot_b * t_h)
-    change = math.expm1(math.log(2.0) * max(-15.0, min(15.0, float(steady_state_log2fc))))
+    log2_ratio = float(steady_state_log2fc)
+    s_b_eff = math.pow(2.0, max(-1022.0, min(0.0, math.log2(baseline_survival) + log2_ratio)))
+    kt = k0 * t_h / s_b_eff
+    relaxed = -math.expm1(-kt)
+    if relaxed <= 0.0:
+        return 0.0
+    if abs(log2_ratio) > 15.0:
+        # log-sum-exp keeps the non-relaxed term even when 1-exp(-kt) rounds to 1.
+        return _logaddexp(-kt, log2_ratio * math.log(2.0) + math.log(relaxed)) / math.log(2.0)
+    change = math.expm1(math.log(2.0) * log2_ratio)
     return math.log1p(change * relaxed) / math.log(2.0)
 
 
@@ -2224,7 +2240,7 @@ def evaluate_two_stage_biophysical_audit(
     )
 
     return {
-        "auditSchema": "mirage_two_stage_biophysical_audit_v1_25_5",
+        "auditSchema": "mirage_two_stage_biophysical_audit_v1_25_6",
         "stage1OccupancyAudit": {
             "rbnsCanonicalSeedHierarchyVerified": rbns_monotone,
             "probeOccupanciesAtReferenceFreeGuide": {k: round(v, 6) for k, v in occ_by_seed.items()},

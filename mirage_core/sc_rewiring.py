@@ -28,6 +28,7 @@ from typing import Any
 from mirage_core import MODEL_VERSION
 from mirage_core.atlas_sidecar import resolve_effective_stoichiometry_ratio
 from mirage_core.biophysics import (
+    RAW_AMPLITUDE_MODES,
     CALIBRATED_DEGRADATION_GAIN,
     CALIBRATED_INDIRECT_GAIN,
     calibrate_gene_channels,
@@ -447,7 +448,7 @@ def _calibrate_nondirect_genes_vec(
     """Vectorized IEEE-754 exact equivalent of `calibrate_gene_channels(..., is_direct_target=False, tf_cascade_log2fc=0.0)`."""
     assert np is not None
     mode_norm = str(calibration_mode or "rate_space_kinetic_calibrated").strip().lower()
-    if mode_norm in {"off", "none", "uncalibrated", "raw_biophysical"}:
+    if mode_norm in RAW_AMPLITUDE_MODES:
         return np.array(raw_lfc_arr, dtype=np.float64, copy=True)
 
     stoich_mult = 1.0

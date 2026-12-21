@@ -116,10 +116,10 @@ class TestMirageV1235Comprehensive(unittest.TestCase):
     """End-to-end verification of all MiRAGE v1.23.5 scientific & engineering upgrades."""
 
     def test_version_and_schema_bump_v1_23_5(self) -> None:
-        self.assertEqual(MODEL_VERSION, "1.25.5")
+        self.assertEqual(MODEL_VERSION, "1.25.6")
         self.assertEqual(CODE_PROVENANCE_VERSION, f"MiRAGE-{MODEL_VERSION}")
         self.assertEqual(ANALYSIS_STATE_SCHEMA_VERSION, 31)
-        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_5")
+        self.assertEqual(DEFAULT_CANONICAL_PRESET_ID, "paper_benchmark_v1_25_6")
 
     def test_ext01_prospective_trial_alias_provenance_and_template_rejection(self) -> None:
         # 1. Empty/unmeasured template bundle MUST NOT fabricate -0.35, 10 nM, or fixed timestamps
@@ -213,6 +213,21 @@ class TestMirageV1235Comprehensive(unittest.TestCase):
             }
             # Genuine Stage-1 loading-only pilot passes:
             self.assertTrue(eval_crit.validate_prospective_rna_trial(prospective_doc, cal_clean_stage1, pdir, dose_audit=dose_audit))
+
+            # Cross-alias collisions inside the held-out set are not independent.
+            for alias in ("libraryId", "specimenId", "sampleId"):
+                duplicate = dict(prospective_doc)
+                first, second = prospective_doc["heldOutRnaOutcomes"]
+                duplicate["heldOutRnaOutcomes"] = [first, {**second, alias: first["sampleId"]}]
+                self.assertFalse(eval_crit.validate_prospective_rna_trial(
+                    duplicate, cal_clean_stage1, pdir, dose_audit=dose_audit))
+            delayed = {**prereg_obj, "externalRegistryReceiptAt": "2026-12-06T00:00:00Z"}
+            delayed_bytes = json.dumps(delayed).encode()
+            delayed_sha = eval_crit.hashlib.sha256(delayed_bytes).hexdigest()
+            (pdir / (delayed_sha + ".json")).write_bytes(delayed_bytes)
+            self.assertFalse(eval_crit.validate_prospective_rna_trial(
+                {**prospective_doc, "preregistrationSha256": delayed_sha}, cal_clean_stage1, pdir,
+                dose_audit=dose_audit))
 
             # Every RNA measurement alias on D1 @ administered dose MUST be rejected!
             for rna_alias in (

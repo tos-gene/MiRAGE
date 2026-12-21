@@ -1,6 +1,6 @@
-# MiRAGE `v1.25.5` Online Methods & Mathematical Specification
+# MiRAGE `v1.25.6` Online Methods & Mathematical Specification
 
-MiRAGE (**MicroRNA and RNA matching Algorithm for Global transcriptome evaluator**, `v1.25.5`, state schema `31`, canonical preset `paper_benchmark_v1_25_5`) models post-transcriptional miRNA regulation as a **closed-system intracellular chemical-potential equilibrium** coupled to **1D statistical-mechanical site cooperativity**, **potential-outcomes counterfactual attribution**, **full-rank Frisch–Waugh–Lovell reverse inference**, and **prospective wet-lab experimental design** (see [`DESIGN_DECISIONS_v1_25_4.md`](DESIGN_DECISIONS_v1_25_4.md)).
+MiRAGE (**MicroRNA and RNA matching Algorithm for Global transcriptome evaluator**, `v1.25.6`, state schema `31`, canonical preset `paper_benchmark_v1_25_6`) models post-transcriptional miRNA regulation as a **closed-system intracellular chemical-potential equilibrium** coupled to **1D statistical-mechanical site cooperativity**, **potential-outcomes counterfactual attribution**, **full-rank Frisch–Waugh–Lovell reverse inference**, and **prospective wet-lab experimental design** (see [`DESIGN_DECISIONS_v1_25_4.md`](DESIGN_DECISIONS_v1_25_4.md)).
 
 ---
 
@@ -19,7 +19,7 @@ To keep `data/reference.sqlite` (`120,676` family-level conserved physical MREs 
 
 - **`S1` (Conservation-Deficit 3'UTR Seed Sponge)**: Row-stochastic human 3'UTR dinucleotide Markov transition probabilities ($\sum_j P_{ij} = 1$, stationary $\pi P = \pi$) estimate expected cytoplasmic non-conserved 7mer seed demand across `2,064` seeds per guide, subtracting already-enumerated conserved TargetScan 3'UTR sites so conserved MREs are never double-counted. True longest spliced coding 3'UTR lengths $L_{\mathrm{UTR},g}$ (`18,984` human coding genes from `hg38_refFlat.txt.gz`, clamped reference mean $L_{\mathrm{ref}} = 2507.4\text{ nt}$) normalize per-sample sponge capacity around $L_{\mathrm{ref}}$.
 - **`S2` (Cytoplasmic Molarity & Empirical-Bayes Cell-Line Stoichiometry `L9`)**: Converts dimensionless free-guide fractions into cytoplasmic free-AGO2 concentrations ($\mathrm{pM}$) and, under `stoichiometryMode = "lineage_and_ago_mrna_calibrated"`, shrinks cell-line/tissue `AGO2:mRNA` stoichiometry priors (`HeLa`, `HEK293T`, `HepG2`, `K562`, HPA tissues) smoothly with sample mRNA `AGO1..4` and `TNRC6A` abundance via Empirical Bayes.
-- **`S3` (Unsupervised $\ln K_D$-Orthogonal Tandem-APA Closed-Loop & Boundary-Distance Post-Binding Efficacy)**: Raw TargetScan `context_score` embeds biochemical seed affinity ($\ln K_D$, already governing Stage-1 physical occupancy $\theta$) alongside physical stop-codon / poly(A)-tail recruitment distance $d_{\mathrm{bound}}(s) = \min\!\left(u_{\mathrm{start}},\, \max(1, L_{\mathrm{UTR},g} - u_{\mathrm{end}})\right)$ and global closed-loop 3'UTR length $L_{\mathrm{UTR},g}$ (Grimson et al., 2007; Agarwal et al., 2015; McGeary et al., 2019). Canonical `v1.25.5` (`s3_mode = "closed_loop_boundary_apa_decay"`) fits the unsupervised 1D $\ln K_D$-orthogonal static decomposition within each canonical site type (`0` perturbation RNA-seq labels) and evaluates both PABPC1–eIF4G closed-loop effective length $\overline{\ln L}_{\mathrm{APA}}$ and dynamic boundary proximity $\overline{\ln d}_{\mathrm{APA}}$ across retaining Tandem-APA isoforms $(L_{\mathrm{UTR},p}, w_p)$ ($\lvert\rho(e^{\mathrm{orth}}, \ln K_D)\rvert = 0.00423 < 0.005$, $\rho(e^{\mathrm{orth}}, \ln d_{\mathrm{bound}}) = -0.4303$, $\rho(e^{\mathrm{orth}}, \ln L_{\mathrm{UTR}}) = -0.3089$, mean `== 0.550000`). Immutable historical modes (`paper_benchmark_v1_25_3`, `v1_25_2`, `v1_25_1`, `v1_25_0`, `v1_24_1`, `v1_24_0`, `v1_23_5`, `v1_23_4`, `v1_23`) remain separately preserved with strictly distinct configuration hashes (`10/10` distinct hashes, `0` preset aliasing).
+- **`S3` (Unsupervised $\ln K_D$-Orthogonal Tandem-APA Closed-Loop & Boundary-Distance Post-Binding Efficacy)**: Raw TargetScan `context_score` embeds biochemical seed affinity ($\ln K_D$, already governing Stage-1 physical occupancy $\theta$) alongside physical stop-codon / poly(A)-tail recruitment distance $d_{\mathrm{bound}}(s) = \min\!\left(u_{\mathrm{start}},\, \max(1, L_{\mathrm{UTR},g} - u_{\mathrm{end}})\right)$ and global closed-loop 3'UTR length $L_{\mathrm{UTR},g}$ (Grimson et al., 2007; Agarwal et al., 2015; McGeary et al., 2019). Canonical `v1.25.6` (`s3_mode = "closed_loop_boundary_apa_decay"`) fits the unsupervised 1D $\ln K_D$-orthogonal static decomposition within each canonical site type (`0` perturbation RNA-seq labels) and evaluates both PABPC1–eIF4G closed-loop effective length $\overline{\ln L}_{\mathrm{APA}}$ and dynamic boundary proximity $\overline{\ln d}_{\mathrm{APA}}$ across retaining Tandem-APA isoforms $(L_{\mathrm{UTR},p}, w_p)$ ($\lvert\rho(e^{\mathrm{orth}}, \ln K_D)\rvert = 0.00423 < 0.005$, $\rho(e^{\mathrm{orth}}, \ln d_{\mathrm{bound}}) = -0.4303$, $\rho(e^{\mathrm{orth}}, \ln L_{\mathrm{UTR}}) = -0.3089$, mean `== 0.550000`). Immutable historical modes (`paper_benchmark_v1_25_3`, `v1_25_2`, `v1_25_1`, `v1_25_0`, `v1_24_1`, `v1_24_0`, `v1_23_5`, `v1_23_4`, `v1_23`) remain separately preserved with strictly distinct configuration hashes (`10/10` distinct hashes, `0` preset aliasing).
 - **`S4` (`166` Literature SLAM-seq Genes / `21,106`-Gene Provenance-Tiered Basal mRNA Half-Lives)**: Curated Herzog 2017 / Agarwal & Kelley 2022 human basal half-lives $\tau_{1/2,g}$ (`166` Tier-0 literature genes, `1,564` Tier-1 functional-class priors, `19,376` Tier-2 median fallbacks; zero MRE double-counting) for pre-steady-state turnover relaxation (`assayDurationHours`).
 - **`S5` (`261`-TF / `1,688`-Edge Signed Direct Human Regulons & Seed-Verified Ensembl GRCh38 3'UTRs)**: Curated direct `CollecTRI` / `DoRothEA-A` / `TRRUST v2` signed edges (`excludeLineageSpecificTfEdges = True` by default on pan-tissue runs, cached with unmasked sparse `.npz` co-expression correlations), `79` canonical human Ensembl GRCh38 3'UTR sequences (`79/79` seed-verified), `967` precomputed `310.15 K` Turner (2004) / McCaskill local MRE opening energies $\Delta\Delta G_{\mathrm{open}}$, and `60` HeLa AGO2-RIP reference enrichment genes with `60/60` sequence-derived Ensembl GRCh38 full-length 3'UTR AU fractions (`0` constant `0.55` imputations).
 
@@ -72,6 +72,16 @@ Apply a common scale equal to the capped post-transcriptional change divided by 
 
 $$\hat{y}_g = \hat{\Delta}_{g,\mathrm{perturbed}} + \hat{\Delta}_{g,\mathrm{sibling}} + \hat{\Delta}_{g,\mathrm{other}} + \hat{\Delta}_{g,\mathrm{nonlinear}} + \hat{\Delta}_{g,\mathrm{TF}}$$
 
+#### Relaxation at a specified time
+
+Write $y_\infty$ for the primary steady log ratio, $S_A$ for the baseline survival and $h>0$ for the basal half-life in hours. With $S_B=\min(1,S_A 2^{y_\infty})$ and $k_0=\ln 2/h$, the primary log ratio is
+
+$$y(t)=\log_2[1+(2^{y_\infty}-1)(1-\exp(-k_0 t/S_B))].$$
+
+At exact net cancellation the limiting primary multiplier is $1-\exp(-k_0 t/S_A)$. This retains opposing channel contributions. The delayed TF term is a separate model assumption. Both contributions vanish at zero time. Omitting the time selects steady state.
+
+Given only a steady interval, the scenario-specific $S_B$ is generally unknown. Bound the relaxation fraction by $[1-\exp(-k_0 t),1]$ and evaluate the monotone extreme for each sign. Where the TF component is available only by difference, bound it by subtracting the primary interval from the total interval before applying the TF time weight. This loses covariance and can widen intervals. Auxiliary intervals without the necessary primary information are withheld. These envelopes only cover evaluated scenarios. An interval crossing a threshold cannot by itself certify that a configuration actually crosses it.
+
 ### 3.2 Certified Joint `(3'UTR Isoform, Affinity)` Bounds & Exact APA Witness RT-qPCR
 When transcript isoform shares (`tandem_apa` or `ale`) or site affinities are uncertain, MiRAGE certifies outer and constructively achieved $[\min, \max]$ $\log_2\mathrm{FC}$ intervals via Charnes–Cooper linear-fractional programming, 1D Krawczyk interval branch-and-bound, and rank-1 Woodbury coupled equilibrium snaps. Whenever unmeasured distal tandem-APA shortening causes a sign flip or `1.5x` threshold crossing, `design_apa_witness_qpcr_assay` solves the exact survival-space critical distal usage fraction:
 
@@ -86,11 +96,17 @@ $$\hat{y}_g(B) - \hat{y}_g(A) = \phi_g^{(M)} + \phi_g^{(T)} + \phi_g^{(R)}$$
 
 ---
 
-### 3.4 Numerical and statistical checks in v1.25.5
+### 3.4 Numerical and statistical checks in v1.25.6
 
 The finite-state regression uses 360 synthetic configurations of two to eight sites, spanning three steric settings. It enumerates occupancy masks and compares log partition functions, occupancies, covariances and adjacent co-occupancies with the transfer matrix. The test shares the configured pair interaction law. This verifies summation and marginalization under that law, while its biological calibration remains an empirical question.
 
 For the 28 acute development contrasts, define $S_j$ as the union of treated and comparator accessions for contrast $j$. The calibration refit for held-out $j$ uses only $k$ with $S_j \cap S_k=\varnothing$. Identical training sets reuse a fit within the same replay. These folds remain dependent and the globally selected modeling choices still reflect development on this series.
+
+The v1.25.6 calibration audit uses the same scored genes (baseline TPM ≥ 1) in fitting and evaluation. Each contrast has equal weight. Let $w_{jg}$ denote baseline TPM normalized over those genes and $a_{jg}(d,i)$ the capped log response. The audit minimizes the mean across training contrasts of their within-contrast mean squared residuals, using the prediction
+
+$$a_{jg}(d,i)-\log_2\sum_h w_{jh}2^{a_{jh}(d,i)}.$$
+
+A bounded Gauss–Newton fit starts at $(1,1)$ and uses $d\in[0.8,3.2]$, $i\in[0.8,3.5]$. A local fit need not identify both gains uniquely. The fixed-gain audit applies the same closure. These exploratory refits do not change the released gains $(1.84,2.25)$. Shared library IDs are excluded by checking the identities of the training contrasts in each fold.
 
 For the residual check, $z_b$ denotes the mean of $n_b$ within-batch replicate correlations, $N=\sum_b n_b$ and $T=\sum_b n_b z_b/N$. The sign distribution flips whole contributions $n_b z_b/N$. The delete-one estimates $(NT-n_b z_b)/(N-n_b)$ estimate the variability of the same statistic. This is conditional on fixed predictions and assumes batch sign symmetry. The eight-block result is exploratory.
 

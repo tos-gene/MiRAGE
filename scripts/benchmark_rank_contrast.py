@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import heapq
 import itertools
 import json
 import math
@@ -61,14 +62,17 @@ def digest(value):
 
 def top_weights(scores, genes, sign, k=20):
     """Fractional inclusion at a tied decision boundary."""
-    ranked = sorted((sign * scores.get(g, 0.0), g) for g in genes)
-    k = min(k, len(ranked))
-    if not k:
+    # Only the boundary value is needed. Preserve every member of a tie,
+    # including large zero blocks, without sorting all (score, gene) pairs.
+    k = min(k, len(genes))
+    if k <= 0:
         return {}
-    cut = ranked[-k][0]
-    above = sum(s > cut for s, _ in ranked)
-    tied = sum(s == cut for s, _ in ranked)
-    return {g: 1.0 if s > cut else (k - above) / tied for s, g in ranked if s >= cut}
+    values = [sign * scores.get(g, 0.0) for g in genes]
+    if not all(map(math.isfinite, values)):
+        raise ValueError("Non-finite top-k score")
+    cut = heapq.nlargest(k, values)[-1]
+    fraction = (k - sum(v > cut for v in values)) / values.count(cut)
+    return {g: 1.0 if v > cut else fraction for g, v in zip(genes, values) if v >= cut}
 
 
 def _draws(n, rng):
